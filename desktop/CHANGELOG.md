@@ -17,6 +17,14 @@ number at release time, and CI publishes that section as the GitHub Release note
   tiny-skia, text shaped by parley/harfrust from the bundled font only, glyph and shadow caches). Its `canvas-parity`
   example renders every Files control in every state to PNG and compares it with Direct2D; `canvas-viewer` shows the
   sheet live with hover.
+- **Portable platform layer spike (S2, work in progress on a branch).** New crate `kubuno-desktop-platform`: a
+  `Backend` trait with own backends for Win32, X11, Wayland (xdg_popup, text-input-v3) and AppKit
+  (NSTextInputClient), a winit backend for comparison, and a portable event loop written once on top (re-entrant
+  `run_until` for synchronous modal dialogs, modality, popups that overflow their window, client-side title bars,
+  click counting, timers, cross-thread wakers). Its `s2-demo` example shows a Kubuno-drawn window, nested modal
+  dialogs, an overflowing menu and IME input on Windows, GNOME Xorg, GNOME Wayland and macOS. The portable text
+  engine draws the medium weight with Selawik Semibold and takes an optional fallback font for characters the UI
+  font lacks (Japanese typed through an IME).
 
 ### Changed
 - **`kubuno-drive-desktop-app-controls` builds on Windows, Linux and macOS.** The `Canvas` trait, `Theme`,
