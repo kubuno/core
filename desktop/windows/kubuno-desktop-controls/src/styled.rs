@@ -226,6 +226,51 @@ impl<C: ?Sized + Canvas> Canvas for StyledCanvas<'_, C> {
         self.inner.pop_bg();
     }
 
+// ── Canvas v2: forwarded ──
+
+    fn push_transform(&self, transform: &kubuno_desktop_gfx::Affine) {
+        self.inner.push_transform(transform)
+    }
+
+    fn pop_transform(&self) {
+        self.inner.pop_transform()
+    }
+
+    fn push_layer(&self, opacity: f32, clip: Option<&kubuno_desktop_gfx::Path>) {
+        self.inner.push_layer(opacity, clip)
+    }
+
+    fn pop_layer(&self) {
+        self.inner.pop_layer()
+    }
+
+    fn fill_path(&self, path: &kubuno_desktop_gfx::Path, fill_rule: kubuno_desktop_gfx::FillRule, brush: &kubuno_desktop_gfx::Brush) {
+        self.inner.fill_path(path, fill_rule, brush)
+    }
+
+    fn stroke_path(&self, path: &kubuno_desktop_gfx::Path, pen: &kubuno_desktop_gfx::Pen, brush: &kubuno_desktop_gfx::Brush) {
+        self.inner.stroke_path(path, pen, brush)
+    }
+
+    fn draw_image(
+        &self,
+        image: &kubuno_desktop_gfx::Image,
+        dest: &Rect,
+        src: Option<&Rect>,
+        opacity: f32,
+        transform: Option<&kubuno_desktop_gfx::Affine>,
+    ) {
+        self.inner.draw_image(image, dest, src, opacity, transform)
+    }
+
+    fn draw_text_layout(&self, layout: &kubuno_desktop_gfx::TextLayout, origin: kubuno_desktop_gfx::Point, brush: &kubuno_desktop_gfx::Brush) {
+        self.inner.draw_text_layout(layout, origin, brush)
+    }
+
+    fn measure_text(&self, text: &str, format: &TextFormat) -> kubuno_desktop_gfx::TextMetrics {
+        self.inner.measure_text(text, format)
+    }
+
     fn graphics_renderer(&self) -> Option<&Renderer> {
         self.inner.graphics_renderer()
     }

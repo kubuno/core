@@ -792,6 +792,78 @@ impl Canvas for Graphics<'_> {
         self.canvas_call(CanvasCall::PopBg);
     }
 
+// ── Canvas v2: forwarded unrecorded (a frame using them is not replayed from the display list) ──
+
+    fn push_transform(&self, transform: &kubuno_desktop_gfx::Affine) {
+        self.unrecorded.set(true);
+        if let Some(c) = self.canvas {
+            c.push_transform(transform);
+        }
+    }
+
+    fn pop_transform(&self) {
+        self.unrecorded.set(true);
+        if let Some(c) = self.canvas {
+            c.pop_transform();
+        }
+    }
+
+    fn push_layer(&self, opacity: f32, clip: Option<&kubuno_desktop_gfx::Path>) {
+        self.unrecorded.set(true);
+        if let Some(c) = self.canvas {
+            c.push_layer(opacity, clip);
+        }
+    }
+
+    fn pop_layer(&self) {
+        self.unrecorded.set(true);
+        if let Some(c) = self.canvas {
+            c.pop_layer();
+        }
+    }
+
+    fn fill_path(&self, path: &kubuno_desktop_gfx::Path, fill_rule: kubuno_desktop_gfx::FillRule, brush: &kubuno_desktop_gfx::Brush) {
+        self.unrecorded.set(true);
+        if let Some(c) = self.canvas {
+            c.fill_path(path, fill_rule, brush);
+        }
+    }
+
+    fn stroke_path(&self, path: &kubuno_desktop_gfx::Path, pen: &kubuno_desktop_gfx::Pen, brush: &kubuno_desktop_gfx::Brush) {
+        self.unrecorded.set(true);
+        if let Some(c) = self.canvas {
+            c.stroke_path(path, pen, brush);
+        }
+    }
+
+    fn draw_image(
+        &self,
+        image: &kubuno_desktop_gfx::Image,
+        dest: &Rect,
+        src: Option<&Rect>,
+        opacity: f32,
+        transform: Option<&kubuno_desktop_gfx::Affine>,
+    ) {
+        self.unrecorded.set(true);
+        if let Some(c) = self.canvas {
+            c.draw_image(image, dest, src, opacity, transform);
+        }
+    }
+
+    fn draw_text_layout(&self, layout: &kubuno_desktop_gfx::TextLayout, origin: kubuno_desktop_gfx::Point, brush: &kubuno_desktop_gfx::Brush) {
+        self.unrecorded.set(true);
+        if let Some(c) = self.canvas {
+            c.draw_text_layout(layout, origin, brush);
+        }
+    }
+
+    fn measure_text(&self, text: &str, format: &TextFormat) -> kubuno_desktop_gfx::TextMetrics {
+        match self.canvas {
+            Some(c) => c.measure_text(text, format),
+            None => kubuno_desktop_gfx::TextMetrics { width: self.measure(text, format), height: format.size * 1.33, ..Default::default() },
+        }
+    }
+
     fn graphics_renderer(&self) -> Option<&Renderer> {
         self.unrecorded.set(true);
         self.renderer
