@@ -50,6 +50,7 @@ pub struct D2dCanvas<'a> {
     bg_stack: RefCell<Vec<Color>>,
     ground: Cell<Color>,
     offsets: RefCell<Vec<(windows_numerics::Matrix3x2, (f32, f32))>>,
+    transforms: crate::d2d_v2::TransformStack,
     origin: Cell<(f32, f32)>,
     clips: RefCell<Vec<Rect>>,
     extents: RefCell<Vec<ExtentScope>>,
@@ -72,6 +73,7 @@ impl<'a> D2dCanvas<'a> {
             bg_stack: RefCell::new(Vec::new()),
             ground: Cell::new(theme.window_background),
             offsets: RefCell::new(Vec::new()),
+            transforms: Default::default(),
             origin: Cell::new((0.0, 0.0)),
             clips: RefCell::new(Vec::new()),
             extents: RefCell::new(Vec::new()),
@@ -109,8 +111,7 @@ impl<'a> D2dCanvas<'a> {
     }
 
     fn base_transform(&self) -> windows_numerics::Matrix3x2 {
-        let (x, y) = self.origin.get();
-        windows_numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: x, M32: y }
+        self.transforms.current(self.origin.get())
     }
 
     fn touch(&self, rect: &Rect) {
@@ -204,6 +205,13 @@ impl<'a> D2dCanvas<'a> {
                     M22: d * k,
                     M31: flip * e * k + shift + left + ox,
                     M32: f2 * k + top + oy,
+                };
+                // Under a pushed transform, the icon's own placement composes onto it.
+                let transform = if self.transforms.transformed() {
+                    let local = windows_numerics::Matrix3x2 { M31: transform.M31 - ox, M32: transform.M32 - oy, ..transform };
+                    crate::d2d_v2::mul(&local, &self.base_transform())
+                } else {
+                    transform
                 };
                 self.ctx.SetTransform(&transform);
                 let c = match tint {
@@ -512,12 +520,14 @@ impl Canvas for D2dCanvas<'_> {
         let (dx, dy) = (self.px(dx), self.px(dy));
         let prev = self.origin.get();
         self.offsets.borrow_mut().push((self.base_transform(), prev));
+        self.transforms.push_offset(dx, dy);
         self.origin.set((prev.0 + dx, prev.1 + dy));
         unsafe { self.ctx.SetTransform(&self.base_transform()) };
     }
 
     fn pop_offset(&self) {
         let Some((transform, origin)) = self.offsets.borrow_mut().pop() else { return };
+        self.transforms.pop_offset();
         self.origin.set(origin);
         unsafe { self.ctx.SetTransform(&transform) };
     }
@@ -532,6 +542,58 @@ impl Canvas for D2dCanvas<'_> {
         scope.reach.map(|(x, y)| (x - scope.origin.0, y - scope.origin.1))
     }
 
+    // ── Canvas v2 (PORTABLE-DESKTOP.md 4.3), through the shared Direct2D implementation ──
+
+    fn push_transform(&self, transform: &kubuno_desktop_gfx::Affine) {
+        self.transforms.push_transform(transform);
+        unsafe { self.ctx.SetTransform(&self.base_transform()) };
+    }
+
+    fn pop_transform(&self) {
+        self.transforms.pop_transform();
+        unsafe { self.ctx.SetTransform(&self.base_transform()) };
+    }
+
+    fn push_layer(&self, opacity: f32, clip: Option<&kubuno_desktop_gfx::Path>) {
+        crate::d2d_v2::push_layer(self.renderer, self.ctx, opacity, clip);
+    }
+
+    fn pop_layer(&self) {
+        unsafe { self.ctx.PopLayer() };
+    }
+
+    fn fill_path(&self, path: &kubuno_desktop_gfx::Path, fill_rule: kubuno_desktop_gfx::FillRule, brush: &kubuno_desktop_gfx::Brush) {
+        self.touch(&path_bounds(path));
+        crate::d2d_v2::fill_path(self.renderer, self.ctx, path, fill_rule, brush);
+    }
+
+    fn stroke_path(&self, path: &kubuno_desktop_gfx::Path, pen: &kubuno_desktop_gfx::Pen, brush: &kubuno_desktop_gfx::Brush) {
+        self.touch(&path_bounds(path).inflate(pen.width / 2.0, pen.width / 2.0));
+        crate::d2d_v2::stroke_path(self.renderer, self.ctx, path, pen, brush);
+    }
+
+    fn draw_image(
+        &self,
+        image: &kubuno_desktop_gfx::Image,
+        dest: &Rect,
+        src: Option<&Rect>,
+        opacity: f32,
+        transform: Option<&kubuno_desktop_gfx::Affine>,
+    ) {
+        self.touch(dest);
+        crate::d2d_v2::draw_image(self.renderer, self.ctx, &self.base_transform(), image, dest, src, opacity, transform);
+    }
+
+    fn draw_text_layout(&self, layout: &kubuno_desktop_gfx::TextLayout, origin: kubuno_desktop_gfx::Point, brush: &kubuno_desktop_gfx::Brush) {
+        if let Some(drawn) = crate::d2d_v2::draw_text_layout(self.renderer, self.ctx, layout, origin, brush) {
+            self.touch(&drawn);
+        }
+    }
+
+    fn measure_text(&self, text: &str, format: &kubuno_desktop_gfx::TextFormat) -> kubuno_desktop_gfx::TextMetrics {
+        crate::d2d_v2::measure_text(self.renderer, text, format)
+    }
+
     fn graphics_renderer(&self) -> Option<&Renderer> {
         Some(self.renderer)
     }
@@ -539,4 +601,11 @@ impl Canvas for D2dCanvas<'_> {
     fn note_drawn(&self, rect: &Rect) {
         self.touch(rect);
     }
+}
+
+/// The bounding box of a path's control points (a conservative extent).
+pub fn path_bounds(path: &kubuno_desktop_gfx::Path) -> Rect {
+    use kurbo::Shape;
+    let b = path.bounding_box();
+    Rect::new(b.x0 as f32, b.y0 as f32, b.x1 as f32, b.y1 as f32)
 }

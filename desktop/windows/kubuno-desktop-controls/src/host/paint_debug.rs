@@ -13,12 +13,12 @@
 //! message `"Kubuno.PaintDebug"` (`wParam` = [`PaintDebugFlags`] bits, what Visual Studio's
 //! *Debug › Kubuno › Paint debug* posts to every Kubuno window), or from code with [`set_flags`].
 
+use kubuno_desktop_gfx::Color;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::enums::Padding;
 
@@ -185,8 +185,8 @@ pub fn frame_stats(now_ms: u64) -> (f32, usize) {
     })
 }
 
-fn rgba(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { r, g, b, a }
+fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color {
+    Color { r, g, b, a }
 }
 
 /// Paints the overlay over a `size` client area; returns whether it animates (the host asks for
@@ -243,7 +243,7 @@ fn frame_box(size: (f32, f32), w: f32) -> Rect {
 }
 
 /// Fills the band between `outer` and `inner` (four strips).
-fn band(c: &dyn Canvas, outer: Rect, inner: Rect, color: &D2D1_COLOR_F) {
+fn band(c: &dyn Canvas, outer: Rect, inner: Rect, color: &Color) {
     let strips = [
         Rect::new(outer.left, outer.top, outer.right, inner.top),
         Rect::new(outer.left, inner.bottom, outer.right, outer.bottom),

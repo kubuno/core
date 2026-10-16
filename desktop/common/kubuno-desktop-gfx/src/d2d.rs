@@ -57,6 +57,19 @@ impl From<TextAlign> for DWRITE_TEXT_ALIGNMENT {
     }
 }
 
+impl From<crate::ParagraphAlign> for windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT {
+    fn from(a: crate::ParagraphAlign) -> Self {
+        use windows::Win32::Graphics::DirectWrite::{
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_FAR, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+        };
+        match a {
+            crate::ParagraphAlign::Near => DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+            crate::ParagraphAlign::Center => DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            crate::ParagraphAlign::Far => DWRITE_PARAGRAPH_ALIGNMENT_FAR,
+        }
+    }
+}
+
 impl From<DWRITE_TEXT_ALIGNMENT> for TextAlign {
     fn from(a: DWRITE_TEXT_ALIGNMENT) -> Self {
         match a {

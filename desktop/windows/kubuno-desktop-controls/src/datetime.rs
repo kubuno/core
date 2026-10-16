@@ -59,9 +59,8 @@
 //! Both are stated at their call sites as well, so neither reads as an
 //! arbitrary choice.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 use crate::control::{Control, ControlBase, ControlCanvas, FontRole};
 use crate::enums::{LeftRightAlignment, Size};
@@ -536,7 +535,7 @@ pub fn iso_week(date: Date) -> u32 {
 /// natural width is measured in the shared body face and painted in Segoe UI.
 /// Every picker on the reference sheet is given an explicit `Width`, so the
 /// difference does not reach the comparison.
-fn format_for(c: &dyn Canvas, role: FontRole) -> &IDWriteTextFormat {
+fn format_for(c: &dyn Canvas, role: FontRole) -> &TextFormat {
     let f = c.formats();
     match role {
         FontRole::Caption => &f.caption,
@@ -551,7 +550,7 @@ fn format_for(c: &dyn Canvas, role: FontRole) -> &IDWriteTextFormat {
 /// An explicit colour if set, else the system one - the ambient resolution the
 /// `Calendar*`/`Title*`/`Trailing*` colour properties perform. In WinForms an
 /// unset colour means « take the system default », never a literal transparent.
-fn or_system(opt: Option<D2D1_COLOR_F>, fallback: D2D1_COLOR_F) -> D2D1_COLOR_F {
+fn or_system(opt: Option<Color>, fallback: Color) -> Color {
     opt.unwrap_or(fallback)
 }
 
@@ -610,15 +609,15 @@ pub struct DateTimePicker {
     /// `CalendarFont` - role the drop-down calendar paints its dates with.
     pub calendar_font:             Option<FontRole>,
     /// `CalendarForeColor`.
-    pub calendar_fore_color:       Option<D2D1_COLOR_F>,
+    pub calendar_fore_color:       Option<Color>,
     /// `CalendarMonthBackground`.
-    pub calendar_month_background: Option<D2D1_COLOR_F>,
+    pub calendar_month_background: Option<Color>,
     /// `CalendarTitleBackColor`.
-    pub calendar_title_back_color: Option<D2D1_COLOR_F>,
+    pub calendar_title_back_color: Option<Color>,
     /// `CalendarTitleForeColor`.
-    pub calendar_title_fore_color: Option<D2D1_COLOR_F>,
+    pub calendar_title_fore_color: Option<Color>,
     /// `CalendarTrailingForeColor`.
-    pub calendar_trailing_fore_color: Option<D2D1_COLOR_F>,
+    pub calendar_trailing_fore_color: Option<Color>,
 }
 
 impl Default for DateTimePicker {
@@ -925,11 +924,11 @@ pub struct MonthCalendar {
 
     // ── Colours ──────────────────────────────────────────────────────────
     /// `TitleBackColor`.
-    pub title_back_color: Option<D2D1_COLOR_F>,
+    pub title_back_color: Option<Color>,
     /// `TitleForeColor`.
-    pub title_fore_color: Option<D2D1_COLOR_F>,
+    pub title_fore_color: Option<Color>,
     /// `TrailingForeColor`.
-    pub trailing_fore_color: Option<D2D1_COLOR_F>,
+    pub trailing_fore_color: Option<Color>,
 }
 
 impl Default for MonthCalendar {

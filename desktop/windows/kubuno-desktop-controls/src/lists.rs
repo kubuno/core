@@ -92,8 +92,8 @@
 //! the toolkit asks for, since it converts `Indeterminate` to
 //! `ButtonState.Checked | ButtonState.Inactive`.
 
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
+use kubuno_desktop_gfx::Color;
 use crate::control::{Control, ControlBase, ControlCanvas, ControlState};
 use crate::enums::{BorderStyle, CheckState, FlatStyle, Size};
 use crate::system::{edge_interior, Border3DSide, Border3DStyle, Visuals};
@@ -1231,7 +1231,7 @@ struct ListPaint<'a> {
 /// `BackColor`/`ForeColor` means « take the ambient default », never a literal
 /// transparent - and for a list that default is the WINDOW pair, not the control
 /// face: a list is a field, like a text box.
-fn or_system(opt: Option<D2D1_COLOR_F>, fallback: D2D1_COLOR_F) -> D2D1_COLOR_F {
+fn or_system(opt: Option<Color>, fallback: Color) -> Color {
     opt.unwrap_or(fallback)
 }
 
@@ -1255,7 +1255,7 @@ fn frame(
     bounds: &Rect,
     border: BorderStyle,
     enabled: bool,
-    ground: &D2D1_COLOR_F,
+    ground: &Color,
 ) -> Rect {
     match border {
         BorderStyle::None => *bounds,
@@ -1301,7 +1301,7 @@ fn fixed3d_frame(
     c: &dyn ControlCanvas,
     bounds: &Rect,
     enabled: bool,
-    ground: &D2D1_COLOR_F,
+    ground: &Color,
 ) -> Rect {
     let state = if enabled { ETS_NORMAL } else { ETS_DISABLED };
     if c.draw_theme_part(theme::class::EDIT, EP_EDITTEXT, state, *bounds, *ground) {
@@ -1423,7 +1423,7 @@ fn paint_check_box(
     rect: &Rect,
     state: CheckState,
     enabled: bool,
-    ground: &D2D1_COLOR_F,
+    ground: &Color,
 ) {
     if c.draw_theme_part(
         theme::class::BUTTON,

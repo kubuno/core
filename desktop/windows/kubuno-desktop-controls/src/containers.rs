@@ -103,9 +103,8 @@
 //! The second is the one worth reading [`paint_border`] for: a `Panel` and a
 //! `TextBox` both call their frame `Fixed3D`, and they are not the same frame.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use kubuno_drive_desktop_app_controls::{Canvas, Rect, TextFormats};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 use crate::control::{Control, ControlBase, ControlCanvas, FontRole};
 use crate::enums::{AutoSizeMode, BorderStyle, FlatStyle, Size};
@@ -703,13 +702,13 @@ pub struct Form {
     /// `Icon` - the caption/taskbar icon, referenced by name; the host loads it.
     pub icon: Option<String>,
     /// `TransparencyKey` - the colour painted as transparent. Host compositing.
-    pub transparency_key: Option<D2D1_COLOR_F>,
+    pub transparency_key: Option<Color>,
     /// `FormBorderColor` - custom border colour (modern Windows). Host-applied.
-    pub form_border_color: Option<D2D1_COLOR_F>,
+    pub form_border_color: Option<Color>,
     /// `FormCaptionBackColor` - custom caption background. Host-applied.
-    pub form_caption_back_color: Option<D2D1_COLOR_F>,
+    pub form_caption_back_color: Option<Color>,
     /// `FormCaptionTextColor` - custom caption text colour. Host-applied.
-    pub form_caption_text_color: Option<D2D1_COLOR_F>,
+    pub form_caption_text_color: Option<Color>,
 
     // ── Group 4 (cont.) - MDI surface (host-applied) ─────────────────────
     /// `IsMdiContainer` - hosts MDI children. Host-managed.
@@ -1426,7 +1425,7 @@ pub fn border_thickness(style: BorderStyle) -> f32 {
 /// resolution is `Control.DefaultBackColor`, which is `SystemColors.Control`
 /// (`#F0F0F0` on a default Windows 11) and is what every reference sheet shows
 /// behind and inside every container.
-fn background(control: &ControlBase, c: &dyn ControlCanvas) -> D2D1_COLOR_F {
+fn background(control: &ControlBase, c: &dyn ControlCanvas) -> Color {
     control.back_color.unwrap_or(c.visuals().colors.control)
 }
 
@@ -1561,7 +1560,7 @@ pub fn paint_border(c: &dyn ControlCanvas, bounds: Rect, style: BorderStyle) -> 
 /// `control.rs`'s call, not this file's. Measuring with a *wrong* font is the
 /// lesser error of the two available: dropping the caption term instead would
 /// silently shrink every group box whose caption is longer than its content.
-fn caption_format<'a>(control: &ControlBase, f: &'a TextFormats) -> &'a IDWriteTextFormat {
+fn caption_format<'a>(control: &ControlBase, f: &'a TextFormats) -> &'a TextFormat {
     match control.font.unwrap_or(FontRole::Body) {
         FontRole::Caption => &f.caption,
         FontRole::CaptionStrong => &f.caption_strong,
@@ -1699,7 +1698,7 @@ mod tests {
 
     /// The same for a Direct2D colour, so a system colour and a themed pixel
     /// can be compared in one alphabet.
-    fn hex_of(c: D2D1_COLOR_F) -> String {
+    fn hex_of(c: Color) -> String {
         let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
         format!("#{:02X}{:02X}{:02X}", ch(c.r), ch(c.g), ch(c.b))
     }

@@ -19,24 +19,16 @@
 //! shape with a fully rounded fill because it mounts no tab strip, whereas this
 //! library mounts `TabControl`, so the honest geometry is drawn here.
 
+use kubuno_desktop_gfx::{Color, Image, TextAlign, TextFormat};
 use crate::control::ControlCanvas;
 use crate::system::{Border3DSide, Border3DStyle, Visuals};
 use crate::theme::{ThemeClass, ThemeRenderer};
 use kubuno_drive_desktop_app_controls::geometry::Rect;
 use kubuno_drive_desktop_app_controls::{Canvas, Renderer, TextFormats, Theme};
 use windows::core::Result;
+use windows::Win32::Graphics::Direct2D::{ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_PRIMITIVE_BLEND_COPY, D2D1_PRIMITIVE_BLEND_SOURCE_OVER, D2D1_ROUNDED_RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap1, ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_PRIMITIVE_BLEND_COPY,
-    D2D1_PRIMITIVE_BLEND_SOURCE_OVER, D2D1_ROUNDED_RECT,
-};
-use windows::Win32::Graphics::DirectWrite::{
-    IDWriteTextFormat, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-};
+use windows::Win32::Graphics::DirectWrite::{DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER};
 
 /// The width and height of the layout box [`Canvas::measure`] lays text out
 /// in: large enough for any single line, finite so DirectWrite's metrics stay
@@ -68,10 +60,10 @@ pub struct Painter<'a> {
     /// Background-colour stack, published to widgets through `Canvas::current_bg`
     /// / `push_bg` / `pop_bg`. Empty = the outermost surface, whose value is
     /// [`Painter::ground`].
-    bg_stack:     std::cell::RefCell<Vec<D2D1_COLOR_F>>,
+    bg_stack:     std::cell::RefCell<Vec<Color>>,
     /// What `current_bg` answers while nothing has been pushed: the colour the
     /// host really cleared the surface to (see [`Painter::set_ground`]).
-    ground:       std::cell::Cell<D2D1_COLOR_F>,
+    ground:       std::cell::Cell<Color>,
     /// The scroll offsets in force (see `Canvas::push_offset`), each with the
     /// transform and origin it replaced so `pop_offset` restores them exactly.
     offsets:      std::cell::RefCell<Vec<(windows_numerics::Matrix3x2, (f32, f32))>>,
@@ -83,6 +75,8 @@ pub struct Painter<'a> {
     clips:        std::cell::RefCell<Vec<Rect>>,
     /// The open `begin_extent` scopes, innermost last.
     extents:      std::cell::RefCell<Vec<ExtentScope>>,
+    /// The scroll offsets and the transforms pushed through `Canvas::push_transform` (Canvas v2).
+    transforms:   kubuno_drive_desktop_app_controls::d2d_v2::TransformStack,
 }
 
 /// One `Canvas::begin_extent` scope: where content coordinates started, how
@@ -118,6 +112,7 @@ impl<'a> Painter<'a> {
             origin: std::cell::Cell::new((0.0, 0.0)),
             clips: std::cell::RefCell::new(Vec::new()),
             extents: std::cell::RefCell::new(Vec::new()),
+            transforms: Default::default(),
         })
     }
 
@@ -139,18 +134,18 @@ impl<'a> Painter<'a> {
     /// no square block appears around a rounded panel or its shadow).
     ///
     /// Defaults to the theme's window background, the historical value.
-    pub fn set_ground(&self, colour: D2D1_COLOR_F) {
+    pub fn set_ground(&self, colour: Color) {
         self.ground.set(colour);
     }
 
     /// The colour `current_bg` answers while nothing has been pushed (see
     /// [`Painter::set_ground`]).
-    pub fn ground(&self) -> D2D1_COLOR_F {
+    pub fn ground(&self) -> Color {
         self.ground.get()
     }
 
-    fn set_color(&self, color: &D2D1_COLOR_F) -> &ID2D1SolidColorBrush {
-        unsafe { self.brush.SetColor(color) };
+    fn set_color(&self, color: &Color) -> &ID2D1SolidColorBrush {
+        unsafe { self.brush.SetColor(&D2D1_COLOR_F::from(*color)) };
         &self.brush
     }
 
@@ -175,8 +170,7 @@ impl<'a> Painter<'a> {
     /// The transform the scroll offsets put in force: identity, or a pure
     /// translation by [`Painter::origin`].
     fn base_transform(&self) -> windows_numerics::Matrix3x2 {
-        let (x, y) = self.origin.get();
-        windows_numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: x, M32: y }
+        self.transforms.current(self.origin.get())
     }
 
     /// Records that `rect` (in the current, possibly offset, coordinates) was
@@ -220,11 +214,14 @@ impl<'a> Painter<'a> {
         &self,
         text: &str,
         rect: &Rect,
-        format: &IDWriteTextFormat,
-        color: &D2D1_COLOR_F,
-        alignment: DWRITE_TEXT_ALIGNMENT,
+        format: &TextFormat,
+        color: &Color,
+        alignment: TextAlign,
         ellipsis: bool,
     ) {
+        let Some(format) = self.renderer.dwrite_format(format) else { return };
+        let format = &format;
+        let alignment = alignment.into();
         let wide: Vec<u16> = text.encode_utf16().collect();
         let r = self.snap(rect);
         unsafe {
@@ -274,10 +271,9 @@ impl<'a> Painter<'a> {
         name: &'static str,
         rect: &Rect,
         size: f32,
-        base: D2D1_COLOR_F,
-        pick: &dyn Fn(&kubuno_drive_desktop_app_controls::IconLayer) -> D2D1_COLOR_F,
+        base: Color,
+        pick: &dyn Fn(&kubuno_drive_desktop_app_controls::IconLayer) -> Color,
     ) {
-        use windows::core::Interface;
         let spec = kubuno_drive_desktop_app_controls::icon_source::parse(name);
         if spec.is_image() {
             let drawn = crate::icon_image::draw(self.ctx, name, (rect.left, rect.top, rect.right, rect.bottom), size, self.scale.get(), base, self.theme);
@@ -286,19 +282,12 @@ impl<'a> Painter<'a> {
             }
             return;
         }
-        let Ok(factory) = self
-            .renderer
-            .d2d_factory
-            .cast::<windows::Win32::Graphics::Direct2D::ID2D1Factory>()
-        else {
-            return;
-        };
         // A glyph with options: `spec.source` is a part of `name`, itself `'static`.
         let (name, size) = (spec.source, spec.size.map_or(size, |(w, h)| w.min(h)));
         let tint = spec.tint.and_then(|t| crate::icon_image::tint_color(t, Some(self.theme)));
+        let stroke_style = self.renderer.round_stroke_style();
         let mut icons = self.renderer.vector_icons.borrow_mut();
-        let stroke_style = icons.stroke_style(&factory).cloned();
-        let Some((layers, viewbox)) = icons.get_layers(&factory, name) else { return };
+        let Some((layers, viewbox)) = icons.get_layers(name) else { return };
         let k = size / viewbox;
         let left = self.px((rect.left + rect.right) / 2.0 - size / 2.0);
         let top = self.px((rect.top + rect.bottom) / 2.0 - size / 2.0);
@@ -308,7 +297,8 @@ impl<'a> Painter<'a> {
         // Composed onto the scroll offset in force, and restored to it after.
         let (ox, oy) = self.origin.get();
         unsafe {
-            for layer in layers {
+            for (index, layer) in layers.iter().enumerate() {
+                let Some(geometry) = self.renderer.icon_geometry(name, index, layer) else { continue };
                 // The layer's own group transform composed with the icon's
                 // scale and placement, which keeps the path data verbatim.
                 let [a, b, cc, d, e, f2] = layer.transform;
@@ -320,12 +310,19 @@ impl<'a> Painter<'a> {
                     M31: flip * e * k + shift + left + ox,
                     M32: f2 * k + top + oy,
                 };
+                // Under a pushed transform (Canvas v2), the icon's placement composes onto it.
+                let transform = if self.transforms.transformed() {
+                    let local = windows_numerics::Matrix3x2 { M31: transform.M31 - ox, M32: transform.M32 - oy, ..transform };
+                    kubuno_drive_desktop_app_controls::d2d_v2::mul(&local, &self.base_transform())
+                } else {
+                    transform
+                };
                 self.ctx.SetTransform(&transform);
                 // An explicit tint wins over everything; then a fixed brand colour wins over the
                 // themed role: module logos are painted in their own colours, like their web
                 // counterparts.
                 let c = match tint {
-                    Some(t) => D2D1_COLOR_F { a: t.a * layer.opacity, ..t },
+                    Some(t) => Color { a: t.a * layer.opacity, ..t },
                     None => layer.color.unwrap_or_else(|| pick(layer)),
                 };
                 let brush = self.set_color(&c);
@@ -333,12 +330,12 @@ impl<'a> Painter<'a> {
                     // Outlined (Lucide): the width is in design units, so the
                     // matrix scales it along with the geometry.
                     Some(width) => self.ctx.DrawGeometry(
-                        &layer.geometry,
+                        &geometry,
                         brush,
                         width,
                         stroke_style.as_ref(),
                     ),
-                    None => self.ctx.FillGeometry(&layer.geometry, brush, None),
+                    None => self.ctx.FillGeometry(&geometry, brush, None),
                 }
             }
             self.ctx.SetTransform(&self.base_transform());
@@ -359,7 +356,7 @@ impl Canvas for Painter<'_> {
         self.scale.get().max(0.01)
     }
 
-    fn fill_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F) {
+    fn fill_rounded(&self, rect: &Rect, radius: f32, color: &Color) {
         self.touch(rect);
         let rr = D2D1_ROUNDED_RECT {
             rect: self.snap(rect).d2d(),
@@ -379,7 +376,7 @@ impl Canvas for Painter<'_> {
     /// family), whose `TabContainer` is exactly this shape, so approximating it
     /// would make the tab reference comparison lie. The honest geometry is
     /// drawn here instead.
-    fn fill_top_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F) {
+    fn fill_top_rounded(&self, rect: &Rect, radius: f32, color: &Color) {
         use windows::core::Interface;
         self.touch(rect);
         let r = self.snap(rect);
@@ -441,7 +438,7 @@ impl Canvas for Painter<'_> {
         }
     }
 
-    fn fill_triangle(&self, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: &D2D1_COLOR_F) {
+    fn fill_triangle(&self, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: &Color) {
         use windows::core::Interface;
         let Ok(factory) = self
             .renderer
@@ -491,7 +488,7 @@ impl Canvas for Painter<'_> {
         start: f32,
         sweep: f32,
         width: f32,
-        color: &D2D1_COLOR_F,
+        color: &Color,
     ) {
         use windows::core::Interface;
         use windows::Win32::Graphics::Direct2D::Common::{
@@ -556,7 +553,7 @@ impl Canvas for Painter<'_> {
         }
     }
 
-    fn stroke_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F) {
+    fn stroke_rounded(&self, rect: &Rect, radius: f32, color: &Color) {
         self.touch(rect);
         let s = self.scale.get().max(0.01);
         let snapped = Rect::new(
@@ -569,7 +566,7 @@ impl Canvas for Painter<'_> {
         unsafe { self.ctx.DrawRoundedRectangle(&rr, self.set_color(color), 1.0 / s, None) };
     }
 
-    fn stroke_rounded_w(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F, width: f32) {
+    fn stroke_rounded_w(&self, rect: &Rect, radius: f32, color: &Color, width: f32) {
         self.touch(rect);
         // Drawn INWARD: the stroke straddles the path, so the rect is inset by
         // half the width to keep the border inside the shape.
@@ -592,12 +589,12 @@ impl Canvas for Painter<'_> {
         &self,
         text: &str,
         rect: &Rect,
-        format: &IDWriteTextFormat,
-        color: &D2D1_COLOR_F,
+        format: &TextFormat,
+        color: &Color,
         centered: bool,
     ) {
         let alignment =
-            if centered { DWRITE_TEXT_ALIGNMENT_CENTER } else { DWRITE_TEXT_ALIGNMENT_LEADING };
+            if centered { TextAlign::Center } else { TextAlign::Leading };
         self.draw_layout(text, rect, format, color, alignment, false);
     }
 
@@ -605,9 +602,9 @@ impl Canvas for Painter<'_> {
         &self,
         text: &str,
         rect: &Rect,
-        format: &IDWriteTextFormat,
-        color: &D2D1_COLOR_F,
-        alignment: DWRITE_TEXT_ALIGNMENT,
+        format: &TextFormat,
+        color: &Color,
+        alignment: TextAlign,
     ) {
         self.draw_layout(text, rect, format, color, alignment, false);
     }
@@ -616,27 +613,29 @@ impl Canvas for Painter<'_> {
         &self,
         text: &str,
         rect: &Rect,
-        format: &IDWriteTextFormat,
-        color: &D2D1_COLOR_F,
+        format: &TextFormat,
+        color: &Color,
     ) {
-        self.draw_layout(text, rect, format, color, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+        self.draw_layout(text, rect, format, color, TextAlign::Leading, true);
     }
 
     fn text_ellipsis_center(
         &self,
         text: &str,
         rect: &Rect,
-        format: &IDWriteTextFormat,
-        color: &D2D1_COLOR_F,
+        format: &TextFormat,
+        color: &Color,
     ) {
-        self.draw_layout(text, rect, format, color, DWRITE_TEXT_ALIGNMENT_CENTER, true);
+        self.draw_layout(text, rect, format, color, TextAlign::Center, true);
     }
 
-    fn image(&self, bitmap: &ID2D1Bitmap1, rect: &Rect, size: f32) {
+    fn image(&self, bitmap: &Image, rect: &Rect, size: f32) {
         self.image_alpha(bitmap, rect, size, 1.0);
     }
 
-    fn image_alpha(&self, bitmap: &ID2D1Bitmap1, rect: &Rect, size: f32, alpha: f32) {
+    fn image_alpha(&self, image: &Image, rect: &Rect, size: f32, alpha: f32) {
+        let Some(bitmap) = self.renderer.bitmap(image) else { return };
+        let bitmap = &bitmap;
         let s = self.scale.get().max(0.01);
         let size_px = (size * s).round();
         let cx = (rect.left + rect.right) / 2.0;
@@ -657,9 +656,9 @@ impl Canvas for Painter<'_> {
         }
     }
 
-    fn vector_icon(&self, name: &'static str, rect: &Rect, size: f32, color: &D2D1_COLOR_F) {
+    fn vector_icon(&self, name: &'static str, rect: &Rect, size: f32, color: &Color) {
         let color = *color;
-        self.vector(name, rect, size, color, &move |layer| D2D1_COLOR_F {
+        self.vector(name, rect, size, color, &move |layer| Color {
             a: color.a * layer.opacity,
             ..color
         });
@@ -670,23 +669,25 @@ impl Canvas for Painter<'_> {
         name: &'static str,
         rect: &Rect,
         size: f32,
-        fg: &D2D1_COLOR_F,
-        accent: &D2D1_COLOR_F,
+        fg: &Color,
+        accent: &Color,
     ) {
         use kubuno_drive_desktop_app_controls::LayerRole;
         let (fg, accent) = (*fg, *accent);
-        let contrast = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+        let contrast = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
         self.vector(name, rect, size, fg, &move |layer| {
             let base = match layer.role {
                 LayerRole::Accent => accent,
                 LayerRole::AccentContrast => contrast,
                 _ => fg,
             };
-            D2D1_COLOR_F { a: base.a * layer.opacity, ..base }
+            Color { a: base.a * layer.opacity, ..base }
         });
     }
 
-    fn measure(&self, text: &str, format: &IDWriteTextFormat) -> f32 {
+    fn measure(&self, text: &str, format: &TextFormat) -> f32 {
+        let Some(format) = self.renderer.dwrite_format(format) else { return 0.0 };
+        let format = &format;
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             // A finite layout box, like kubuno-drive-desktop's `Renderer::measure_width`:
@@ -731,7 +732,7 @@ impl Canvas for Painter<'_> {
             radiusX: radius,
             radiusY: radius,
         };
-        let clear = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+        let clear = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
         unsafe {
             // COPY *replaces* the destination pixels instead of blending into
             // them, which is the only way a fill can remove what is already
@@ -805,13 +806,13 @@ impl Canvas for Painter<'_> {
     // a `RefCell<Vec<_>>`. A paint pass is single-threaded, so a cell suffices;
     // `push_bg`/`pop_bg` mirror the clip stack right above.
 
-    fn current_bg(&self) -> D2D1_COLOR_F {
+    fn current_bg(&self) -> Color {
         // With nothing pushed, the outermost surface is what the host cleared
         // to before the paint started (see `set_ground`).
         self.bg_stack.borrow().last().copied().unwrap_or(self.ground.get())
     }
 
-    fn push_bg(&self, colour: D2D1_COLOR_F) {
+    fn push_bg(&self, colour: Color) {
         self.bg_stack.borrow_mut().push(colour);
     }
 
@@ -830,6 +831,7 @@ impl Canvas for Painter<'_> {
         let (dx, dy) = (self.px(dx), self.px(dy));
         let prev = self.origin.get();
         self.offsets.borrow_mut().push((self.base_transform(), prev));
+        self.transforms.push_offset(dx, dy);
         self.origin.set((prev.0 + dx, prev.1 + dy));
         unsafe { self.ctx.SetTransform(&self.base_transform()) };
         super::shift_content_offset(dx, dy);
@@ -838,6 +840,7 @@ impl Canvas for Painter<'_> {
     fn pop_offset(&self) {
         let Some((transform, origin)) = self.offsets.borrow_mut().pop() else { return };
         let now = self.origin.get();
+        self.transforms.pop_offset();
         self.origin.set(origin);
         unsafe { self.ctx.SetTransform(&transform) };
         super::shift_content_offset(origin.0 - now.0, origin.1 - now.1);
@@ -851,6 +854,58 @@ impl Canvas for Painter<'_> {
     fn end_extent(&self) -> Option<(f32, f32)> {
         let scope = self.extents.borrow_mut().pop()?;
         scope.reach.map(|(x, y)| (x - scope.origin.0, y - scope.origin.1))
+    }
+
+    // ── Canvas v2 (PORTABLE-DESKTOP.md 4.3), through the shared Direct2D implementation ──
+
+    fn push_transform(&self, transform: &kubuno_desktop_gfx::Affine) {
+        self.transforms.push_transform(transform);
+        unsafe { self.ctx.SetTransform(&self.base_transform()) };
+    }
+
+    fn pop_transform(&self) {
+        self.transforms.pop_transform();
+        unsafe { self.ctx.SetTransform(&self.base_transform()) };
+    }
+
+    fn push_layer(&self, opacity: f32, clip: Option<&kubuno_desktop_gfx::Path>) {
+        kubuno_drive_desktop_app_controls::d2d_v2::push_layer(self.renderer, self.ctx, opacity, clip);
+    }
+
+    fn pop_layer(&self) {
+        unsafe { self.ctx.PopLayer() };
+    }
+
+    fn fill_path(&self, path: &kubuno_desktop_gfx::Path, fill_rule: kubuno_desktop_gfx::FillRule, brush: &kubuno_desktop_gfx::Brush) {
+        self.touch(&kubuno_drive_desktop_app_controls::d2d::path_bounds(path));
+        kubuno_drive_desktop_app_controls::d2d_v2::fill_path(self.renderer, self.ctx, path, fill_rule, brush);
+    }
+
+    fn stroke_path(&self, path: &kubuno_desktop_gfx::Path, pen: &kubuno_desktop_gfx::Pen, brush: &kubuno_desktop_gfx::Brush) {
+        self.touch(&kubuno_drive_desktop_app_controls::d2d::path_bounds(path).inflate(pen.width / 2.0, pen.width / 2.0));
+        kubuno_drive_desktop_app_controls::d2d_v2::stroke_path(self.renderer, self.ctx, path, pen, brush);
+    }
+
+    fn draw_image(
+        &self,
+        image: &kubuno_desktop_gfx::Image,
+        dest: &Rect,
+        src: Option<&Rect>,
+        opacity: f32,
+        transform: Option<&kubuno_desktop_gfx::Affine>,
+    ) {
+        self.touch(dest);
+        kubuno_drive_desktop_app_controls::d2d_v2::draw_image(self.renderer, self.ctx, &self.base_transform(), image, dest, src, opacity, transform);
+    }
+
+    fn draw_text_layout(&self, layout: &kubuno_desktop_gfx::TextLayout, origin: kubuno_desktop_gfx::Point, brush: &kubuno_desktop_gfx::Brush) {
+        if let Some(drawn) = kubuno_drive_desktop_app_controls::d2d_v2::draw_text_layout(self.renderer, self.ctx, layout, origin, brush) {
+            self.touch(&drawn);
+        }
+    }
+
+    fn measure_text(&self, text: &str, format: &kubuno_desktop_gfx::TextFormat) -> kubuno_desktop_gfx::TextMetrics {
+        kubuno_drive_desktop_app_controls::d2d_v2::measure_text(self.renderer, text, format)
     }
 
     // ── Device access (the `Graphics` layer of `kubuno_desktop_ui::graphics`) ───────
@@ -879,7 +934,9 @@ impl ControlCanvas for Painter<'_> {
         Some(self.renderer)
     }
 
-    fn draw_bitmap(&self, bitmap: &ID2D1Bitmap1, dest: &Rect, alpha: f32) {
+    fn draw_bitmap(&self, image: &Image, dest: &Rect, alpha: f32) {
+        let Some(bitmap) = self.renderer.bitmap(image) else { return };
+        let bitmap = &bitmap;
         self.touch(dest);
         unsafe {
             self.ctx.DrawBitmap(bitmap, Some(&dest.d2d()), alpha.clamp(0.0, 1.0), D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
@@ -903,7 +960,7 @@ impl ControlCanvas for Painter<'_> {
         part: i32,
         state: i32,
         rect: Rect,
-        background: D2D1_COLOR_F,
+        background: Color,
     ) -> bool {
         let Some(class) = ThemeClass::from_name(class) else { return false };
         let Some(cached) = self.parts.draw_part(self.ctx, class, part, state, rect, background)
@@ -932,12 +989,12 @@ impl Painter<'_> {
     // same pixels by construction.
 
     /// A square filled rectangle - see [`ControlCanvas::fill_rect`].
-    pub fn fill_rect(&self, rect: &Rect, color: &D2D1_COLOR_F) {
+    pub fn fill_rect(&self, rect: &Rect, color: &Color) {
         ControlCanvas::fill_rect(self, rect, color);
     }
 
     /// A square one-pixel outline - see [`ControlCanvas::stroke_rect`].
-    pub fn stroke_rect(&self, rect: &Rect, color: &D2D1_COLOR_F) {
+    pub fn stroke_rect(&self, rect: &Rect, color: &Color) {
         ControlCanvas::stroke_rect(self, rect, color);
     }
 
@@ -1026,7 +1083,7 @@ impl Painter<'_> {
                     radiusY: (radius + d).max(0.0),
                 };
                 let color =
-                    D2D1_COLOR_F { r: sr, g: sg, b: sb, a: 1.0 - (-step).exp() };
+                    Color { r: sr, g: sg, b: sb, a: 1.0 - (-step).exp() };
                 unsafe { self.ctx.FillRoundedRectangle(&rr, self.set_color(&color)) };
             }
         }

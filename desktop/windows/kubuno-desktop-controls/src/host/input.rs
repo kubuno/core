@@ -37,12 +37,12 @@
 //! an editor that ignores composition keeps working; one that wants the web's
 //! inline look draws `text` at its caret, underlined, until the next update.
 
+use kubuno_desktop_gfx::Color;
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 /// Virtual-key codes a page matches [`InputEvent::Key::vk`] against.
 ///
@@ -319,9 +319,9 @@ thread_local! {
     /// Whether something already scrolled with this frame's wheel travel.
     static WHEEL_CLAIMED: Cell<bool> = const { Cell::new(false) };
     /// The caption colours (band, ink) this frame asked for, if any.
-    static CAPTION_COLORS: Cell<Option<(D2D1_COLOR_F, D2D1_COLOR_F)>> = const { Cell::new(None) };
+    static CAPTION_COLORS: Cell<Option<(Color, Color)>> = const { Cell::new(None) };
     /// The ink of the window's title band as the frame starts (see [`band_ink`]).
-    static BAND_INK: Cell<Option<D2D1_COLOR_F>> = const { Cell::new(None) };
+    static BAND_INK: Cell<Option<Color>> = const { Cell::new(None) };
     /// The shortest wake-up delay asked for during the current frame, in ms
     /// (see [`request_wake_after`]).
     static WAKE_AFTER: Cell<Option<u32>> = const { Cell::new(None) };
@@ -490,7 +490,7 @@ pub(crate) fn take_close_cancelled() -> bool {
 }
 
 /// The caption colours the frame that just ended asked for.
-pub(crate) fn frame_caption_colors() -> Option<(D2D1_COLOR_F, D2D1_COLOR_F)> {
+pub(crate) fn frame_caption_colors() -> Option<(Color, Color)> {
     CAPTION_COLORS.with(|c| c.get())
 }
 
@@ -539,8 +539,8 @@ pub(crate) struct WindowState {
     repaint_after: Option<u32>,
     main_hwnd: isize,
     wheel_claimed: bool,
-    caption_colors: Option<(D2D1_COLOR_F, D2D1_COLOR_F)>,
-    band_ink: Option<D2D1_COLOR_F>,
+    caption_colors: Option<(Color, Color)>,
+    band_ink: Option<Color>,
     wake_after: Option<u32>,
     close_deferred: bool,
     close_cancelled: bool,
@@ -635,7 +635,7 @@ pub fn events() -> Vec<InputEvent> {
 /// accent. Asked for EVERY frame by whatever owns the top of the window (a
 /// ribbon whose tab strip must continue into the caption); a frame that does
 /// not ask gets the accent back.
-pub fn set_caption_colors(band: D2D1_COLOR_F, ink: D2D1_COLOR_F) {
+pub fn set_caption_colors(band: Color, ink: Color) {
     CAPTION_COLORS.with(|c| c.set(Some((band, ink))));
 }
 
@@ -644,12 +644,12 @@ pub fn set_caption_colors(band: D2D1_COLOR_F, ink: D2D1_COLOR_F) {
 /// frame's ribbon, or the view's `TitleBarForeground`). `None`: the theme's accent band, its ink the
 /// theme's `OnPrimary`. Controls placed in the band (the header's buttons) follow it, so a live theme
 /// switch that recolours the band recolours them too.
-pub fn band_ink() -> Option<D2D1_COLOR_F> {
+pub fn band_ink() -> Option<Color> {
     CAPTION_COLORS.with(|c| c.get()).map(|(_, ink)| ink).or_else(|| BAND_INK.with(|c| c.get()))
 }
 
 /// Sets the band's ink as a frame starts (the host, see [`band_ink`]).
-pub(crate) fn set_band_ink(ink: Option<D2D1_COLOR_F>) {
+pub(crate) fn set_band_ink(ink: Option<Color>) {
     BAND_INK.with(|c| c.set(ink));
 }
 

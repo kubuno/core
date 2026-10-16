@@ -301,6 +301,81 @@ impl Hash for TextFormat {
     }
 }
 
+/// What [`TextFormat`] text measures on one line (Canvas v2 `measure_text`), in DIP.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextMetrics {
+    /// The advance of the text, trailing whitespace included (DirectWrite's
+    /// `widthIncludingTrailingWhitespace`).
+    pub width: f32,
+    /// The height of the laid-out line box.
+    pub height: f32,
+    /// The font's ascent, descent and line gap at the format's size.
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_gap: f32,
+}
+
+/// Vertical placement of a paragraph in its box (`DWRITE_PARAGRAPH_ALIGNMENT`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum ParagraphAlign {
+    #[default]
+    Near,
+    Center,
+    Far,
+}
+
+/// A style override over a byte range of a [`TextLayout`]'s text. `None` keeps the base format's value.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextRun {
+    /// Byte range into [`TextLayout::text`] (must fall on UTF-8 character boundaries).
+    pub range: std::ops::Range<usize>,
+    pub family: Option<Arc<str>>,
+    pub size: Option<f32>,
+    pub weight: Option<u16>,
+    pub style: Option<FontStyle>,
+    /// The run's colour; `None` draws it with the brush given to `draw_text_layout`.
+    pub color: Option<Color>,
+    pub underline: bool,
+    pub strikethrough: bool,
+}
+
+/// A multi-run paragraph as a VALUE (Canvas v2 `draw_text_layout`): what an `IDWriteTextLayout` with
+/// range formatting described, without a device. Each backend lays it out with its own text engine.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextLayout {
+    pub text: String,
+    /// The base format every run starts from.
+    pub format: TextFormat,
+    /// The layout box (lines wrap at `max_width` when the format wraps).
+    pub max_width: f32,
+    pub max_height: f32,
+    pub align: TextAlign,
+    pub paragraph_align: ParagraphAlign,
+    /// Trims the text with an ellipsis at the box's edge.
+    pub ellipsis: bool,
+    pub runs: Vec<TextRun>,
+}
+
+impl TextLayout {
+    pub fn new(text: impl Into<String>, format: TextFormat, max_width: f32, max_height: f32) -> Self {
+        Self {
+            text: text.into(),
+            format,
+            max_width,
+            max_height,
+            align: TextAlign::Leading,
+            paragraph_align: ParagraphAlign::Near,
+            ellipsis: false,
+            runs: Vec::new(),
+        }
+    }
+
+    pub fn with_run(mut self, run: TextRun) -> Self {
+        self.runs.push(run);
+        self
+    }
+}
+
 // -------------------------------------------------------------------------------------------------
 // Images
 // -------------------------------------------------------------------------------------------------
@@ -315,6 +390,9 @@ pub struct Image {
     width: u32,
     height: u32,
     pixels: Arc<[u8]>,
+    /// Resolution (pixels per inch, x and y): one pixel is `96 / dpi` DIP. 96 unless the file said
+    /// otherwise (a PNG `pHYs`, a JPEG density), as WIC and WinForms report it.
+    dpi: (f32, f32),
 }
 
 impl std::fmt::Debug for Image {
@@ -331,6 +409,7 @@ impl Image {
             width,
             height,
             pixels: pixels.into(),
+            dpi: (96.0, 96.0),
         })
     }
 
@@ -344,6 +423,23 @@ impl Image {
             }
         }
         Self::from_premultiplied_rgba(width, height, pixels)
+    }
+
+    /// The same image with resolution `dpi` (x, y); non-positive values keep 96.
+    pub fn with_dpi(mut self, dpi: (f32, f32)) -> Self {
+        let ok = |v: f32| if v.is_finite() && v > 0.0 { v } else { 96.0 };
+        self.dpi = (ok(dpi.0), ok(dpi.1));
+        self
+    }
+
+    /// The resolution (x, y) in pixels per inch.
+    pub fn dpi(&self) -> (f32, f32) {
+        self.dpi
+    }
+
+    /// The size in DIP: the pixel size at the image's resolution.
+    pub fn size_dip(&self) -> (f32, f32) {
+        (self.width as f32 * 96.0 / self.dpi.0, self.height as f32 * 96.0 / self.dpi.1)
     }
 
     pub fn id(&self) -> u64 {

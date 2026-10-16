@@ -44,6 +44,7 @@
 use crate::geometry::Rect;
 use kubuno_desktop_gfx::Color;
 use kubuno_desktop_gfx::Image;
+use kubuno_desktop_gfx::{Affine, Brush, FillRule, Path, Pen, Point, TextLayout, TextMetrics};
 use kubuno_desktop_gfx::{TextAlign, TextFormat};
 
 /// The drawing surface a control receives to paint itself.
@@ -298,6 +299,49 @@ pub trait Canvas {
 
     /// Pops the last [`Canvas::push_bg`].
     fn pop_bg(&self) {}
+
+    // ------------------------------------------------------------------
+    // Canvas v2 (PORTABLE-DESKTOP.md 4.3) - what apps and the `Graphics`
+    // layer used to do with the raw device: transforms, opacity layers,
+    // paths with brushes and pens, transformed images, multi-run text and
+    // full text metrics. Every backend implements them; the defaults only
+    // keep an out-of-date or headless Canvas compiling (they draw nothing,
+    // except `measure_text`, which answers from `measure`).
+    // ------------------------------------------------------------------
+
+    /// Multiplies `transform` onto the current transform (it applies FIRST,
+    /// in the coordinates in force) until the matching
+    /// [`Canvas::pop_transform`]. Nests with [`Canvas::push_offset`].
+    fn push_transform(&self, _transform: &Affine) {}
+
+    /// Pops the last [`Canvas::push_transform`].
+    fn pop_transform(&self) {}
+
+    /// Starts a layer: what is drawn until [`Canvas::pop_layer`] is composited
+    /// with `opacity`, clipped to `clip` (in the current coordinates) when given.
+    fn push_layer(&self, _opacity: f32, _clip: Option<&Path>) {}
+
+    /// Ends the last [`Canvas::push_layer`].
+    fn pop_layer(&self) {}
+
+    /// Fills `path` (current coordinates, no pixel snapping) with `brush`.
+    fn fill_path(&self, _path: &Path, _fill_rule: FillRule, _brush: &Brush) {}
+
+    /// Strokes `path` with `pen` (width in current units, dashes, caps, joins) and `brush`.
+    fn stroke_path(&self, _path: &Path, _pen: &Pen, _brush: &Brush) {}
+
+    /// Draws `image` (or its `src` part, in image pixels) stretched into `dest`, with `opacity`,
+    /// after `transform` (applied to `dest`, e.g. a rotation about its centre) when given.
+    fn draw_image(&self, _image: &Image, _dest: &Rect, _src: Option<&Rect>, _opacity: f32, _transform: Option<&Affine>) {}
+
+    /// Draws a multi-run paragraph with its box's top-left at `origin`; runs without a colour of
+    /// their own are drawn with `brush`.
+    fn draw_text_layout(&self, _layout: &TextLayout, _origin: Point, _brush: &Brush) {}
+
+    /// The metrics of `text` set on one line in `format` (a superset of [`Canvas::measure`]).
+    fn measure_text(&self, text: &str, format: &TextFormat) -> TextMetrics {
+        TextMetrics { width: self.measure(text, format), height: format.size * 1.33, ..Default::default() }
+    }
 
     // ------------------------------------------------------------------
     // Device access - for a drawing layer built ABOVE the primitives (the

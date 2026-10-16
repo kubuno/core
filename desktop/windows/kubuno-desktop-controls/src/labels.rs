@@ -41,14 +41,10 @@
 //!   properties are modelled as `Option<Size>`; the host blits the pixels into
 //!   the rectangle the control computes.
 
+use kubuno_desktop_gfx::{Color, TextAlign, TextFormat};
 use std::cell::RefCell;
 
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING,
-};
+use windows::Win32::Graphics::DirectWrite::{DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED};
 
 use crate::control::{Control, ControlBase, ControlCanvas, ControlState, FontRole};
 use crate::enums::{BorderStyle, ContentAlignment, FlatStyle, Padding, Size};
@@ -64,8 +60,8 @@ use crate::{Canvas, Rect};
 /// Used ONLY for the handful of values below, each of which is a colour the
 /// toolkit paints that `GetSysColor` cannot answer for - never as a shortcut
 /// around [`SystemColors`].
-const fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
+const fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color {
         r: r as f32 / 255.0,
         g: g as f32 / 255.0,
         b: b as f32 / 255.0,
@@ -87,16 +83,16 @@ const fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
 /// rules) - so the port resolves to IE's shipped default, exactly as
 /// [`LinkBehavior::underlined`] resolves `SystemDefault` without reading
 /// *Underline links*.
-const IE_LINK_COLOR: D2D1_COLOR_F = rgb(0, 0, 255);
+const IE_LINK_COLOR: Color = rgb(0, 0, 255);
 
 /// `VisitedLinkColor`'s shipped default - IE's purple, `#800080`. Sampled at
 /// (382,198) in the reference sheet; no `COLOR_*` index carries it.
-const IE_VISITED_LINK_COLOR: D2D1_COLOR_F = rgb(128, 0, 128);
+const IE_VISITED_LINK_COLOR: Color = rgb(128, 0, 128);
 
 /// `ActiveLinkColor`'s shipped default - IE's red, `#FF0000`. The sheet has
 /// nothing mid-click to confirm it, so it comes from the toolkit itself:
 /// `new LinkLabel().ActiveLinkColor` answers `#FF0000` on this machine.
-const IE_ACTIVE_LINK_COLOR: D2D1_COLOR_F = rgb(255, 0, 0);
+const IE_ACTIVE_LINK_COLOR: Color = rgb(255, 0, 0);
 
 /// `DisabledLinkColor`'s shipped default - `#858585`, which is
 /// `ControlPaint.Dark(SystemColors.Control)`, again read back from a real
@@ -106,23 +102,23 @@ const IE_ACTIVE_LINK_COLOR: D2D1_COLOR_F = rgb(255, 0, 0);
 /// disabled **label text** are two different greys in this toolkit, and neither
 /// of them is the one Windows publishes for inert text; see [`text_color`] for
 /// the other.
-const DISABLED_LINK_COLOR: D2D1_COLOR_F = rgb(0x85, 0x85, 0x85);
+const DISABLED_LINK_COLOR: Color = rgb(0x85, 0x85, 0x85);
 
 /// The themed progress-bar frame, `#BCBCBC` - sampled at (1100,114) in
 /// `05-labels.png`. No `COLOR_*` index carries it: it belongs to the visual
 /// style's `PP_BAR` part, which Windows publishes through UxTheme rather than
 /// through `GetSysColor`.
-const BAR_FRAME: D2D1_COLOR_F = rgb(0xBC, 0xBC, 0xBC);
+const BAR_FRAME: Color = rgb(0xBC, 0xBC, 0xBC);
 
 /// The progress-bar well, `#E6E6E6` - sampled at (1100,125). Close to
 /// `COLOR_3DLIGHT` (`#E3E3E3` here) but not equal to it, which is exactly why
 /// it is not taken from [`SystemColors`].
-const BAR_TROUGH: D2D1_COLOR_F = rgb(0xE6, 0xE6, 0xE6);
+const BAR_TROUGH: Color = rgb(0xE6, 0xE6, 0xE6);
 
 /// The progress-bar fill, `#0F7B0F` - sampled at (1009,125), the green the
 /// reference sheet's `PP_CHUNK` is painted in. It is a theme colour, not a
 /// system colour and not an accent: no `SystemColors` entry is green.
-const BAR_FILL: D2D1_COLOR_F = rgb(0x0F, 0x7B, 0x0F);
+const BAR_FILL: Color = rgb(0x0F, 0x7B, 0x0F);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The system UI font
@@ -158,7 +154,7 @@ fn line_height(size_dip: f32) -> f32 {
 /// that asks for a bigger face therefore comes out at the message size in bold;
 /// that is a deliberate collapse, not an oversight, and it keeps a control from
 /// inventing a point size the system never published.
-fn font_format(fonts: &SystemFonts, role: FontRole) -> &IDWriteTextFormat {
+fn font_format(fonts: &SystemFonts, role: FontRole) -> &TextFormat {
     match role {
         FontRole::Caption | FontRole::Body => &fonts.message,
         FontRole::CaptionStrong | FontRole::BodyStrong | FontRole::Heading | FontRole::Title => {
@@ -218,9 +214,9 @@ fn ui_fonts(c: &dyn Canvas) -> Option<SystemFonts> {
 /// `gray_text` here would be a visibly darker grey than the toolkit's.
 fn text_color(
     colors: &SystemColors,
-    fore: Option<D2D1_COLOR_F>,
+    fore: Option<Color>,
     enabled: bool,
-) -> D2D1_COLOR_F {
+) -> Color {
     if enabled {
         fore.unwrap_or(colors.control_text)
     } else {
@@ -256,11 +252,11 @@ fn paint_border(c: &dyn ControlCanvas, bounds: Rect, style: BorderStyle) {
 /// The DirectWrite horizontal alignment for a content alignment's horizontal
 /// third. Vertical placement is done by positioning the one-line band, so only
 /// the horizontal axis reaches the text call.
-fn h_alignment(a: ContentAlignment) -> DWRITE_TEXT_ALIGNMENT {
+fn h_alignment(a: ContentAlignment) -> TextAlign {
     match a.fractions().0 {
-        x if x < 0.25 => DWRITE_TEXT_ALIGNMENT_LEADING,
-        x if x > 0.75 => DWRITE_TEXT_ALIGNMENT_TRAILING,
-        _ => DWRITE_TEXT_ALIGNMENT_CENTER,
+        x if x < 0.25 => TextAlign::Leading,
+        x if x > 0.75 => TextAlign::Trailing,
+        _ => TextAlign::Center,
     }
 }
 
@@ -537,7 +533,7 @@ impl Control for Label {
             // Ellipsis honours horizontal alignment via the two centre/left
             // variants the canvas exposes; other alignments fall back to left.
             match h_alignment(self.text_align) {
-                DWRITE_TEXT_ALIGNMENT_CENTER => c.text_ellipsis_center(&shown, &band, fmt, &colour),
+                TextAlign::Center => c.text_ellipsis_center(&shown, &band, fmt, &colour),
                 _ => c.text_ellipsis(&shown, &band, fmt, &colour),
             }
         } else {
@@ -644,9 +640,9 @@ pub struct LinkLabel {
 
     /// `ActiveLinkColor` - the colour while a link is pressed. Honoured from
     /// [`ControlState::pressed`]. `None` = ambient.
-    pub active_link_color: Option<D2D1_COLOR_F>,
+    pub active_link_color: Option<Color>,
     /// `DisabledLinkColor` - a disabled link's colour. `None` = ambient (grey).
-    pub disabled_link_color: Option<D2D1_COLOR_F>,
+    pub disabled_link_color: Option<Color>,
     /// `LinkArea` - the first link's span; see [`LinkArea`].
     pub link_area: LinkArea,
     /// `LinkBehavior` - honoured in [`Control::paint_with_state`], including
@@ -660,12 +656,12 @@ pub struct LinkLabel {
     pub link_behavior: LinkBehavior,
     /// `LinkColor` - an unvisited link's colour. `None` = ambient, which
     /// resolves to [`IE_LINK_COLOR`] and *not* to `SystemColors.HotTrack`.
-    pub link_color: Option<D2D1_COLOR_F>,
+    pub link_color: Option<Color>,
     /// `LinkVisited` - a convenience that marks the *first* link visited.
     pub link_visited: bool,
     /// `VisitedLinkColor` - a followed link's colour. `None` falls back to the
     /// toolkit's own purple; see [`Self::resolved_visited`].
-    pub visited_link_color: Option<D2D1_COLOR_F>,
+    pub visited_link_color: Option<Color>,
 
     /// `LinkLabel.Links` - explicit links. When empty, `LinkArea` (or, when that
     /// is empty too, the whole text) defines a single implicit link.
@@ -775,25 +771,25 @@ impl LinkLabel {
 
     /// The unvisited-link colour. Ambient falls back to [`IE_LINK_COLOR`], the
     /// toolkit's own default - *not* `SystemColors.HotTrack`; see the constant.
-    pub fn resolved_link(&self, _c: &dyn ControlCanvas) -> D2D1_COLOR_F {
+    pub fn resolved_link(&self, _c: &dyn ControlCanvas) -> Color {
         self.link_color.unwrap_or(IE_LINK_COLOR)
     }
 
     /// The active (pressed) link colour; ambient is IE's red.
-    pub fn resolved_active(&self, _c: &dyn ControlCanvas) -> D2D1_COLOR_F {
+    pub fn resolved_active(&self, _c: &dyn ControlCanvas) -> Color {
         self.active_link_color.unwrap_or(IE_ACTIVE_LINK_COLOR)
     }
 
     /// The visited-link colour; ambient is IE's purple, which is what the
     /// reference sheet's followed link is painted in. No `COLOR_*` index carries
     /// a purple, so this one cannot come from [`SystemColors`].
-    pub fn resolved_visited(&self, _c: &dyn ControlCanvas) -> D2D1_COLOR_F {
+    pub fn resolved_visited(&self, _c: &dyn ControlCanvas) -> Color {
         self.visited_link_color.unwrap_or(IE_VISITED_LINK_COLOR)
     }
 
     /// The disabled-link colour; ambient is [`DISABLED_LINK_COLOR`], the grey
     /// the toolkit itself answers with - not `COLOR_GRAYTEXT`.
-    pub fn resolved_disabled(&self, _c: &dyn ControlCanvas) -> D2D1_COLOR_F {
+    pub fn resolved_disabled(&self, _c: &dyn ControlCanvas) -> Color {
         self.disabled_link_color.unwrap_or(DISABLED_LINK_COLOR)
     }
 
@@ -827,7 +823,7 @@ impl LinkLabel {
     }
 
     /// Resolves a [`LinkPaint`] to an actual colour.
-    fn paint_colour(&self, c: &dyn ControlCanvas, paint: LinkPaint) -> D2D1_COLOR_F {
+    fn paint_colour(&self, c: &dyn ControlCanvas, paint: LinkPaint) -> Color {
         match paint {
             LinkPaint::Disabled => self.resolved_disabled(c),
             LinkPaint::Active => self.resolved_active(c),
@@ -898,7 +894,7 @@ impl Control for LinkLabel {
             self.label.control.fore_color,
             self.label.control.enabled,
         );
-        c.text_aligned(&shown, &band, fmt, &base, DWRITE_TEXT_ALIGNMENT_LEADING);
+        c.text_aligned(&shown, &band, fmt, &base, TextAlign::Leading);
 
         // …then each link substring overpainted in its own colour, with an
         // underline drawn as a hairline fill (the canvas has no underline glyph
@@ -919,7 +915,7 @@ impl Control for LinkLabel {
             let w = c.measure(&piece, fmt);
             let piece_rect = Rect::new(x0, band.top, x0 + w, band.bottom);
             let colour = self.paint_colour(c, self.link_paint(&link, state));
-            c.text_aligned(&piece, &piece_rect, fmt, &colour, DWRITE_TEXT_ALIGNMENT_LEADING);
+            c.text_aligned(&piece, &piece_rect, fmt, &colour, TextAlign::Leading);
             if self.underlines_link(&link, state) {
                 let uy = band.bottom - line_h * 0.12;
                 // 1 DIP: the canvas is already in DIP (the renderer sets the

@@ -42,13 +42,9 @@
 //! **two-tone** pair of `ControlDark` and `ControlLightLight`, drawn through
 //! [`ControlCanvas::draw_edge`] wherever the shape is a real 3-D edge.
 
+use kubuno_desktop_gfx::{Color, TextAlign, TextFormat};
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING,
-};
+use windows::Win32::Graphics::DirectWrite::{DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED};
 
 use crate::control::{Control, ControlBase, ControlCanvas, FontRole};
 use crate::enums::{BorderStyle, ContentAlignment, DockStyle, Padding, RightToLeft, Size};
@@ -635,8 +631,8 @@ pub struct ToolStripItem {
     pub tool_tip_text: String,
     pub right_to_left: RightToLeft,
 
-    pub back_color: Option<D2D1_COLOR_F>,
-    pub fore_color: Option<D2D1_COLOR_F>,
+    pub back_color: Option<Color>,
+    pub fore_color: Option<Color>,
     pub font:       Option<FontRole>,
 }
 
@@ -1790,7 +1786,7 @@ pub enum StripKind {
 
 impl StripKind {
     /// `(face, ink)` - the strip's background and its resting text colour.
-    fn palette(self, colors: &SystemColors) -> (D2D1_COLOR_F, D2D1_COLOR_F) {
+    fn palette(self, colors: &SystemColors) -> (Color, Color) {
         match self {
             // `COLOR_MENU` - the drop-down's own background - is not among the
             // colours `SystemColors` reads, so a popup takes the menu BAR colour.
@@ -1820,7 +1816,7 @@ impl StripKind {
 #[derive(Debug, Clone, Copy)]
 struct ItemPaint {
     /// The resting ink for this strip's palette (`ControlText` or `MenuText`).
-    ink:    D2D1_COLOR_F,
+    ink:    Color,
     axis:   StripAxis,
     gutter: f32,
     /// `ToolStripItem.Selected` - the item under the pointer, which the toolkit
@@ -1876,7 +1872,7 @@ fn system_ui_font(c: &dyn Canvas) -> Option<SystemFonts> {
 /// face and everything else the message font - so a control still never names a
 /// family or a size, and the family it does not name is the one the toolkit
 /// measured its own reference sheets with.
-fn font_for(fonts: &SystemFonts, role: Option<FontRole>) -> &IDWriteTextFormat {
+fn font_for(fonts: &SystemFonts, role: Option<FontRole>) -> &TextFormat {
     match role {
         Some(
             FontRole::CaptionStrong
@@ -2018,7 +2014,7 @@ fn paint_item_face(c: &dyn ControlCanvas, rect: &Rect, item: &ToolStripItem, p: 
 
 /// The ink an item's text takes: `GrayText` when disabled, `HighlightText` over
 /// a selection, its own `ForeColor` when set, else the strip's palette ink.
-fn item_ink(c: &dyn ControlCanvas, item: &ToolStripItem, p: ItemPaint) -> D2D1_COLOR_F {
+fn item_ink(c: &dyn ControlCanvas, item: &ToolStripItem, p: ItemPaint) -> Color {
     let colors = &c.visuals().colors;
     if !item.enabled {
         return colors.gray_text;
@@ -2035,17 +2031,17 @@ fn item_ink(c: &dyn ControlCanvas, item: &ToolStripItem, p: ItemPaint) -> D2D1_C
 /// centres vertically, which is what an item does in a strip row - the toolkit's
 /// own `ToolStripItem` ignores the vertical half for the same reason unless the
 /// item is taller than its content.
-fn draw_text(c: &dyn ControlCanvas, rect: Rect, text: &str, item: &ToolStripItem, ink: D2D1_COLOR_F) {
+fn draw_text(c: &dyn ControlCanvas, rect: Rect, text: &str, item: &ToolStripItem, ink: Color) {
     if text.is_empty() {
         return;
     }
     let (h, _) = item.text_align.fractions();
     let (align, r) = if h == 0.0 {
-        (DWRITE_TEXT_ALIGNMENT_LEADING, inset_h(rect, TEXT_PADDING_H))
+        (TextAlign::Leading, inset_h(rect, TEXT_PADDING_H))
     } else if h == 1.0 {
-        (DWRITE_TEXT_ALIGNMENT_TRAILING, inset_h(rect, TEXT_PADDING_H))
+        (TextAlign::Trailing, inset_h(rect, TEXT_PADDING_H))
     } else {
-        (DWRITE_TEXT_ALIGNMENT_CENTER, rect)
+        (TextAlign::Center, rect)
     };
     draw_aligned(c, r, text, item.font, ink, align);
 }
@@ -2057,8 +2053,8 @@ fn draw_aligned(
     rect: Rect,
     text: &str,
     role: Option<FontRole>,
-    ink: D2D1_COLOR_F,
-    align: DWRITE_TEXT_ALIGNMENT,
+    ink: Color,
+    align: TextAlign,
 ) {
     c.text_aligned(text, &rect, font_for(&c.visuals().fonts, role), &ink, align);
 }
@@ -2154,7 +2150,7 @@ fn paint_menu_item(c: &dyn ControlCanvas, rect: Rect, m: &ToolStripMenuItem, p: 
     let arrow = if m.has_drop_down_items() { CHEVRON_SIZE } else { 0.0 };
     let body_left = (rect.left + p.gutter).min(rect.right);
     let body = Rect::new(body_left, rect.top, (rect.right - arrow).max(body_left), rect.bottom);
-    draw_aligned(c, body, &item.text, item.font, ink, DWRITE_TEXT_ALIGNMENT_LEADING);
+    draw_aligned(c, body, &item.text, item.font, ink, TextAlign::Leading);
 
     let shortcut = m.shortcut_text();
     if !shortcut.is_empty() {
@@ -2164,7 +2160,7 @@ fn paint_menu_item(c: &dyn ControlCanvas, rect: Rect, m: &ToolStripMenuItem, p: 
             &shortcut,
             item.font,
             ink,
-            DWRITE_TEXT_ALIGNMENT_TRAILING,
+            TextAlign::Trailing,
         );
     }
     if arrow > 0.0 {
@@ -2185,7 +2181,7 @@ fn paint_combo(c: &dyn ControlCanvas, rect: Rect, cb: &ToolStripComboBox) {
     let gutter = Rect::new(gutter_left, inner.top, inner.right, inner.bottom);
     let text_rect = Rect::new(inner.left + TEXT_PADDING_H, inner.top, gutter_left, inner.bottom);
     let ink = if item.enabled { colors.window_text } else { colors.gray_text };
-    draw_aligned(c, text_rect, cb.display_text(), item.font, ink, DWRITE_TEXT_ALIGNMENT_LEADING);
+    draw_aligned(c, text_rect, cb.display_text(), item.font, ink, TextAlign::Leading);
     // The drop-down chevron is a VECTOR icon, never a text character: the shared
     // face has no arrow glyph, so a « ▼ » would render as a tofu box.
     c.vector_icon("ChevronDown", &gutter, CHEVRON_SIZE, &colors.control_text);
@@ -2208,7 +2204,7 @@ fn paint_textbox(c: &dyn ControlCanvas, rect: Rect, t: &ToolStripTextBox) {
     c.fill_rect(&inner, &colors.window);
     let ink = if item.enabled { colors.window_text } else { colors.gray_text };
     let text_rect = inset_h(inner, TEXT_PADDING_H);
-    draw_aligned(c, text_rect, &item.text, item.font, ink, DWRITE_TEXT_ALIGNMENT_LEADING);
+    draw_aligned(c, text_rect, &item.text, item.font, ink, TextAlign::Leading);
 }
 
 /// A hosted `ProgressBar`: a sunken well filled from the leading edge in
@@ -2229,7 +2225,7 @@ fn paint_progress(c: &dyn ControlCanvas, rect: Rect, pb: &ToolStripProgressBar) 
 
 /// The overflow button - the same downward chevron the toolkit shows to mean
 /// « the rest of the items are in here ».
-fn paint_overflow_button(c: &dyn ControlCanvas, rect: Rect, ink: &D2D1_COLOR_F) {
+fn paint_overflow_button(c: &dyn ControlCanvas, rect: Rect, ink: &Color) {
     c.vector_icon("ChevronDown", &rect, CHEVRON_SIZE, ink);
 }
 
@@ -2525,7 +2521,7 @@ mod tests {
         // Read the real set, then force the four colours apart: they are equal
         // on a default Windows 11, so a swap would otherwise be invisible.
         let mut colors = crate::system::SystemColors::read();
-        let g = |v: f32| D2D1_COLOR_F { r: v, g: v, b: v, a: 1.0 };
+        let g = |v: f32| Color { r: v, g: v, b: v, a: 1.0 };
         colors.control = g(0.1);
         colors.control_text = g(0.2);
         colors.menu_bar = g(0.3);

@@ -2218,6 +2218,7 @@ version = "0.1.6-alpha"
 dependencies = [
  "accesskit",
  "accesskit_windows",
+ "kubuno-desktop-gfx",
  "kubuno-drive-desktop-app-controls",
  "log",
  "tracing",

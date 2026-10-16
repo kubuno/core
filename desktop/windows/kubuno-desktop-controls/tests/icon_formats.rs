@@ -3,8 +3,8 @@
 //! an icon file with three sizes (16 and 32 red, 48 blue), an SVG drawn in `currentColor` and a
 //! 2:1 green SVG.
 
+use kubuno_desktop_gfx::Color;
 use kubuno_desktop_controls::icon_image::{rasterize, Raster};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 fn fixture(name: &str) -> String {
     format!("{}/tests/fixtures/icons/{name}", env!("CARGO_MANIFEST_DIR"))
@@ -17,7 +17,7 @@ fn com() {
     }
 }
 
-const INK: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 1.0, a: 1.0 };
+const INK: Color = Color { r: 0.0, g: 0.0, b: 1.0, a: 1.0 };
 
 /// The pixel at (x, y) as (r, g, b, a), premultiplied.
 fn px(r: &Raster, x: u32, y: u32) -> (u8, u8, u8, u8) {

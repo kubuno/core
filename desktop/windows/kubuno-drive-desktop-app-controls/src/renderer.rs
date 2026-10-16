@@ -316,6 +316,11 @@ impl Renderer {
         }
     }
 
+    /// The bundled UI faces (Selawik) as a DirectWrite collection loaded from memory, built once.
+    pub fn bundled_font_collection(&self) -> Option<IDWriteFontCollection> {
+        self.bundled_collection()
+    }
+
     /// The bundled UI faces as a DirectWrite collection loaded from memory (never installed).
     fn bundled_collection(&self) -> Option<IDWriteFontCollection> {
         if let Some(c) = self.bundled_fonts.borrow().as_ref() {
@@ -342,9 +347,10 @@ impl Renderer {
         let bgra: Vec<u8> = image.pixels().as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
         let props = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-            // 96 DPI: one image pixel = one DIP, as WIC-decoded PNGs were.
-            dpiX: 96.0,
-            dpiY: 96.0,
+            // The image's own resolution (96 unless its file said otherwise), as WIC-decoded
+            // bitmaps always had: their size in DIP stays what it was.
+            dpiX: image.dpi().0,
+            dpiY: image.dpi().1,
             bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
             colorContext: std::mem::ManuallyDrop::new(None),
         };
@@ -373,7 +379,10 @@ impl Renderer {
         if let Some(g) = self.icon_geometries.borrow().get(&(name, index)) {
             return Some(g.clone());
         }
-        let built = build_geometry(&self.d2d_factory, &layer.path, layer.fill_rule)?;
+        // From the source data with the sink parser the icons were always drawn with (arcs as
+        // `AddArc`), not from the portable path: the Direct2D pixels stay those of before.
+        let factory: ID2D1Factory = self.d2d_factory.cast().ok()?;
+        let built = crate::d2d_path::build_geometry(&factory, layer.source)?;
         self.icon_geometries.borrow_mut().insert((name, index), built.clone());
         Some(built)
     }
@@ -439,14 +448,7 @@ impl Renderer {
                 WICDecodeMetadataCacheOnDemand,
             )?;
             let frame = decoder.GetFrame(0)?;
-            let converter = wic.CreateFormatConverter()?;
-            converter.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-            let (mut w, mut h) = (0u32, 0u32);
-            converter.GetSize(&mut w, &mut h)?;
-            let mut bgra = vec![0u8; w as usize * h as usize * 4];
-            converter.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
-            let rgba: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
-            Image::from_premultiplied_rgba(w, h, rgba).ok_or_else(|| windows::core::Error::from(E_FAIL))
+            image_from_wic(&wic, &frame)
         }
     }
 
@@ -559,7 +561,7 @@ unsafe fn build_bundled_collection(dwrite: &IDWriteFactory) -> Result<IDWriteFon
 }
 
 /// A portable path as a Direct2D geometry (the sink takes the path's points as they are).
-fn build_geometry(factory: &ID2D1Factory1, path: &kubuno_desktop_gfx::Path, fill_rule: FillRule) -> Option<ID2D1PathGeometry> {
+pub fn geometry_from_path(factory: &ID2D1Factory1, path: &kubuno_desktop_gfx::Path, fill_rule: FillRule) -> Option<ID2D1PathGeometry> {
     use kubuno_desktop_gfx::PathEl;
     let v = |p: kurbo::Point| windows_numerics::Vector2 { X: p.x as f32, Y: p.y as f32 };
     let factory: ID2D1Factory = factory.cast().ok()?;
@@ -622,5 +624,25 @@ fn build_geometry(factory: &ID2D1Factory1, path: &kubuno_desktop_gfx::Path, fill
         }
         sink.Close().ok()?;
         Some(geometry)
+    }
+}
+
+/// A WIC frame as a portable image: converted to premultiplied BGRA by WIC (exactly the pixels a
+/// `CreateBitmapFromWicBitmap` of the converter held), channels swapped to RGBA, with the frame's
+/// resolution so its size in DIP is unchanged.
+pub fn image_from_wic<P: windows::core::Param<windows::Win32::Graphics::Imaging::IWICBitmapSource>>(wic: &IWICImagingFactory, frame: P) -> Result<Image> {
+    unsafe {
+        let converter = wic.CreateFormatConverter()?;
+        converter.Initialize(frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        let (mut w, mut h) = (0u32, 0u32);
+        converter.GetSize(&mut w, &mut h)?;
+        let (mut dx, mut dy) = (96.0f64, 96.0f64);
+        let _ = converter.GetResolution(&mut dx, &mut dy);
+        let mut bgra = vec![0u8; w as usize * h as usize * 4];
+        converter.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
+        let rgba: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        Image::from_premultiplied_rgba(w, h, rgba)
+            .map(|i| i.with_dpi((dx as f32, dy as f32)))
+            .ok_or_else(|| windows::core::Error::from(E_FAIL))
     }
 }

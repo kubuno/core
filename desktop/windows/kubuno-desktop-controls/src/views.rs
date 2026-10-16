@@ -98,9 +98,9 @@
 //! the focused control on the form) shows a grey selection where this port shows
 //! blue.
 
+use kubuno_desktop_gfx::Color;
 use std::ops::{Deref, DerefMut};
 
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::containers;
 use crate::control::{Control, ControlBase, ControlCanvas, ControlState};
@@ -394,7 +394,7 @@ pub fn visible_rows(nodes: &[TreeNode]) -> Vec<VisibleRow> {
 ///
 /// `ImageList`/`StateImageList` are not modelled (no `ImageList` port type);
 /// `TreeViewNodeSorter` (an `IComparer`) is not modelled - see the module doc.
-// No `Debug`/`PartialEq`: `line_color` is a `D2D1_COLOR_F`, which the drawing
+// No `Debug`/`PartialEq`: `line_color` is a `Color`, which the drawing
 // layer does not derive them for.
 #[derive(Clone)]
 pub struct TreeView {
@@ -424,7 +424,7 @@ pub struct TreeView {
     /// which the reference sheet shows is `GrayText` (`#6D6D6D` on this machine) -
     /// the property's documented default of `Color.Black` is what the
     /// *managed* getter reports, not what comctl32 draws with.
-    pub line_color: Option<D2D1_COLOR_F>,
+    pub line_color: Option<Color>,
 
     // ── Behaviour ────────────────────────────────────────────────────────
     pub check_boxes: bool,
@@ -1251,7 +1251,7 @@ impl ListView {
     /// The colour a row's text is painted in when it is not selected - the
     /// control's own `ForeColor` if one was set, else `WindowText`, else the one
     /// colour a disabled control greys its text with.
-    fn text_color(&self, colors: &SystemColors) -> D2D1_COLOR_F {
+    fn text_color(&self, colors: &SystemColors) -> Color {
         if self.enabled {
             self.control.fore_color.unwrap_or(colors.window_text)
         } else {
@@ -1266,7 +1266,7 @@ impl ListView {
     /// the themed frame (which repaints its inner pad in it) and the themed
     /// header (which is composited onto it). Two of the three would otherwise be
     /// guessing at what the first had put there.
-    fn ground(&self, colors: &SystemColors) -> D2D1_COLOR_F {
+    fn ground(&self, colors: &SystemColors) -> Color {
         self.control
             .back_color
             .unwrap_or(if self.enabled { colors.window } else { colors.control })
@@ -1614,7 +1614,7 @@ fn paint_border(
     bounds: Rect,
     style: BorderStyle,
     enabled: bool,
-    ground: &D2D1_COLOR_F,
+    ground: &Color,
 ) -> Rect {
     if style == BorderStyle::Fixed3D {
         // The control's real state, not a convenient one. It changes no pixel of
@@ -1651,7 +1651,7 @@ fn draw_sort_arrow(
     c: &dyn ControlCanvas,
     inner: &Rect,
     sorting: SortOrder,
-    background: &D2D1_COLOR_F,
+    background: &Color,
 ) {
     let state = match sorting {
         SortOrder::None => return,
@@ -1708,7 +1708,7 @@ fn selection_paint(
     colors: &SystemColors,
     focused: bool,
     hide_selection: bool,
-) -> Option<(D2D1_COLOR_F, D2D1_COLOR_F)> {
+) -> Option<(Color, Color)> {
     if focused {
         Some((colors.highlight, colors.highlight_text))
     } else if hide_selection {
@@ -1723,14 +1723,14 @@ fn selection_paint(
 /// It ends there rather than starting there because the toolkit draws the line
 /// on the row's own last scan line - a line *under* the row would make the last
 /// row of a full list draw outside itself.
-fn grid_h(c: &dyn ControlCanvas, x0: f32, x1: f32, y: f32, color: &D2D1_COLOR_F) {
+fn grid_h(c: &dyn ControlCanvas, x0: f32, x1: f32, y: f32, color: &Color) {
     let t = device_pixel(c);
     c.fill_rect(&Rect::new(x0, y - t, x1, y), color);
 }
 
 /// A Details grid line, vertical: the one device pixel **starting** at `x`, i.e.
 /// the first column of the cell to its right, which is where the toolkit puts it.
-fn grid_v(c: &dyn ControlCanvas, x: f32, y0: f32, y1: f32, color: &D2D1_COLOR_F) {
+fn grid_v(c: &dyn ControlCanvas, x: f32, y0: f32, y1: f32, color: &Color) {
     let t = device_pixel(c);
     c.fill_rect(&Rect::new(x, y0, x + t, y1), color);
 }
@@ -1742,7 +1742,7 @@ fn grid_v(c: &dyn ControlCanvas, x: f32, y0: f32, y1: f32, color: &D2D1_COLOR_F)
 /// per row, and a per-segment phase would make consecutive rows fall out of step
 /// wherever a row height is an odd number of pixels - which is exactly what the
 /// reference sheet does *not* show.
-fn dotted_v(c: &dyn ControlCanvas, x: f32, y0: f32, y1: f32, color: &D2D1_COLOR_F) {
+fn dotted_v(c: &dyn ControlCanvas, x: f32, y0: f32, y1: f32, color: &Color) {
     let s = c.scale().max(0.01);
     let t = 1.0 / s;
     let x = (x * s).floor() / s;
@@ -1759,7 +1759,7 @@ fn dotted_v(c: &dyn ControlCanvas, x: f32, y0: f32, y1: f32, color: &D2D1_COLOR_
 }
 
 /// The toolkit's dotted connecting line, horizontal - see [`dotted_v`].
-fn dotted_h(c: &dyn ControlCanvas, x0: f32, x1: f32, y: f32, color: &D2D1_COLOR_F) {
+fn dotted_h(c: &dyn ControlCanvas, x0: f32, x1: f32, y: f32, color: &Color) {
     let s = c.scale().max(0.01);
     let t = 1.0 / s;
     let y = (y * s).floor() / s;
@@ -1777,7 +1777,7 @@ fn dotted_h(c: &dyn ControlCanvas, x0: f32, x1: f32, y: f32, color: &D2D1_COLOR_
 
 /// `DrawFocusRect` - the dotted one-device-pixel rectangle the toolkit puts
 /// round the focused item's label, over the selection band.
-fn dotted_focus_rect(c: &dyn ControlCanvas, r: &Rect, color: &D2D1_COLOR_F) {
+fn dotted_focus_rect(c: &dyn ControlCanvas, r: &Rect, color: &Color) {
     let t = device_pixel(c);
     dotted_h(c, r.left, r.right, r.top, color);
     dotted_h(c, r.left, r.right, r.bottom - t, color);
@@ -1818,7 +1818,7 @@ fn dotted_focus_rect(c: &dyn ControlCanvas, r: &Rect, color: &D2D1_COLOR_F) {
 /// plus. Both bars are one device pixel and inset two device pixels from the
 /// box, as the toolkit's own glyph is, so the mark stays a mark and never
 /// becomes a slab at 175 %.
-fn draw_expand_glyph(c: &dyn ControlCanvas, r: &Rect, expanded: bool, ground: &D2D1_COLOR_F) {
+fn draw_expand_glyph(c: &dyn ControlCanvas, r: &Rect, expanded: bool, ground: &Color) {
     let glyph_state = if expanded { part::GLPS_OPENED } else { part::GLPS_CLOSED };
     if c.draw_theme_part(theme::class::TREEVIEW, part::TVP_GLYPH, glyph_state, *r, *ground) {
         return;
@@ -1860,7 +1860,7 @@ fn draw_check_box(c: &dyn ControlCanvas, r: &Rect, checked: bool, enabled: bool)
 /// A stroked diagonal is not available - the canvas fills rectangles - and two
 /// axis-aligned bars read as an arrow rather than a check. Stepping a column at
 /// a time is what the toolkit's own bitmap does, and it stays crisp at any DPI.
-fn draw_check_mark(c: &dyn ControlCanvas, r: &Rect, color: &D2D1_COLOR_F) {
+fn draw_check_mark(c: &dyn ControlCanvas, r: &Rect, color: &Color) {
     let s = c.scale().max(0.01);
     let t = 1.0 / s;
     let w = r.right - r.left;
@@ -2084,7 +2084,7 @@ mod tests {
     /// Four distinguishable greys, so a mixed-up field shows as a failure rather
     /// than as two equal colours.
     fn fake_colors() -> SystemColors {
-        let g = |v: f32| D2D1_COLOR_F { r: v, g: v, b: v, a: 1.0 };
+        let g = |v: f32| Color { r: v, g: v, b: v, a: 1.0 };
         SystemColors {
             control:             g(0.75),
             control_text:        g(0.01),

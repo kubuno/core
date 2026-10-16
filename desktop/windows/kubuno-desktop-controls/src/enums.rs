@@ -15,11 +15,8 @@
 //! (see that type). One definition is what makes such a divergence impossible
 //! rather than merely unlikely.
 
-use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING,
-};
 
+use kubuno_desktop_gfx::TextAlign;
 /// Where a control docks against its parent's edges (`DockStyle`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DockStyle {
@@ -131,11 +128,11 @@ impl HorizontalAlignment {
     /// The matching DirectWrite alignment, so the three families that use this
     /// (TextBox, ListView columns, UpDownBase) share one mapping instead of
     /// each writing their own.
-    pub const fn dwrite(self) -> DWRITE_TEXT_ALIGNMENT {
+    pub const fn dwrite(self) -> TextAlign {
         match self {
-            Self::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
-            Self::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
-            Self::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+            Self::Left => TextAlign::Leading,
+            Self::Right => TextAlign::Trailing,
+            Self::Center => TextAlign::Center,
         }
     }
 }

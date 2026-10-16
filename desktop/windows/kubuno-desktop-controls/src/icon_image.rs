@@ -22,6 +22,7 @@
 //! [`rasterize`] is the same rendering into memory: the window's icon (task bar, Alt+Tab) and the
 //! designer's previews use it.
 
+use kubuno_desktop_gfx::{Color, Image};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -31,18 +32,8 @@ use std::time::{Duration, Instant, SystemTime};
 use kubuno_drive_desktop_app_controls::icon_source::{self, IconScaling, IconSpec};
 use kubuno_drive_desktop_app_controls::Theme;
 use windows::core::{w, Interface};
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
-};
-use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1DeviceContext5, ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget,
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_SVG_ASPECT_ALIGN_NONE, D2D1_SVG_ASPECT_SCALING_MEET,
-    D2D1_SVG_ATTRIBUTE_POD_TYPE_COLOR, D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, D2D1_SVG_ATTRIBUTE_POD_TYPE_PRESERVE_ASPECT_RATIO,
-    D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX, D2D1_SVG_LENGTH, D2D1_SVG_LENGTH_UNITS_NUMBER, D2D1_SVG_LENGTH_UNITS_PERCENTAGE,
-    D2D1_SVG_PRESERVE_ASPECT_RATIO, D2D1_SVG_VIEWBOX, ID2D1SvgElement,
-};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U};
+use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1DeviceContext5, ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_SVG_ASPECT_ALIGN_NONE, D2D1_SVG_ASPECT_SCALING_MEET, D2D1_SVG_ATTRIBUTE_POD_TYPE_COLOR, D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, D2D1_SVG_ATTRIBUTE_POD_TYPE_PRESERVE_ASPECT_RATIO, D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX, D2D1_SVG_LENGTH, D2D1_SVG_LENGTH_UNITS_NUMBER, D2D1_SVG_LENGTH_UNITS_PERCENTAGE, D2D1_SVG_PRESERVE_ASPECT_RATIO, D2D1_SVG_VIEWBOX, ID2D1SvgElement};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapCacheOnLoad,
@@ -56,6 +47,14 @@ pub struct Raster {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+}
+
+impl Raster {
+    /// As a portable image (premultiplied RGBA): the same pixels, channels swapped.
+    pub fn to_image(&self) -> Option<Image> {
+        let rgba = self.pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        Image::from_premultiplied_rgba(self.width, self.height, rgba)
+    }
 }
 
 impl Raster {
@@ -77,18 +76,18 @@ impl Raster {
 
 // ── Tint ───────────────────────────────────────────────────────────────────────────────────────
 
-static TINT_RESOLVER: OnceLock<fn(&str, &Theme) -> Option<D2D1_COLOR_F>> = OnceLock::new();
+static TINT_RESOLVER: OnceLock<fn(&str, &Theme) -> Option<Color>> = OnceLock::new();
 
 /// Installs how a tint that names a theme colour (`Accent`, `TextSecondary`…) is resolved against a
 /// theme - `kubuno_desktop_views` installs its colour tokens. The first call wins.
-pub fn set_tint_resolver(resolver: fn(&str, &Theme) -> Option<D2D1_COLOR_F>) {
+pub fn set_tint_resolver(resolver: fn(&str, &Theme) -> Option<Color>) {
     let _ = TINT_RESOLVER.set(resolver);
 }
 
 /// The colour of tint `text` in `theme`: `#rrggbb[aa]`, else a theme colour through the resolver.
-pub fn tint_color(text: &str, theme: Option<&Theme>) -> Option<D2D1_COLOR_F> {
+pub fn tint_color(text: &str, theme: Option<&Theme>) -> Option<Color> {
     if let Some([r, g, b, a]) = icon_source::parse_hex_color(text) {
-        return Some(D2D1_COLOR_F { r, g, b, a });
+        return Some(Color { r, g, b, a });
     }
     let theme = theme?;
     TINT_RESOLVER.get().and_then(|resolve| resolve(text, theme))
@@ -144,6 +143,9 @@ struct Offscreen {
     factory: ID2D1Factory1,
     wic: IWICImagingFactory,
     glyphs: kubuno_drive_desktop_app_controls::VectorIcons,
+    /// The Direct2D geometry of each glyph layer drawn so far (built with `factory`).
+    geometries: HashMap<(&'static str, usize), windows::Win32::Graphics::Direct2D::ID2D1PathGeometry>,
+    stroke: Option<windows::Win32::Graphics::Direct2D::ID2D1StrokeStyle>,
 }
 
 fn with_offscreen<R>(f: impl FnOnce(&mut Offscreen) -> Option<R>) -> Option<R> {
@@ -155,7 +157,7 @@ fn with_offscreen<R>(f: impl FnOnce(&mut Offscreen) -> Option<R>) -> Option<R> {
             let made = unsafe {
                 let factory: windows::core::Result<ID2D1Factory1> = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None);
                 let wic: windows::core::Result<IWICImagingFactory> = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER);
-                factory.and_then(|factory| wic.map(|wic| Offscreen { factory, wic, glyphs: Default::default() }))
+                factory.and_then(|factory| wic.map(|wic| Offscreen { factory, wic, glyphs: Default::default(), geometries: HashMap::new(), stroke: None }))
             };
             match made {
                 Ok(o) => *slot = Some(o),
@@ -287,16 +289,17 @@ fn decode_raster(bytes: &[u8]) -> windows::core::Result<Vec<Frame>> {
     }
 }
 
-/// An SVG document held in memory as a bitmap of `renderer`'s device at its intrinsic size (its
+/// An SVG document held in memory as an image at its intrinsic size (its
 /// `viewBox`, else `width`/`height`) - what an image property (`Image`, `BackgroundImage`) shows
 /// for an SVG resource. `currentColor` is the theme's text colour.
-pub fn decode_svg_bytes(renderer: &kubuno_drive_desktop_app_controls::Renderer, bytes: &[u8]) -> windows::core::Result<ID2D1Bitmap1> {
+pub fn decode_svg_bytes(renderer: &kubuno_drive_desktop_app_controls::Renderer, bytes: &[u8]) -> windows::core::Result<Image> {
     let fail = || windows::core::Error::new(windows::core::HRESULT(0x8007_000D_u32 as i32), "not an SVG document Direct2D can render");
     let (w, h) = svg_intrinsic_size(bytes).ok_or_else(fail)?;
     let source = Source::Svg(bytes.to_vec());
     let ink = kubuno_drive_desktop_app_controls::Theme::light().text_primary;
     let raster = with_offscreen(|o| render_source(o, Some(&source), &IconSpec::default(), w.ceil() as u32, h.ceil() as u32, ink, None)).ok_or_else(fail)?;
-    upload(&renderer.d2d_context, &raster).ok_or_else(fail)
+    let _ = renderer;
+    raster.to_image().ok_or_else(fail)
 }
 
 /// The frame to draw in a box of `want` pixels: the smallest at least that large, else the largest.
@@ -365,7 +368,7 @@ pub fn svg_intrinsic_size(bytes: &[u8]) -> Option<(f32, f32)> {
 /// pixels: its `scaling` places a non-square image, `color` is a glyph's colour and an SVG's
 /// `currentColor`, a `tint` option recolours every pixel (resolved in `theme`), `mirror` flips it.
 /// `None` when the source cannot be read or the system cannot render it.
-pub fn rasterize(value: &str, width: u32, height: u32, color: D2D1_COLOR_F, theme: Option<&Theme>) -> Option<Raster> {
+pub fn rasterize(value: &str, width: u32, height: u32, color: Color, theme: Option<&Theme>) -> Option<Raster> {
     let spec = icon_source::parse(value);
     let (width, height) = (width.clamp(1, 1024), height.clamp(1, 1024));
     let mut raster = with_offscreen(|o| render(o, &spec, width, height, color, theme))?;
@@ -378,13 +381,13 @@ pub fn rasterize(value: &str, width: u32, height: u32, color: D2D1_COLOR_F, them
     Some(raster)
 }
 
-fn render(o: &mut Offscreen, spec: &IconSpec<'_>, width: u32, height: u32, color: D2D1_COLOR_F, theme: Option<&Theme>) -> Option<Raster> {
+fn render(o: &mut Offscreen, spec: &IconSpec<'_>, width: u32, height: u32, color: Color, theme: Option<&Theme>) -> Option<Raster> {
     let source = if spec.is_image() { Some(source(spec.source, &o.wic)?) } else { None };
     render_source(o, source.as_deref(), spec, width, height, color, theme)
 }
 
 /// Renders `source` (a decoded image; `None` for the glyph `spec` names) into `width` × `height` pixels.
-fn render_source(o: &mut Offscreen, source: Option<&Source>, spec: &IconSpec<'_>, width: u32, height: u32, color: D2D1_COLOR_F, theme: Option<&Theme>) -> Option<Raster> {
+fn render_source(o: &mut Offscreen, source: Option<&Source>, spec: &IconSpec<'_>, width: u32, height: u32, color: Color, theme: Option<&Theme>) -> Option<Raster> {
     // SAFETY: plain Direct2D/WIC calls on objects created here; the render target draws into
     // `bitmap`, whose pixels are copied out after `EndDraw`.
     unsafe {
@@ -418,28 +421,39 @@ fn render_source(o: &mut Offscreen, source: Option<&Source>, spec: &IconSpec<'_>
 }
 
 /// A glyph of the embedded set, as large as fits in the box.
-unsafe fn draw_glyph(o: &mut Offscreen, ctx: &ID2D1DeviceContext, spec: &IconSpec<'_>, w: f32, h: f32, color: D2D1_COLOR_F, theme: Option<&Theme>) -> bool {
+unsafe fn draw_glyph(o: &mut Offscreen, ctx: &ID2D1DeviceContext, spec: &IconSpec<'_>, w: f32, h: f32, color: Color, theme: Option<&Theme>) -> bool {
     let Some(name) = kubuno_drive_desktop_app_controls::icon_name(spec.source) else { return false };
     let Ok(factory) = o.factory.cast::<ID2D1Factory>() else { return false };
-    let stroke = o.glyphs.stroke_style(&factory).cloned();
-    let Some((layers, viewbox)) = o.glyphs.get_layers(&factory, name) else { return false };
+    if o.stroke.is_none() {
+        o.stroke = kubuno_drive_desktop_app_controls::d2d_v2::round_stroke_style(&factory);
+    }
+    let stroke = o.stroke.clone();
+    let Some((layers, viewbox)) = o.glyphs.get_layers(name) else { return false };
     let (x, y, dw, _) = spec.scaling.place((viewbox, viewbox), (w, h));
     let k = dw / viewbox;
     let accent = theme.map_or(color, |t| t.accent);
-    let Ok(brush) = ctx.CreateSolidColorBrush(&color, None) else { return false };
-    for layer in layers {
+    let Ok(brush) = ctx.CreateSolidColorBrush(&D2D1_COLOR_F::from(color), None) else { return false };
+    for (index, layer) in layers.iter().enumerate() {
+        let geometry = match o.geometries.get(&(name, index)) {
+            Some(g) => g.clone(),
+            None => {
+                let Some(g) = kubuno_drive_desktop_app_controls::d2d_v2::icon_layer_geometry(&factory, layer) else { continue };
+                o.geometries.insert((name, index), g.clone());
+                g
+            }
+        };
         let [a, b, c, d, e, f] = layer.transform;
         ctx.SetTransform(&windows_numerics::Matrix3x2 { M11: a * k, M12: b * k, M21: c * k, M22: d * k, M31: e * k + x, M32: f * k + y });
         use kubuno_drive_desktop_app_controls::LayerRole;
         let base = layer.color.unwrap_or(match layer.role {
             LayerRole::Accent => accent,
-            LayerRole::AccentContrast => D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 },
+            LayerRole::AccentContrast => Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 },
             _ => color,
         });
-        brush.SetColor(&D2D1_COLOR_F { a: base.a * layer.opacity, ..base });
+        brush.SetColor(&D2D1_COLOR_F::from(Color { a: base.a * layer.opacity, ..base }));
         match layer.stroke {
-            Some(width) => ctx.DrawGeometry(&layer.geometry, &brush, width, stroke.as_ref()),
-            None => ctx.FillGeometry(&layer.geometry, &brush, None),
+            Some(width) => ctx.DrawGeometry(&geometry, &brush, width, stroke.as_ref()),
+            None => ctx.FillGeometry(&geometry, &brush, None),
         }
     }
     ctx.SetTransform(&windows_numerics::Matrix3x2::identity());
@@ -447,7 +461,7 @@ unsafe fn draw_glyph(o: &mut Offscreen, ctx: &ID2D1DeviceContext, spec: &IconSpe
 }
 
 /// An SVG document, rendered as vectors at the box's size: `currentColor` is `color`.
-unsafe fn draw_svg(ctx: &ID2D1DeviceContext, bytes: &[u8], scaling: IconScaling, w: f32, h: f32, color: D2D1_COLOR_F) -> bool {
+unsafe fn draw_svg(ctx: &ID2D1DeviceContext, bytes: &[u8], scaling: IconScaling, w: f32, h: f32, color: Color) -> bool {
     let Ok(ctx5) = ctx.cast::<ID2D1DeviceContext5>() else {
         tracing::warn!("SVG icons need Windows 10 1703 or later");
         return false;
@@ -480,7 +494,7 @@ unsafe fn draw_svg(ctx: &ID2D1DeviceContext, bytes: &[u8], scaling: IconScaling,
     set(&root, w!("height"), D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, &full as *const _ as *const _, std::mem::size_of::<D2D1_SVG_LENGTH>());
     let aspect = D2D1_SVG_PRESERVE_ASPECT_RATIO { defer: false.into(), align: D2D1_SVG_ASPECT_ALIGN_NONE, meetOrSlice: D2D1_SVG_ASPECT_SCALING_MEET };
     set(&root, w!("preserveAspectRatio"), D2D1_SVG_ATTRIBUTE_POD_TYPE_PRESERVE_ASPECT_RATIO, &aspect as *const _ as *const _, std::mem::size_of::<D2D1_SVG_PRESERVE_ASPECT_RATIO>());
-    set(&root, w!("color"), D2D1_SVG_ATTRIBUTE_POD_TYPE_COLOR, &color as *const _ as *const _, std::mem::size_of::<D2D1_COLOR_F>());
+    set(&root, w!("color"), D2D1_SVG_ATTRIBUTE_POD_TYPE_COLOR, &color as *const _ as *const _, std::mem::size_of::<Color>());
     let _ = D2D1_SVG_LENGTH_UNITS_NUMBER; // Lengths in user units are kept as written.
     ctx.PushAxisAlignedClip(&D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     ctx.SetTransform(&windows_numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: x, M32: y });
@@ -505,7 +519,7 @@ unsafe fn draw_raster(ctx: &ID2D1DeviceContext, frames: &[Frame], scaling: IconS
 }
 
 /// Every pixel takes `tint`, its coverage kept (premultiplied BGRA). Pure.
-pub fn recolor(pixels: &mut [u8], tint: D2D1_COLOR_F) {
+pub fn recolor(pixels: &mut [u8], tint: Color) {
     let channel = |c: f32| c.clamp(0.0, 1.0);
     for px in pixels.as_chunks_mut::<4>().0 {
         let a = f32::from(px[3]) / 255.0 * channel(tint.a);
@@ -537,7 +551,7 @@ pub fn draw(
     rect: (f32, f32, f32, f32),
     size: f32,
     scale: f32,
-    color: D2D1_COLOR_F,
+    color: Color,
     theme: &Theme,
 ) -> Option<(f32, f32, f32, f32)> {
     let spec = icon_source::parse(name);
@@ -551,7 +565,7 @@ pub fn draw(
     let top = ((cy * s) - ph as f32 / 2.0).round() / s;
     let dest = (left, top, left + pw as f32 / s, top + ph as f32 / s);
     let device = ctx.as_raw() as usize;
-    let rgba = |c: D2D1_COLOR_F| {
+    let rgba = |c: Color| {
         let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
         (b(c.r) << 24) | (b(c.g) << 16) | (b(c.b) << 8) | b(c.a)
     };
@@ -627,7 +641,7 @@ mod tests {
     #[test]
     fn a_tint_keeps_the_coverage() {
         let mut px = vec![0, 0, 0, 255, 10, 10, 10, 128, 0, 0, 0, 0];
-        recolor(&mut px, D2D1_COLOR_F { r: 1.0, g: 0.0, b: 0.0, a: 1.0 });
+        recolor(&mut px, Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 });
         assert_eq!(px, vec![0, 0, 255, 255, 0, 0, 128, 128, 0, 0, 0, 0]);
     }
 

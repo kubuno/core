@@ -22,8 +22,8 @@
 //! property lives in one place and every descendant gets it for free - the same
 //! reuse the toolkit has, without inheritance in the language.
 
+use kubuno_desktop_gfx::{Color, Image};
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::enums::*;
 use crate::system::{edge_colors, edge_interior, Border3DSide, Border3DStyle, Visuals};
@@ -34,7 +34,7 @@ use crate::system::{edge_colors, edge_interior, Border3DSide, Border3DStyle, Vis
 /// means « take the parent's », which is a different fact from « take this exact
 /// colour », and collapsing the two would break theming the moment a container
 /// sets a colour.
-// No `Debug`: `Rect` and `D2D1_COLOR_F` come from the drawing layer and do not
+// No `Debug`: `Rect` and `Color` come from the drawing layer and do not
 // implement it. A control is inspected through its properties, not printed.
 #[derive(Clone)]
 pub struct ControlBase {
@@ -63,8 +63,8 @@ pub struct ControlBase {
     pub auto_size_mode: AutoSizeMode,
 
     // ── Appearance (ambient when `None`) ─────────────────────────────────
-    pub back_color:            Option<D2D1_COLOR_F>,
-    pub fore_color:            Option<D2D1_COLOR_F>,
+    pub back_color:            Option<Color>,
+    pub fore_color:            Option<Color>,
     /// The font by role, resolved against `Canvas::formats()` at paint time -
     /// the port has no free-form font object, and every Kubuno surface draws
     /// with the shared formats.
@@ -285,7 +285,7 @@ impl ControlBase {
 
     /// The effective foreground: the control's own, else the theme's primary
     /// text - the ambient resolution WinForms performs against the parent.
-    pub fn resolved_fore(&self, c: &dyn Canvas) -> D2D1_COLOR_F {
+    pub fn resolved_fore(&self, c: &dyn Canvas) -> Color {
         self.fore_color.unwrap_or(c.theme().text_primary)
     }
 }
@@ -354,12 +354,12 @@ pub trait ControlCanvas: Canvas {
     /// only fill it offered was `fill_rounded`. A WinForms control has no
     /// rounded corners at all: this is the shape it actually paints, named so a
     /// family never has to remember to pass a zero radius.
-    fn fill_rect(&self, rect: &Rect, color: &D2D1_COLOR_F) {
+    fn fill_rect(&self, rect: &Rect, color: &Color) {
         self.fill_rounded(rect, 0.0, color);
     }
 
     /// A **square** one-physical-pixel outline - `BorderStyle::FixedSingle`.
-    fn stroke_rect(&self, rect: &Rect, color: &D2D1_COLOR_F) {
+    fn stroke_rect(&self, rect: &Rect, color: &Color) {
         self.stroke_rounded(rect, 0.0, color);
     }
 
@@ -463,7 +463,7 @@ pub trait ControlCanvas: Canvas {
         _part: i32,
         _state: i32,
         _rect: Rect,
-        _background: D2D1_COLOR_F,
+        _background: Color,
     ) -> bool {
         false
     }
@@ -471,7 +471,7 @@ pub trait ControlCanvas: Canvas {
     /// Draws `bitmap` stretched into `dest` (in the current coordinates), `alpha` opaque - a
     /// control's `BackgroundImage`/`Image` (see [`crate::styled::draw_image`], which lays it out).
     /// The default draws nothing: only a surface with a Direct2D device can.
-    fn draw_bitmap(&self, _bitmap: &windows::Win32::Graphics::Direct2D::ID2D1Bitmap1, _dest: &Rect, _alpha: f32) {}
+    fn draw_bitmap(&self, _bitmap: &Image, _dest: &Rect, _alpha: f32) {}
 }
 
 /// Lets a `Box<dyn Control>` be cloned.

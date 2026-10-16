@@ -78,12 +78,8 @@
 //! leaf's `Default` therefore *builds the base, then overrides* - and a test
 //! pins every one of these values against the catalogue.
 
+use kubuno_desktop_gfx::{Color, TextAlign, TextFormat};
 use kubuno_drive_desktop_app_controls::TextFormats;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::{
-    IDWriteTextFormat, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-};
 
 use crate::control::{Control, ControlBase, ControlCanvas, ControlState, FontRole};
 use crate::enums::*;
@@ -210,7 +206,7 @@ const fn line_height(role: FontRole) -> f32 {
 /// [`message_format`] and uses the real UI font. Widening `preferred_size` to a
 /// `&dyn ControlCanvas` is what would let the two agree, and is deliberately not
 /// done here - this pass repaints, it does not re-measure.
-fn format_for(fmts: &TextFormats, role: FontRole) -> &IDWriteTextFormat {
+fn format_for(fmts: &TextFormats, role: FontRole) -> &TextFormat {
     match role {
         FontRole::Caption => &fmts.caption,
         FontRole::CaptionStrong => &fmts.caption_strong,
@@ -230,7 +226,7 @@ fn format_for(fmts: &TextFormats, role: FontRole) -> &IDWriteTextFormat {
 /// only distinction that survives: whether it is a **strong** role, which takes
 /// the bold cut. Everything else - family, size, italic - is the machine's,
 /// never this file's.
-fn message_format(fonts: &SystemFonts, role: FontRole) -> &IDWriteTextFormat {
+fn message_format(fonts: &SystemFonts, role: FontRole) -> &TextFormat {
     match role {
         FontRole::CaptionStrong | FontRole::BodyStrong => &fonts.message_bold,
         _ => &fonts.message,
@@ -241,13 +237,13 @@ fn message_format(fonts: &SystemFonts, role: FontRole) -> &IDWriteTextFormat {
 /// [`ContentAlignment::fractions`]) to the DirectWrite alignment the canvas
 /// wants. `RightToLeft` mirroring is not applied here yet - documented on the
 /// call site.
-fn h_alignment(frac: f32) -> DWRITE_TEXT_ALIGNMENT {
+fn h_alignment(frac: f32) -> TextAlign {
     if frac <= 0.0 {
-        DWRITE_TEXT_ALIGNMENT_LEADING
+        TextAlign::Leading
     } else if frac >= 1.0 {
-        DWRITE_TEXT_ALIGNMENT_TRAILING
+        TextAlign::Trailing
     } else {
-        DWRITE_TEXT_ALIGNMENT_CENTER
+        TextAlign::Center
     }
 }
 
@@ -652,19 +648,19 @@ pub struct CommandRef(pub String);
 #[derive(Clone, Default)]
 pub struct FlatButtonAppearance {
     /// Border colour of a `Flat` button; `None` falls back to the theme.
-    pub border_color: Option<D2D1_COLOR_F>,
+    pub border_color: Option<Color>,
     /// Border thickness in DIP. WinForms default is 1; **0 means no border**,
     /// which is why the paint tests the width before stroking.
     pub border_size: i32,
     /// The face of a CHECKED `Flat` toggle - and, per its own description, only
     /// « when the button is checked *and the mouse pointer is outside the bounds
     /// of the control* », which is what ranks it below the two mouse states.
-    pub checked_back_color: Option<D2D1_COLOR_F>,
+    pub checked_back_color: Option<Color>,
     /// The face while the pointer is DOWN on the control. Outranks
     /// `mouse_over_back_color`.
-    pub mouse_down_back_color: Option<D2D1_COLOR_F>,
+    pub mouse_down_back_color: Option<Color>,
     /// The face while the pointer is OVER the control.
-    pub mouse_over_back_color: Option<D2D1_COLOR_F>,
+    pub mouse_over_back_color: Option<Color>,
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -676,7 +672,7 @@ pub struct FlatButtonAppearance {
 /// `Text`, `BackColor` and `AutoSize` are declared here in .NET but are pure
 /// re-declarations of `Control` members - they live on [`ControlBase`] and are
 /// reached through `Deref`, never duplicated (see the module docs).
-// No `Debug`: it carries colours (`D2D1_COLOR_F`) and a `ControlBase`, neither of
+// No `Debug`: it carries colours (`Color`) and a `ControlBase`, neither of
 // which is `Debug`, matching the house rule in `control.rs`.
 #[derive(Clone)]
 pub struct ButtonBase {
@@ -795,7 +791,7 @@ impl ButtonBase {
     /// ambient way `ControlBase::resolved_fore` does - to the system `Control` -
     /// and a caller who named one gets the part blended into *that*, which is the
     /// difference between a clean glyph and one with a pale halo.
-    fn glyph_ground(&self, c: &dyn ControlCanvas) -> D2D1_COLOR_F {
+    fn glyph_ground(&self, c: &dyn ControlCanvas) -> Color {
         self.control.back_color.unwrap_or(c.visuals().colors.control)
     }
 
@@ -1537,7 +1533,7 @@ fn paint_check_glyph(
     flat_style: FlatStyle,
     enabled: bool,
     state: ControlState,
-    ground: D2D1_COLOR_F,
+    ground: Color,
 ) {
     if glyph_is_themed(flat_style)
         && c.draw_theme_part(
@@ -1597,7 +1593,7 @@ fn paint_radio_glyph(
     flat_style: FlatStyle,
     enabled: bool,
     state: ControlState,
-    ground: D2D1_COLOR_F,
+    ground: Color,
 ) {
     if glyph_is_themed(flat_style)
         && c.draw_theme_part(
@@ -1738,7 +1734,7 @@ mod tests {
 
     // ── BackColor / UseVisualStyleBackColor precedence. ─────────────────────
 
-    const RED: D2D1_COLOR_F = D2D1_COLOR_F { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+    const RED: Color = Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
 
     fn hot() -> ControlState {
         ControlState { hot: true, ..ControlState::default() }
@@ -1955,7 +1951,7 @@ mod tests {
     #[test]
     fn back_color_is_reached_through_deref_not_duplicated() {
         let mut b = Button::default();
-        b.back_color = Some(D2D1_COLOR_F { r: 0.5, g: 0.5, b: 0.5, a: 1.0 });
+        b.back_color = Some(Color { r: 0.5, g: 0.5, b: 0.5, a: 1.0 });
         // One source of truth: the ControlBase the whole chain derefs to.
         assert!(b.control().back_color.is_some());
     }

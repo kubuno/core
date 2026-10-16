@@ -109,11 +109,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+use kubuno_desktop_gfx::Color;
 use kubuno_drive_desktop_app_controls::geometry::Rect;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap1, ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
@@ -572,7 +573,7 @@ impl ThemeRenderer {
         part: i32,
         state: i32,
         rect_dip: Rect,
-        background: D2D1_COLOR_F,
+        background: Color,
     ) -> Option<CachedPart> {
         if !self.active.get() {
             return None;
@@ -738,7 +739,7 @@ fn read_theme_active() -> bool {
 /// Alpha is forced opaque: a themed part is composited against a ground, and a
 /// translucent ground would let the window's own clear colour through - a
 /// different question from the one the caller asked.
-fn bgra(c: D2D1_COLOR_F) -> u32 {
+fn bgra(c: Color) -> u32 {
     let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
     0xFF00_0000 | (ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b)
 }
@@ -966,12 +967,12 @@ mod tests {
     /// orange one.
     #[test]
     fn a_colour_becomes_an_opaque_bgra_word() {
-        let red = D2D1_COLOR_F { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+        let red = Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
         assert_eq!(bgra(red), 0xFFFF_0000);
-        let face = D2D1_COLOR_F { r: 240.0 / 255.0, g: 240.0 / 255.0, b: 240.0 / 255.0, a: 1.0 };
+        let face = Color { r: 240.0 / 255.0, g: 240.0 / 255.0, b: 240.0 / 255.0, a: 1.0 };
         assert_eq!(bgra(face), 0xFFF0_F0F0);
         // A translucent request still yields an opaque ground.
-        let ghost = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+        let ghost = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
         assert_eq!(bgra(ghost) >> 24, 0xFF);
     }
 

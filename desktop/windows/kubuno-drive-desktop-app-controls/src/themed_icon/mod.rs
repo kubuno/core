@@ -63,6 +63,10 @@ pub struct IconLayer {
     /// default). Kept as a transform so the path data stays verbatim from the
     /// source - a translate is the common case, but a full matrix occurs too.
     pub transform: [f32; 6],
+    /// The layer path data exactly as written in the source (XAML/SVG mini-language). The
+    /// Direct2D backend builds its geometry from it (arcs as `AddArc`), so its rendering stays
+    /// bit-identical to the one before the portable paths.
+    pub source: &'static str,
 }
 
 /// The parsed icons, built lazily and kept for the life of the owner (one per renderer / canvas).
@@ -91,6 +95,7 @@ impl VectorIcons {
                             color: spec.color,
                             stroke: spec.stroke,
                             transform: spec.transform,
+                            source: spec.path,
                         })
                     })
                     .collect();

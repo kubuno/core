@@ -12,8 +12,13 @@ pub mod blade_view;
 pub mod breadcrumb_bar;
 pub mod button;
 pub mod canvas;
+pub mod compat;
 #[cfg(windows)]
 pub mod d2d;
+#[cfg(windows)]
+mod d2d_path;
+#[cfg(windows)]
+pub mod d2d_v2;
 pub mod edit_box;
 pub mod geometry;
 pub mod grid_splitter;

@@ -34,14 +34,10 @@
 //! every field of [`SystemMetrics`] is already in DIP - a family never scales
 //! anything, exactly as `docs/AGENT_BRIEF.md` requires.
 
+use kubuno_desktop_gfx::{Color, FontStyle, TextFormat, WordWrap};
 use kubuno_drive_desktop_app_controls::geometry::Rect;
-use windows::core::{Result, HSTRING};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::{
-    IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE,
-    DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_WORD_WRAPPING_NO_WRAP,
-};
+use windows::core::Result;
+use windows::Win32::Graphics::DirectWrite::{IDWriteFactory, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD};
 use windows::Win32::Graphics::Gdi::{
     GetSysColor, LOGFONTW, COLOR_3DDKSHADOW, COLOR_3DLIGHT, COLOR_APPWORKSPACE, COLOR_BTNFACE,
     COLOR_BTNHIGHLIGHT, COLOR_BTNSHADOW, COLOR_BTNTEXT, COLOR_GRAYTEXT, COLOR_HIGHLIGHT,
@@ -73,8 +69,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// The alpha byte of a `COLORREF` is *not* an alpha channel (it carries flags
 /// for `PALETTEINDEX`/`PALETTERGB`), so it is discarded and the result is fully
 /// opaque - which is what every system colour is.
-pub fn colorref_to_d2d(colorref: u32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
+pub fn colorref_to_d2d(colorref: u32) -> Color {
+    Color {
         r: (colorref & 0xFF) as f32 / 255.0,
         g: ((colorref >> 8) & 0xFF) as f32 / 255.0,
         b: ((colorref >> 16) & 0xFF) as f32 / 255.0,
@@ -91,50 +87,50 @@ pub fn colorref_to_d2d(colorref: u32) -> D2D1_COLOR_F {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SystemColors {
     /// `COLOR_BTNFACE` - the face of every button, panel and dialog.
-    pub control:             D2D1_COLOR_F,
+    pub control:             Color,
     /// `COLOR_BTNTEXT` - text on a `Control`-coloured surface.
-    pub control_text:        D2D1_COLOR_F,
+    pub control_text:        Color,
     /// `COLOR_BTNSHADOW` - the inner half of a sunken/raised bevel.
-    pub control_dark:        D2D1_COLOR_F,
+    pub control_dark:        Color,
     /// `COLOR_3DDKSHADOW` - the outer, darkest ring of a bevel.
-    pub control_dark_dark:   D2D1_COLOR_F,
+    pub control_dark_dark:   Color,
     /// `COLOR_3DLIGHT` - the lighter of the two highlights.
-    pub control_light:       D2D1_COLOR_F,
+    pub control_light:       Color,
     /// `COLOR_BTNHIGHLIGHT` - the brightest highlight (white by default).
-    pub control_light_light: D2D1_COLOR_F,
+    pub control_light_light: Color,
     /// `COLOR_WINDOW` - the field background of a text box, list or tree.
-    pub window:              D2D1_COLOR_F,
+    pub window:              Color,
     /// `COLOR_WINDOWTEXT` - text on a `Window`-coloured surface.
-    pub window_text:         D2D1_COLOR_F,
+    pub window_text:         Color,
     /// `COLOR_WINDOWFRAME` - the flat 1 px frame of `BorderStyle::FixedSingle`.
-    pub window_frame:        D2D1_COLOR_F,
+    pub window_frame:        Color,
     /// `COLOR_HIGHLIGHT` - selection background.
-    pub highlight:           D2D1_COLOR_F,
+    pub highlight:           Color,
     /// `COLOR_HIGHLIGHTTEXT` - text over a selection.
-    pub highlight_text:      D2D1_COLOR_F,
+    pub highlight_text:      Color,
     /// `COLOR_GRAYTEXT` - the one colour a disabled control paints its text in.
-    pub gray_text:           D2D1_COLOR_F,
+    pub gray_text:           Color,
     /// `COLOR_INACTIVEBORDER`.
-    pub inactive_border:     D2D1_COLOR_F,
+    pub inactive_border:     Color,
     /// `COLOR_APPWORKSPACE` - the MDI client area behind child forms.
-    pub app_workspace:       D2D1_COLOR_F,
+    pub app_workspace:       Color,
     /// `COLOR_INFOBK` - tooltip background.
-    pub info_background:     D2D1_COLOR_F,
+    pub info_background:     Color,
     /// `COLOR_INFOTEXT` - tooltip text.
-    pub info_text:           D2D1_COLOR_F,
+    pub info_text:           Color,
     /// `COLOR_MENUBAR` - the `MenuStrip` band (distinct from `COLOR_MENU`,
     /// which is the drop-down's background).
-    pub menu_bar:            D2D1_COLOR_F,
+    pub menu_bar:            Color,
     /// `COLOR_MENUTEXT`.
-    pub menu_text:           D2D1_COLOR_F,
+    pub menu_text:           Color,
     /// `COLOR_BTNSHADOW` again, under .NET's other name for it. Kept as its own
     /// field because the toolkit exposes both and a family should be free to
     /// name the one it means.
-    pub button_shadow:       D2D1_COLOR_F,
+    pub button_shadow:       Color,
     /// `COLOR_BTNHIGHLIGHT` again - see [`SystemColors::button_shadow`].
-    pub button_highlight:    D2D1_COLOR_F,
+    pub button_highlight:    Color,
     /// `COLOR_HOTLIGHT` - the hyperlink / hot-tracked colour.
-    pub hot_track:           D2D1_COLOR_F,
+    pub hot_track:           Color,
 }
 
 impl SystemColors {
@@ -316,12 +312,12 @@ pub struct SystemFonts {
     pub weight:     i32,
 
     /// The message font: what a control paints its `Text` with.
-    pub message:        IDWriteTextFormat,
+    pub message:        TextFormat,
     /// The message font at bold weight - `MonthCalendar`'s bolded days, a
     /// `ToolStripStatusLabel` marked so, a `TabPage` header.
-    pub message_bold:   IDWriteTextFormat,
+    pub message_bold:   TextFormat,
     /// The message font in italic, for the few controls that offer it.
-    pub message_italic: IDWriteTextFormat,
+    pub message_italic: TextFormat,
 }
 
 impl SystemFonts {
@@ -414,28 +410,21 @@ fn user_locale() -> String {
 }
 
 fn create_format(
-    dwrite: &IDWriteFactory,
+    _dwrite: &IDWriteFactory,
     family: &str,
     weight: DWRITE_FONT_WEIGHT,
     style: DWRITE_FONT_STYLE,
     size_dip: f32,
     locale: &str,
-) -> Result<IDWriteTextFormat> {
-    unsafe {
-        let format = dwrite.CreateTextFormat(
-            &HSTRING::from(family),
-            None, // the SYSTEM collection: the toolkit's font, not an embedded one
-            weight,
-            style,
-            DWRITE_FONT_STRETCH_NORMAL,
-            size_dip,
-            &HSTRING::from(locale),
-        )?;
-        // WinForms lays a control's `Text` out on one line unless the control
-        // itself wraps, so the format must not wrap behind a family's back.
-        format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-        Ok(format)
-    }
+) -> Result<TextFormat> {
+    // A value: the backend resolves it from the SYSTEM collection (the toolkit's font, not an
+    // embedded one), with no wrapping - WinForms lays a control's `Text` out on one line unless the
+    // control itself wraps, so the format must not wrap behind a family's back.
+    let mut format = TextFormat::new(family, size_dip, weight.0.clamp(0, u16::MAX as i32) as u16);
+    format.style = if style == DWRITE_FONT_STYLE_ITALIC { FontStyle::Italic } else { FontStyle::Normal };
+    format.locale = std::sync::Arc::from(locale);
+    format.wrap = WordWrap::NoWrap;
+    Ok(format)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -548,10 +537,10 @@ impl Default for Border3DSide {
 /// (`RaisedOuter`, `SunkenInner`, …) is expressed without a second enum.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Edge3D {
-    pub outer_light: Option<D2D1_COLOR_F>,
-    pub outer_dark:  Option<D2D1_COLOR_F>,
-    pub inner_light: Option<D2D1_COLOR_F>,
-    pub inner_dark:  Option<D2D1_COLOR_F>,
+    pub outer_light: Option<Color>,
+    pub outer_dark:  Option<Color>,
+    pub inner_light: Option<Color>,
+    pub inner_dark:  Option<Color>,
 }
 
 impl Edge3D {
@@ -821,7 +810,7 @@ mod tests {
     /// Four distinguishable colours, so a mixed-up field shows as a failure
     /// rather than as two equal greys.
     fn fake_colors() -> SystemColors {
-        let g = |v: f32| D2D1_COLOR_F { r: v, g: v, b: v, a: 1.0 };
+        let g = |v: f32| Color { r: v, g: v, b: v, a: 1.0 };
         let mut c = SystemColors {
             control:             g(0.75),
             control_text:        g(0.0),

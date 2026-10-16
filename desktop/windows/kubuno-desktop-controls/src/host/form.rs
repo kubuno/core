@@ -7,10 +7,10 @@
 //! any frame with [`set_form`] (a bound `Title`, `TopMost` or `Opacity`): the host compares it with
 //! what it applied and changes only what differs, after the frame.
 
+use kubuno_desktop_gfx::Color;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::window_chrome::ChromeStyle;
 
@@ -109,11 +109,11 @@ pub struct FormOptions {
     /// snapped or full-screen window is square (`super::frame`).
     pub corner_radius: Option<f32>,
     /// The colour DWM draws the window's 1 px border in; `None`: the band's colour (no seam).
-    pub border_color: Option<D2D1_COLOR_F>,
+    pub border_color: Option<Color>,
     /// The system material behind the window; `None`: [`super::HostOptions::backdrop`].
     pub backdrop: Option<super::Backdrop>,
     /// Pixels of this colour are transparent and let clicks through (`Form.TransparencyKey`).
-    pub transparency_key: Option<D2D1_COLOR_F>,
+    pub transparency_key: Option<Color>,
     /// The resize grip at the bottom-right corner (`Form.SizeGripStyle`).
     pub size_grip: SizeGripStyle,
     /// A borderless window (`FormBorderStyle::None`) that can still be resized by its edges.
@@ -360,7 +360,7 @@ pub fn window_ex_style(form: &FormOptions, base: WINDOW_EX_STYLE) -> WINDOW_EX_S
 }
 
 /// A colour as GDI's `COLORREF` (`0x00BBGGRR`, sRGB bytes).
-pub fn colorref(c: D2D1_COLOR_F) -> windows::Win32::Foundation::COLORREF {
+pub fn colorref(c: Color) -> windows::Win32::Foundation::COLORREF {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
     windows::Win32::Foundation::COLORREF((byte(c.b) << 16) | (byte(c.g) << 8) | byte(c.r))
 }

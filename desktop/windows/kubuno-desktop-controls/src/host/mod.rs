@@ -31,6 +31,7 @@ pub mod diagnostics;
 pub mod access;
 /// The window as a WinForms `Form`: title, icon, start position, borders, caption buttons…
 pub mod form;
+use kubuno_desktop_gfx::Color;
 pub use form::{set_form, CornerPreference, FloatingPanel, FormBorderStyle, FormOptions, SizeGripStyle, StartPosition, WindowState};
 mod backdrop;
 /// The corners of a top-level window: DWM's presets, or the frame the host draws itself.
@@ -278,8 +279,8 @@ const WAKE_TIMER_ID: usize = 0x4B56;
 const PARENT_WATCH_MS: u32 = 500;
 
 /// Fully transparent - the ground of a floating surface's window.
-const TRANSPARENT: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F =
-    windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+const TRANSPARENT: Color =
+    Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
 /// What the paint closure is told about the frame it is drawing.
 ///
@@ -882,7 +883,7 @@ struct Host {
     /// The caption band painted last frame (the accent, or what the page asked
     /// for), and the colour DWM draws the window border in - kept equal so
     /// the frame shows no seam.
-    caption_band: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
+    caption_band: Color,
     dwm_band:     u32,
     /// The renderer's font override (see [`HostOptions::font_override`]).
     font_override: Option<String>,
@@ -933,7 +934,7 @@ struct Host {
     chrome_pressed: Option<crate::window_chrome::Part>,
     /// The ink of the band painted last frame (the page may recolour the band, see
     /// [`set_caption_colors`]; the ground is painted before the page, so with last frame's colours).
-    caption_override: Option<(windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F, windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F)>,
+    caption_override: Option<(Color, Color)>,
     /// The generation of the thread theme ([`set_theme_all`]) this window follows.
     theme_gen: u64,
     /// A floating panel's blurred backdrop ([`FormOptions::panel`]), once built: `None` when the
@@ -1591,7 +1592,7 @@ unsafe extern "system" fn parent_watch(_: HWND, _: u32, _: usize, _: u32) {
 /// DWM expects a caption colour packed as `0x00BBGGRR`. The theme carries linear
 /// float components (0..=1) that Direct2D uses; DWM wants sRGB bytes in BGR
 /// order, so translate on the way out.
-fn accent_bgr(c: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F) -> u32 {
+fn accent_bgr(c: Color) -> u32 {
     let b = (c.b.clamp(0.0, 1.0) * 255.0).round() as u32;
     let g = (c.g.clamp(0.0, 1.0) * 255.0).round() as u32;
     let r = (c.r.clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -1802,7 +1803,7 @@ impl Host {
     /// shadow in the `margin` and its ground (`ground`), then the frame's coordinates (`size` DIP,
     /// one margin in) and its rounded clip for everything painted after, until
     /// [`Host::end_shape`]. False (nothing pushed) for any other window.
-    fn paint_shape(&self, painter: &Painter, size: (f32, f32), margin: f32, ground: &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F) -> bool {
+    fn paint_shape(&self, painter: &Painter, size: (f32, f32), margin: f32, ground: &Color) -> bool {
         use kubuno_drive_desktop_app_controls::themes::shape;
         use kubuno_drive_desktop_app_controls::Canvas as _;
         if self.parent.is_some() {
@@ -2054,7 +2055,7 @@ impl Host {
         self.panel_backdrop = None;
         if let Some(panel) = self.form.panel.filter(|_| self.parent.is_none()) {
             match Renderer::new_detached(w, h, self.dpi, self.font_override.as_deref()) {
-                Ok(r) => match backdrop::PanelBackdrop::new(self.hwnd, r.swapchain(), panel.radius, panel.shadow_margin, self.scale()) {
+                Ok(r) => match r.swapchain().ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL)).and_then(|chain| backdrop::PanelBackdrop::new(self.hwnd, chain, panel.radius, panel.shadow_margin, self.scale())) {
                     Ok(b) => {
                         b.resize(w, h);
                         self.panel_backdrop = Some(b);
@@ -2434,7 +2435,8 @@ impl Host {
                 // A host-rounded window (`frame`): transparent around and outside the curve; its
                 // frame is filled with the ground below.
                 let rounded = self.rounded.filter(|_| self.parent.is_none());
-                ctx.Clear(Some(if rounded.is_some() { &TRANSPARENT } else { &ground }));
+                let clear = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F::from(if rounded.is_some() { TRANSPARENT } else { ground });
+                ctx.Clear(Some(&clear));
                 if let Ok(painter) = Painter::new(renderer, &self.theme, visuals, parts) {
                     painter.set_scale(scale);
                     // A widget's opaque-ground preamble reads `current_bg()`;

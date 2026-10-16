@@ -12,6 +12,7 @@
 //! Also here: the named system colours (`SystemColors.Control`…) a colour property may name, whether
 //! Windows' high-contrast mode is on, and the loading and laying out of images.
 
+use kubuno_desktop_gfx::{Color, Image, TextAlign, TextFormat};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -19,10 +20,7 @@ use std::rc::Rc;
 use kubuno_drive_desktop_app_controls::{create_text_formats_styled, Canvas, Rect, Renderer, TextFormats, TextStyle, Theme};
 /// The colour type every drawing call takes, re-exported for the crates above (which do not name
 /// Direct2D themselves).
-pub use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 /// A decoded image (see [`load_image`]).
-pub use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING};
 
 use crate::control::ControlCanvas;
 use crate::enums::{ContentAlignment, ImageLayout};
@@ -64,20 +62,19 @@ impl<'a, C: ?Sized + Canvas> StyledCanvas<'a, C> {
         self
     }
 
-    fn decorate(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F, alignment: DWRITE_TEXT_ALIGNMENT) {
+    fn decorate(&self, text: &str, rect: &Rect, format: &TextFormat, color: &Color, alignment: TextAlign) {
         if !self.underline && !self.strikeout || text.is_empty() {
             return;
         }
         let width = self.inner.measure(text, format).min(rect.right - rect.left).max(0.0);
-        let left = if alignment == DWRITE_TEXT_ALIGNMENT_CENTER {
+        let left = if alignment == TextAlign::Center {
             (rect.left + rect.right - width) / 2.0
-        } else if alignment == DWRITE_TEXT_ALIGNMENT_TRAILING {
+        } else if alignment == TextAlign::Trailing {
             rect.right - width
         } else {
             rect.left
         };
-        // SAFETY: a plain COM getter on a live text format.
-        let size = unsafe { format.GetFontSize() }.max(1.0);
+        let size = format.size.max(1.0);
         let middle = (rect.top + rect.bottom) / 2.0;
         let thickness = (size / 14.0).max(1.0 / self.inner.scale().max(0.01));
         if self.underline {
@@ -104,68 +101,68 @@ impl<C: ?Sized + Canvas> Canvas for StyledCanvas<'_, C> {
         self.inner.scale()
     }
 
-    fn fill_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F) {
+    fn fill_rounded(&self, rect: &Rect, radius: f32, color: &Color) {
         self.inner.fill_rounded(rect, radius, color);
     }
 
-    fn fill_top_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F) {
+    fn fill_top_rounded(&self, rect: &Rect, radius: f32, color: &Color) {
         self.inner.fill_top_rounded(rect, radius, color);
     }
 
-    fn fill_triangle(&self, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: &D2D1_COLOR_F) {
+    fn fill_triangle(&self, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: &Color) {
         self.inner.fill_triangle(a, b, c, color);
     }
 
-    fn stroke_arc(&self, centre: (f32, f32), radius: f32, start: f32, sweep: f32, width: f32, color: &D2D1_COLOR_F) {
+    fn stroke_arc(&self, centre: (f32, f32), radius: f32, start: f32, sweep: f32, width: f32, color: &Color) {
         self.inner.stroke_arc(centre, radius, start, sweep, width, color);
     }
 
-    fn stroke_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F) {
+    fn stroke_rounded(&self, rect: &Rect, radius: f32, color: &Color) {
         self.inner.stroke_rounded(rect, radius, color);
     }
 
-    fn stroke_rounded_w(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F, width: f32) {
+    fn stroke_rounded_w(&self, rect: &Rect, radius: f32, color: &Color, width: f32) {
         self.inner.stroke_rounded_w(rect, radius, color, width);
     }
 
-    fn text(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F, centered: bool) {
+    fn text(&self, text: &str, rect: &Rect, format: &TextFormat, color: &Color, centered: bool) {
         self.inner.text(text, rect, format, color, centered);
-        let alignment = if centered { DWRITE_TEXT_ALIGNMENT_CENTER } else { DWRITE_TEXT_ALIGNMENT(0) };
+        let alignment = if centered { TextAlign::Center } else { TextAlign::Leading };
         self.decorate(text, rect, format, color, alignment);
     }
 
-    fn text_aligned(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F, alignment: DWRITE_TEXT_ALIGNMENT) {
+    fn text_aligned(&self, text: &str, rect: &Rect, format: &TextFormat, color: &Color, alignment: TextAlign) {
         self.inner.text_aligned(text, rect, format, color, alignment);
         self.decorate(text, rect, format, color, alignment);
     }
 
-    fn text_ellipsis(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F) {
+    fn text_ellipsis(&self, text: &str, rect: &Rect, format: &TextFormat, color: &Color) {
         self.inner.text_ellipsis(text, rect, format, color);
-        self.decorate(text, rect, format, color, DWRITE_TEXT_ALIGNMENT(0));
+        self.decorate(text, rect, format, color, TextAlign::Leading);
     }
 
-    fn text_ellipsis_center(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F) {
+    fn text_ellipsis_center(&self, text: &str, rect: &Rect, format: &TextFormat, color: &Color) {
         self.inner.text_ellipsis_center(text, rect, format, color);
-        self.decorate(text, rect, format, color, DWRITE_TEXT_ALIGNMENT_CENTER);
+        self.decorate(text, rect, format, color, TextAlign::Center);
     }
 
-    fn image(&self, bitmap: &ID2D1Bitmap1, rect: &Rect, size: f32) {
+    fn image(&self, bitmap: &Image, rect: &Rect, size: f32) {
         self.inner.image(bitmap, rect, size);
     }
 
-    fn image_alpha(&self, bitmap: &ID2D1Bitmap1, rect: &Rect, size: f32, alpha: f32) {
+    fn image_alpha(&self, bitmap: &Image, rect: &Rect, size: f32, alpha: f32) {
         self.inner.image_alpha(bitmap, rect, size, alpha);
     }
 
-    fn vector_icon(&self, name: &'static str, rect: &Rect, size: f32, color: &D2D1_COLOR_F) {
+    fn vector_icon(&self, name: &'static str, rect: &Rect, size: f32, color: &Color) {
         self.inner.vector_icon(name, rect, size, color);
     }
 
-    fn vector_icon_layered(&self, name: &'static str, rect: &Rect, size: f32, fg: &D2D1_COLOR_F, accent: &D2D1_COLOR_F) {
+    fn vector_icon_layered(&self, name: &'static str, rect: &Rect, size: f32, fg: &Color, accent: &Color) {
         self.inner.vector_icon_layered(name, rect, size, fg, accent);
     }
 
-    fn measure(&self, text: &str, format: &IDWriteTextFormat) -> f32 {
+    fn measure(&self, text: &str, format: &TextFormat) -> f32 {
         self.inner.measure(text, format)
     }
 
@@ -213,11 +210,11 @@ impl<C: ?Sized + Canvas> Canvas for StyledCanvas<'_, C> {
         self.inner.end_extent()
     }
 
-    fn current_bg(&self) -> D2D1_COLOR_F {
+    fn current_bg(&self) -> Color {
         self.inner.current_bg()
     }
 
-    fn push_bg(&self, colour: D2D1_COLOR_F) {
+    fn push_bg(&self, colour: Color) {
         self.inner.push_bg(colour);
     }
 
@@ -243,11 +240,11 @@ impl<C: ?Sized + ControlCanvas> ControlCanvas for StyledCanvas<'_, C> {
         self.inner.renderer()
     }
 
-    fn draw_theme_part(&self, class: &str, part: i32, state: i32, rect: Rect, background: D2D1_COLOR_F) -> bool {
+    fn draw_theme_part(&self, class: &str, part: i32, state: i32, rect: Rect, background: Color) -> bool {
         self.inner.draw_theme_part(class, part, state, rect, background)
     }
 
-    fn draw_bitmap(&self, bitmap: &ID2D1Bitmap1, dest: &Rect, alpha: f32) {
+    fn draw_bitmap(&self, bitmap: &Image, dest: &Rect, alpha: f32) {
         self.inner.draw_bitmap(bitmap, dest, alpha);
     }
 }
@@ -270,28 +267,24 @@ struct StyleKey {
 }
 
 /// The shared text formats restyled by `style` (see [`TextStyle`]), built once per style and
-/// thread; `None` when the surface has no DirectWrite factory to build them with (a test canvas).
-pub fn styled_formats(c: &dyn ControlCanvas, style: &TextStyle) -> Option<Rc<TextFormats>> {
+/// thread; `None` for the default style (the surface's own formats apply).
+pub fn styled_formats(_c: &dyn ControlCanvas, style: &TextStyle) -> Option<Rc<TextFormats>> {
     if *style == TextStyle::default() {
         return None;
     }
-    let renderer = c.renderer()?;
-    formats_with(&renderer.dwrite, style)
+    formats_with(style)
 }
 
-/// [`styled_formats`] without a surface: built with the process's shared DirectWrite factory (the formats
-/// are device independent), for measuring text where only a bare [`Canvas`] is at hand.
+/// [`styled_formats`] without a surface (the formats are values, device independent), for measuring
+/// text where only a bare [`Canvas`] is at hand.
 pub fn measure_formats(style: &TextStyle) -> Option<Rc<TextFormats>> {
     if *style == TextStyle::default() {
         return None;
     }
-    // SAFETY: creating the shared factory has no precondition.
-    let dwrite: windows::Win32::Graphics::DirectWrite::IDWriteFactory =
-        unsafe { windows::Win32::Graphics::DirectWrite::DWriteCreateFactory(windows::Win32::Graphics::DirectWrite::DWRITE_FACTORY_TYPE_SHARED) }.ok()?;
-    formats_with(&dwrite, style)
+    formats_with(style)
 }
 
-fn formats_with(dwrite: &windows::Win32::Graphics::DirectWrite::IDWriteFactory, style: &TextStyle) -> Option<Rc<TextFormats>> {
+fn formats_with(style: &TextStyle) -> Option<Rc<TextFormats>> {
     let app_font = crate::host::current_font_override();
     let key = StyleKey {
         family: style.family.clone(),
@@ -304,17 +297,9 @@ fn formats_with(dwrite: &windows::Win32::Graphics::DirectWrite::IDWriteFactory, 
     if let Some(found) = FORMATS.with(|f| f.borrow().get(&key).cloned()) {
         return Some(found);
     }
-    match create_text_formats_styled(dwrite, app_font.as_deref(), style) {
-        Ok(formats) => {
-            let formats = Rc::new(formats);
-            FORMATS.with(|f| f.borrow_mut().insert(key, formats.clone()));
-            Some(formats)
-        }
-        Err(error) => {
-            tracing::warn!("text formats for {:?} could not be created: {error}", style.family);
-            None
-        }
-    }
+    let formats = Rc::new(create_text_formats_styled(app_font.as_deref(), style));
+    FORMATS.with(|f| f.borrow_mut().insert(key, formats.clone()));
+    Some(formats)
 }
 
 // ── System colours and high contrast ──────────────────────────────────────────
@@ -357,7 +342,7 @@ pub const SYSTEM_COLORS: &[(&str, i32)] = &[
 ];
 
 /// The current value of the system colour `name` (a [`SYSTEM_COLORS`] name, any case).
-pub fn system_color(name: &str) -> Option<D2D1_COLOR_F> {
+pub fn system_color(name: &str) -> Option<Color> {
     let (_, index) = SYSTEM_COLORS.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))?;
     // SAFETY: `GetSysColor` takes any index and returns 0 for an unknown one.
     let colorref = unsafe { windows::Win32::Graphics::Gdi::GetSysColor(windows::Win32::Graphics::Gdi::SYS_COLOR_INDEX(*index)) };
@@ -392,7 +377,7 @@ thread_local! {
 /// keeps its own clone of the returned bitmap, so eviction only ever costs a later re-decode.
 const IMAGES_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 
-/// Byte-budgeted LRU of decoded [`ID2D1Bitmap1`]s (see [`IMAGES`]).
+/// Byte-budgeted LRU of decoded [`Image`]s (see [`IMAGES`]).
 #[derive(Default)]
 struct ImageCache {
     map: HashMap<(usize, String), ImageEntry>,
@@ -401,14 +386,14 @@ struct ImageCache {
 }
 
 struct ImageEntry {
-    bitmap: Option<ID2D1Bitmap1>,
+    bitmap: Option<Image>,
     bytes: usize,
     last: u64,
 }
 
 impl ImageCache {
     /// A cache hit refreshes the entry's recency. `Some(None)` is a known-undecodable entry.
-    fn get(&mut self, key: &(usize, String)) -> Option<Option<ID2D1Bitmap1>> {
+    fn get(&mut self, key: &(usize, String)) -> Option<Option<Image>> {
         self.tick += 1;
         let tick = self.tick;
         let entry = self.map.get_mut(key)?;
@@ -417,7 +402,7 @@ impl ImageCache {
     }
 
     /// Inserts a decoded bitmap and evicts least-recently-used entries until back under budget.
-    fn put(&mut self, key: (usize, String), bitmap: Option<ID2D1Bitmap1>) {
+    fn put(&mut self, key: (usize, String), bitmap: Option<Image>) {
         self.tick += 1;
         let bytes = bitmap.as_ref().map(bitmap_bytes).unwrap_or(0);
         let last = self.tick;
@@ -440,10 +425,8 @@ impl ImageCache {
 }
 
 /// The resident byte cost of a decoded bitmap (width*height*4).
-fn bitmap_bytes(b: &ID2D1Bitmap1) -> usize {
-    // SAFETY: a plain COM getter on a live bitmap.
-    let s = unsafe { b.GetPixelSize() };
-    (s.width as usize) * (s.height as usize) * 4
+fn bitmap_bytes(b: &Image) -> usize {
+    (b.width() as usize) * (b.height() as usize) * 4
 }
 
 /// Resolves an image URI of an application resource (`kbres:<set>/<name>`, vskubuno docs/RESOURCES.md):
@@ -462,7 +445,7 @@ pub fn set_resource_image_resolver(resolver: ResourceImageResolver) {
 
 /// A `kbres:` image: decoded once per content (the content id changes with the culture, so a
 /// localised picture follows a culture switch).
-fn load_resource_image(c: &dyn ControlCanvas, uri: &str) -> Option<ID2D1Bitmap1> {
+fn load_resource_image(c: &dyn ControlCanvas, uri: &str) -> Option<Image> {
     let resolver = RESOURCE_IMAGES.read().ok().and_then(|r| *r)?;
     let mut found = None;
     let known = resolver(uri, &mut |id, bytes, _format| {
@@ -475,7 +458,7 @@ fn load_resource_image(c: &dyn ControlCanvas, uri: &str) -> Option<ID2D1Bitmap1>
 }
 
 /// An SVG held in memory, rendered once per `key` at its intrinsic size for the surface's device.
-fn load_svg_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option<ID2D1Bitmap1> {
+fn load_svg_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option<Image> {
     let renderer = c.renderer()?;
     let device = windows::core::Interface::as_raw(&renderer.d2d_context) as usize;
     let cache_key = (device, format!("svg:{key:x}"));
@@ -495,7 +478,7 @@ fn load_svg_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option<ID2D1
 
 /// The image file at `path`, decoded once for the surface's device (`None` when the surface has no
 /// device, or the file cannot be read or decoded - logged once).
-pub fn load_image(c: &dyn ControlCanvas, path: &str) -> Option<ID2D1Bitmap1> {
+pub fn load_image(c: &dyn ControlCanvas, path: &str) -> Option<Image> {
     if path.starts_with("kbres:") {
         return load_resource_image(c, path);
     }
@@ -519,7 +502,7 @@ pub fn load_image(c: &dyn ControlCanvas, path: &str) -> Option<ID2D1Bitmap1> {
 /// An image held in memory (the bytes of a PNG, JPEG, GIF, BMP, TIFF or ICO file), decoded once per
 /// `key` for the surface's device - `key` names the content (a hash, a stamp): the same key never
 /// decodes twice. `None` when the surface has no device or the bytes are not an image (logged once).
-pub fn load_image_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option<ID2D1Bitmap1> {
+pub fn load_image_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option<Image> {
     let renderer = c.renderer()?;
     let device = windows::core::Interface::as_raw(&renderer.d2d_context) as usize;
     let cache_key = (device, format!("mem:{key:x}"));
@@ -537,7 +520,7 @@ pub fn load_image_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option
     bitmap
 }
 
-fn decode_bytes(renderer: &Renderer, bytes: &[u8]) -> windows::core::Result<ID2D1Bitmap1> {
+fn decode_bytes(renderer: &Renderer, bytes: &[u8]) -> windows::core::Result<Image> {
     use windows::Win32::Graphics::Imaging::*;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     // SAFETY: plain WIC calls on objects created here; `bytes` outlives the stream, which is only
@@ -548,9 +531,8 @@ fn decode_bytes(renderer: &Renderer, bytes: &[u8]) -> windows::core::Result<ID2D
         stream.InitializeFromMemory(bytes)?;
         let decoder = wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
         let frame = decoder.GetFrame(0)?;
-        let converter = wic.CreateFormatConverter()?;
-        converter.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        renderer.d2d_context.CreateBitmapFromWicBitmap(&converter, None)
+        let _ = renderer;
+        kubuno_drive_desktop_app_controls::renderer::image_from_wic(&wic, &frame)
     }
 }
 
@@ -563,10 +545,8 @@ pub fn release_images() {
 }
 
 /// The size of `bitmap`, in DIP.
-pub fn image_size(bitmap: &ID2D1Bitmap1) -> (f32, f32) {
-    // SAFETY: a plain COM getter on a live bitmap.
-    let s = unsafe { bitmap.GetSize() };
-    (s.width, s.height)
+pub fn image_size(bitmap: &Image) -> (f32, f32) {
+    bitmap.size_dip()
 }
 
 /// Where `size` goes in `bounds` for `layout` (`BackgroundImageLayout`): the rectangles to draw, one
@@ -613,7 +593,7 @@ pub fn align_image(size: (f32, f32), bounds: Rect, align: ContentAlignment) -> R
 }
 
 /// Draws `bitmap` into `bounds` laid out by `layout`, clipped to `bounds`.
-pub fn draw_image(c: &dyn ControlCanvas, bitmap: &ID2D1Bitmap1, bounds: Rect, layout: ImageLayout) {
+pub fn draw_image(c: &dyn ControlCanvas, bitmap: &Image, bounds: Rect, layout: ImageLayout) {
     c.push_clip(&bounds);
     for dest in layout_image(image_size(bitmap), bounds, layout) {
         c.draw_bitmap(bitmap, &dest, 1.0);

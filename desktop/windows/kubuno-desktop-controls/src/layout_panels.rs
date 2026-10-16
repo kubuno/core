@@ -28,9 +28,9 @@
 //! `DerefMut`s) down to `ControlBase`. `&self.base` therefore coerces to
 //! `&ControlBase`, and inherited fields are reached through the deref chain.
 
+use kubuno_desktop_gfx::TextFormat;
 use std::collections::HashSet;
 
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 use crate::containers::{border_thickness, ContainerControl, Panel};
 use crate::control::{Control, ControlBase, ControlCanvas, FontRole};
@@ -187,7 +187,7 @@ pub enum TabDrawMode {
 /// Resolves a control's `FontRole` to one of the shared DirectWrite formats.
 /// Every control paints text through this - never a family or point size of its
 /// own, so the library stays themed and DPI-aware.
-fn format_for(c: &dyn Canvas, role: FontRole) -> &IDWriteTextFormat {
+fn format_for(c: &dyn Canvas, role: FontRole) -> &TextFormat {
     let f = c.formats();
     match role {
         FontRole::Caption => &f.caption,

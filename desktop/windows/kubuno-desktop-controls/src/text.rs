@@ -65,9 +65,8 @@
 //! `GrayText` ink, the `#0078D7` selection - was already exact from the system
 //! colours alone.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 use crate::control::{Control, ControlBase, ControlCanvas, FontRole};
 use crate::enums::{BorderStyle, HorizontalAlignment, ScrollBars, Size};
@@ -506,7 +505,7 @@ fn border_thickness(style: BorderStyle) -> f32 {
 /// to make, and estimating a width without DirectWrite would change the control's
 /// resolved size. The gap is therefore named, isolated in this one function, and
 /// reported - the fix belongs in `control.rs`, not here.
-fn measuring_format(c: &dyn Canvas) -> &IDWriteTextFormat {
+fn measuring_format(c: &dyn Canvas) -> &TextFormat {
     &c.formats().body
 }
 
@@ -658,8 +657,8 @@ fn paint_single_line(
     inner: &Rect,
     base: &TextBoxBase,
     fp: &FieldPaint,
-    fmt: &IDWriteTextFormat,
-    text_col: &D2D1_COLOR_F,
+    fmt: &TextFormat,
+    text_col: &Color,
 ) {
     let v = c.visuals();
     let cy = (inner.top + inner.bottom) / 2.0;
@@ -699,7 +698,7 @@ fn paint_single_line(
         let x1 = inner.left + c.measure(&through, fmt);
         c.fill_rect(&Rect::new(x0, line_top, x1, line_bottom), &v.colors.highlight);
 
-        let piece = |x: f32, s: &str, col: &D2D1_COLOR_F| {
+        let piece = |x: f32, s: &str, col: &Color| {
             if !s.is_empty() {
                 let r = Rect::new(x, inner.top, inner.right.max(x), inner.bottom);
                 c.text_aligned(s, &r, fmt, col, HorizontalAlignment::Left.dwrite());
@@ -727,8 +726,8 @@ fn paint_multiline(
     c: &dyn Canvas,
     inner: &Rect,
     text: &str,
-    fmt: &IDWriteTextFormat,
-    text_col: &D2D1_COLOR_F,
+    fmt: &TextFormat,
+    text_col: &Color,
 ) {
     let mut y = inner.top;
     for line in text.split('\n') {
@@ -750,7 +749,7 @@ fn paint_multiline(
 /// (`SystemFonts` builds `message`, `message_bold` and `message_italic` and no
 /// fourth), so a run that is both renders bold - the heavier signal - rather than
 /// silently dropping one of the two.
-fn paint_runs(c: &dyn ControlCanvas, inner: &Rect, runs: &[StyledRun], default_col: &D2D1_COLOR_F) {
+fn paint_runs(c: &dyn ControlCanvas, inner: &Rect, runs: &[StyledRun], default_col: &Color) {
     let v = c.visuals();
     let mut x = inner.left;
     let mut y = inner.top;
@@ -1380,7 +1379,7 @@ pub struct StyledRun {
     /// run's colour.
     pub underline: bool,
     /// `None` = the control's foreground colour. **Honoured.**
-    pub color: Option<D2D1_COLOR_F>,
+    pub color: Option<Color>,
 }
 
 impl StyledRun {

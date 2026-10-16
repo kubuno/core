@@ -34,10 +34,9 @@
 //! gives every title action), the subtitle, the centred title, the slim tool-window band, the
 //! Windows-style caption buttons (opt-in), and the pressed state.
 
+use kubuno_desktop_gfx::{Color, Image};
 use kubuno_drive_desktop_app_controls::themes::shape::{height, space};
 use kubuno_drive_desktop_app_controls::{Canvas, Rect, Theme};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 use crate::host::form::CaptionButtonState;
 
@@ -200,9 +199,9 @@ pub struct ChromeStyle {
     /// [`TOOL_PAD_X`] for a tool window.
     pub padding: Option<f32>,
     /// `None`: the theme's accent (`--color-primary`), so the band follows the theme and the module.
-    pub background: Option<D2D1_COLOR_F>,
+    pub background: Option<Color>,
     /// `None`: `accent_foreground` (white on the accent).
-    pub foreground: Option<D2D1_COLOR_F>,
+    pub foreground: Option<Color>,
     /// Shown after the title, smaller and dimmer (extrapolated: `--kb-text-meta` at 80 %).
     pub subtitle: String,
     pub alignment: TitleAlignment,
@@ -259,12 +258,12 @@ impl ChromeStyle {
     }
 
     /// The band's ground in `theme`.
-    pub fn band_color(&self, theme: &Theme) -> D2D1_COLOR_F {
+    pub fn band_color(&self, theme: &Theme) -> Color {
         self.background.unwrap_or(theme.accent)
     }
 
     /// The band's ink in `theme`.
-    pub fn ink_color(&self, theme: &Theme) -> D2D1_COLOR_F {
+    pub fn ink_color(&self, theme: &Theme) -> Color {
         self.foreground.unwrap_or(theme.accent_foreground)
     }
 
@@ -471,7 +470,7 @@ pub fn layout(style: &ChromeStyle, bounds: Rect, has_icon: bool, buttons: System
 pub enum ChromeIcon<'a> {
     None,
     Glyph(&'static str),
-    Bitmap(&'a ID2D1Bitmap1),
+    Bitmap(&'a Image),
 }
 
 impl ChromeIcon<'_> {
@@ -489,8 +488,8 @@ pub struct ChromeState {
     pub maximized: bool,
 }
 
-fn fade(c: D2D1_COLOR_F, k: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * k, ..c }
+fn fade(c: Color, k: f32) -> Color {
+    Color { a: c.a * k, ..c }
 }
 
 /// Paints the band's ground (`.kb-window-titlebar`'s background). Nothing when the page extends
@@ -559,7 +558,7 @@ pub fn paint_caption(canvas: &dyn Canvas, style: &ChromeStyle, layout: &ChromeLa
     }
 }
 
-fn paint_button(canvas: &dyn Canvas, style: &ChromeStyle, part: Part, r: Rect, on: bool, state: ChromeState, ink: D2D1_COLOR_F) {
+fn paint_button(canvas: &dyn Canvas, style: &ChromeStyle, part: Part, r: Rect, on: bool, state: ChromeState, ink: Color) {
     let hot = on && state.hot == Some(part);
     let pressed = on && state.pressed == Some(part);
     let checked = matches!(part, Part::Command(i) if style.commands.get(i).is_some_and(|c| c.checked));
@@ -573,9 +572,9 @@ fn paint_button(canvas: &dyn Canvas, style: &ChromeStyle, part: Part, r: Rect, o
     };
     if windows && part == Part::Close && (hot || pressed) {
         // Windows 11's close: #C42B1C, white glyph.
-        let red = D2D1_COLOR_F { r: 0.769, g: 0.169, b: 0.110, a: if pressed { 0.9 } else { 1.0 } };
+        let red = Color { r: 0.769, g: 0.169, b: 0.110, a: if pressed { 0.9 } else { 1.0 } };
         canvas.fill_rounded(&r, 0.0, &red);
-        glyph_ink = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+        glyph_ink = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
     } else if hot || pressed || checked {
         let wash = if pressed { PRESSED_WASH } else if windows { HOVER_WASH * 0.5 } else { HOVER_WASH };
         let radius = if windows { 0.0 } else { style.button_radius() };
@@ -648,7 +647,7 @@ pub fn grip_rect(bounds: Rect) -> Rect {
 /// The window's own frame as a picture (what DWM draws around a top-level window: its shadow and
 /// its border), for surfaces that DRAW a window rather than host one - the designer and the
 /// in-window floating windows. `radius` follows the window's corner preference.
-pub fn paint_frame(canvas: &dyn Canvas, outer: Rect, radius: f32, border: Option<D2D1_COLOR_F>) {
+pub fn paint_frame(canvas: &dyn Canvas, outer: Rect, radius: f32, border: Option<Color>) {
     use kubuno_drive_desktop_app_controls::themes::shape::SHADOW_WINDOW;
     canvas.draw_shadow(&outer, radius, &SHADOW_WINDOW, (0.0, 0.0, 0.0));
     canvas.fill_rounded(&outer, radius, &canvas.theme().layer_background);
