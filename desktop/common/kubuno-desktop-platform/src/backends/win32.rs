@@ -27,7 +27,7 @@ use windows::Win32::UI::Input::Ime::{
     ImmAssociateContextEx, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow, CANDIDATEFORM,
     CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_CURSORPOS, GCS_RESULTSTR, IACE_DEFAULT, IME_COMPOSITION_STRING, ISC_SHOWUICOMPOSITIONWINDOW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetDoubleClickTime, IsWindowEnabled, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::{chrome_hit, place_popup, Backend, Capabilities, Chrome, ChromeHit, Cursor, Edge, Event, Modifiers, MouseButton, PopupSpec, RectD, WindowId, WindowSpec};
@@ -247,6 +247,8 @@ impl Backend for Win32Backend {
             // SWP_FRAMECHANGED: WM_NCCALCSIZE runs again with the frame removed.
             let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_FRAMECHANGED);
             let _ = ShowWindow(hwnd, SW_SHOW);
+            // Best effort: Windows only grants it when this process may take the foreground.
+            let _ = SetForegroundWindow(hwnd);
         }
         self.configured(id, hwnd);
         Ok(())
@@ -307,7 +309,18 @@ impl Backend for Win32Backend {
         let win = self.shared.windows.borrow_mut().remove(&id);
         if let Some(win) = win {
             self.shared.by_hwnd.borrow_mut().remove(&(win.hwnd.0 as isize));
-            let _ = unsafe { DestroyWindow(win.hwnd) };
+            unsafe {
+                // A closing dialog hands the activation back to its (re-enabled) owner; otherwise
+                // Windows may activate another application's window.
+                if !win.popup && GetForegroundWindow() == win.hwnd {
+                    if let Ok(owner) = GetWindow(win.hwnd, GW_OWNER) {
+                        if !owner.is_invalid() && IsWindowEnabled(owner).as_bool() {
+                            let _ = SetForegroundWindow(owner);
+                        }
+                    }
+                }
+                let _ = DestroyWindow(win.hwnd);
+            }
         }
     }
 
