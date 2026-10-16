@@ -22,8 +22,24 @@ number at release time, and CI publishes that section as the GitHub Release note
 - **`kubuno-drive-desktop-app-controls` builds on Windows, Linux and macOS.** The `Canvas` trait, `Theme`,
   `TextFormats`, the embedded images and the vector icons use the portable types; the Direct2D renderer and a
   Direct2D `Canvas` (`D2dCanvas`) are Windows-only and convert at their boundary (DirectWrite formats, bitmaps and
-  icon geometries are created once and cached). Windows output through Direct2D is unchanged. The crates that build
-  on top of it (`kubuno-desktop-controls`, `-ui`, `-views`, ...) are not migrated yet on this branch (milestone M1).
+  icon geometries are created once and cached). Windows output through Direct2D is unchanged.
+- **Every framework crate paints with the portable types (milestone M1).** `kubuno-desktop-controls`, `-ui`,
+  `-views`, `-print`, `kubuno-desktop`, the shell and the gallery take `Color`, `TextFormat`, `Image` and `TextAlign`
+  (`kubuno-desktop-gfx`) in `Canvas`, `ControlCanvas`, `Graphics`, `TextFormats`, `Theme` and `Visuals`; only the
+  Direct2D backend (the host `Painter`, `D2dCanvas`, the `Graphics` executor) converts to Direct2D/DirectWrite. The
+  ribbon, the dock and the rich text no longer create their own DirectWrite factory: their fonts are `TextFormat`
+  values. The pixels drawn on Windows are bit-identical to before (gallery captured before/after).
+- **Canvas v2.** New `Canvas` primitives, implemented by the Direct2D backend: `push_transform`/`pop_transform`,
+  `push_layer`/`pop_layer` (opacity and path clip), `fill_path`/`stroke_path` with a `Brush` (solid, linear, radial)
+  and a `Pen` (width, dashes, caps, joins), `draw_image` (source part, opacity, transform), `draw_text_layout` (a
+  multi-run paragraph: per-run family, size, weight, style, colour, underline, strike-through) and `measure_text`
+  (advance, ascent, descent, line gap).
+- **Apps written against the Direct2D names keep compiling with an import change.**
+  `kubuno_drive_desktop_app_controls::compat` (and `kubuno_desktop_controls::styled`) provide `D2D1_COLOR_F`,
+  `IDWriteTextFormat`, `ID2D1Bitmap1` and `DWRITE_TEXT_ALIGNMENT_*` as temporary aliases of the portable types.
+  `RectExt`, `PointF` and `SizeF` now live in `kubuno-desktop-gfx` and are re-exported where they were.
+- **The bundled UI font (portable backend): a medium weight is set in Selawik Semibold, and italics are a synthesised
+  14° oblique** - Selawik has neither a medium face nor italics (owner decision).
 
 ### Fixed
 - **The focus outline of text fields and other inputs now looks like the web's.** It was drawn entirely inside the
