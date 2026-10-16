@@ -809,6 +809,19 @@ definitively between own backends and winit (+ coroutines) with measured effort.
 | **M7** Windows on the portable renderer, then the other apps | switch Windows' default backend (D2D kept behind a setting for one release); port spreadsheets, presentations, diagrams, whiteboard, data, projects, maths, script; calendar, chat, maps; the shell's Linux/macOS faces; drive explorer last | per app: its `.kbview` golden renders identical on 3 OS; Windows users' review of the text rendering change before release |
 | M8 Packaging (outside this study) | Linux packages for the desktop apps, macOS signed/notarized `.app` | install and launch tests on clean VMs |
 
+**M1 status (2026-10-16, branch `wip/portable-s1`).** Done for the core framework: every crate of
+`core/desktop` paints with `kubuno-desktop-gfx` types; the Direct2D backend (host `Painter`, `D2dCanvas`, the
+`Graphics` executor, shared helpers in `app-controls/src/d2d_v2.rs`) converts at its boundary; the ribbon, dock and
+rich text formats are `TextFormat` values; Canvas v2 is implemented by Direct2D and tested offscreen. Vector icons
+keep their SVG source so Direct2D still builds them with its own arcs (kurbo's cubic arcs would move pixels).
+Acceptance met: gallery (20 pages, light and dark) and Kubuno Documents (backstage, ribbon, rulers, pages; light,
+dark, 50 %) bit-identical before/after on Windows; framework tests and `clippy -D warnings` green;
+`kubuno-drive-desktop-app-controls`, `-gfx`, `-fonts`, `-raster` check and test on Linux and macOS. The crates above
+them still stop at their unconditional `windows` dependency off Windows (M3/M4). Not done in M1 (module
+repositories untouched): the apps' own painters onto Canvas v2 and the removal of the `compat` aliases and of the
+`graphics_renderer()`/`renderer()` escape hatches; calendar, chat and maps build unchanged, office needs an import
+swap in 6 files plus its Documents painter's `Canvas` impl, drive's own painter needs the same port.
+
 ### 5.4 Effort (person-weeks, indicative)
 
 | Item | Size | Person-weeks |
