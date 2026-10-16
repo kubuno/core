@@ -132,6 +132,18 @@ mod tests {
         assert_eq!(engine.measure("Kubuno", &upright), engine.measure("Kubuno", &italic));
     }
 
+    /// A fallback family (spike S2: the face Japanese is shaped with) registers from file data, and
+    /// junk data is refused; text in the UI font is laid out the same with or without it.
+    #[test]
+    fn a_fallback_font_registers_without_changing_ui_text() {
+        let format = kubuno_desktop_gfx::TextFormat::new("Segoe UI Variable Text", 13.5, 400);
+        let mut engine = TextEngine::new();
+        let before = engine.measure("Kubuno Documents", &format);
+        assert!(!engine.add_fallback_font(vec![0; 64]));
+        assert!(engine.add_fallback_font(kubuno_desktop_fonts::UI_FACES[0].data.to_vec()));
+        assert_eq!(engine.measure("Kubuno Documents", &format), before);
+    }
+
     /// Prints the family names declared by the bundled files (they key the DirectWrite lookup).
     #[test]
     fn bundled_face_names() {

@@ -48,19 +48,26 @@ pub const UI_FONT_LICENSE: &str = include_str!("../fonts/selawik/OFL.txt");
 /// lose that emphasis.
 pub const MEDIUM_RANGE: std::ops::Range<u16> = 500..600;
 
-/// The bundled face for `weight`: a medium weight ([`MEDIUM_RANGE`]) takes the Semibold face;
-/// every other weight follows the CSS font matching rule (section 5.2 of CSS Fonts 4): for 400..=500
-/// try up to 500 first, then lighter, then heavier; below 400 lighter first; above 500 heavier
-/// first. Deterministic, so every backend picks the same face.
+/// The weight the UI is drawn with for a requested `weight`: a medium ([`MEDIUM_RANGE`]) is drawn
+/// with **Selawik Semibold** (600), not with Regular as the CSS matching rule would pick; any other
+/// weight is kept.
+pub fn ui_weight(weight: u16) -> u16 {
+    if MEDIUM_RANGE.contains(&weight) {
+        600
+    } else {
+        weight
+    }
+}
+
+/// The bundled face closest to `weight` (after [`ui_weight`]), by the CSS font matching rule
+/// (section 5.2 of CSS Fonts 4): for 400..=500 try up to 500 first, then lighter, then heavier;
+/// below 400 lighter first; above 500 heavier first. Deterministic, so every backend picks the
+/// same face.
 ///
 /// There is no italic face either: italics are synthesised (an oblique, see
-/// `SYNTHETIC_OBLIQUE_DEGREES`).
+/// [`SYNTHETIC_OBLIQUE_DEGREES`]).
 pub fn ui_face_for_weight(weight: u16) -> &'static Face {
-    if MEDIUM_RANGE.contains(&weight) {
-        if let Some(semibold) = UI_FACES.iter().find(|f| f.weight == 600) {
-            return semibold;
-        }
-    }
+    let weight = ui_weight(weight);
     let exact = UI_FACES.iter().find(|f| f.weight == weight);
     if let Some(f) = exact {
         return f;
@@ -102,6 +109,8 @@ mod tests {
         assert_eq!(ui_face_for_weight(500).weight, 600);
         assert_eq!(ui_face_for_weight(550).weight, 600);
         assert_eq!(ui_face_for_weight(450).weight, 400);
+        assert_eq!(ui_weight(500), 600);
+        assert_eq!(ui_weight(400), 400);
         assert_eq!(ui_face_for_weight(600).weight, 600);
         assert_eq!(ui_face_for_weight(650).weight, 700);
         assert_eq!(ui_face_for_weight(200).weight, 300);
