@@ -159,6 +159,7 @@ fn caption_buttons(w: f32, with_min_max: bool) -> Vec<(Hit, RectD)> {
     v
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_title_bar(ui: &Ui, c: &RasterCanvas, w: f32, title: &str, hover: Hit, pressed: Hit, with_min_max: bool, maximized: bool) {
     let t = &ui.theme;
     c.fill_rounded(&r(0.0, 0.0, w, CAPTION_H), 0.0, &t.titlebar_background);
@@ -242,7 +243,6 @@ struct Main {
 }
 
 struct Layout {
-    w: f32,
     h: f32,
     dialog_button: RectD,
     text_box: RectD,
@@ -251,7 +251,6 @@ struct Layout {
 
 fn layout(w: f32, h: f32) -> Layout {
     Layout {
-        w,
         h,
         dialog_button: RectD::new(24.0, 120.0, 210.0, 34.0),
         text_box: RectD::new(24.0, 226.0, (w - 48.0).min(560.0), 38.0),
@@ -531,7 +530,7 @@ fn open_dialog(p: &Platform, ui: &Rc<Ui>, owner: WindowId, level: u32) -> Option
             Hit::Cancel | Hit::Close => res2.set(Some("Cancel")),
             Hit::Nested => {
                 let r = open_dialog(p, &ui2, id, level + 1);
-                state.borrow_mut().nested = format!("{}", r.unwrap_or("closed"));
+                state.borrow_mut().nested = r.unwrap_or("closed").to_string();
                 p.request_redraw(id);
             }
             _ => {}

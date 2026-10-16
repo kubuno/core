@@ -258,6 +258,10 @@ pub struct Capabilities {
     pub os_modal: bool,
 }
 
+/// The hook a backend calls with its pending events while the OS runs a modal loop of its own
+/// (see [`Backend::set_live_pump`]).
+pub type LivePump = Rc<dyn Fn(&mut VecDeque<Event>)>;
+
 /// One operating system (or winit). Every method takes `&self`: a backend may be re-entered from
 /// a nested modal loop or from its live pump; it keeps its state in `Cell`/`RefCell` and never
 /// holds a borrow across an OS dispatch.
@@ -300,7 +304,7 @@ pub trait Backend {
     /// Called by [`Platform`] once: a hook the backend calls with its pending events while the
     /// OS runs a modal loop of its own (Win32 move/size loop, AppKit live resize), so windows keep
     /// painting while `wait` cannot return.
-    fn set_live_pump(&self, _pump: Rc<dyn Fn(&mut VecDeque<Event>)>) {}
+    fn set_live_pump(&self, _pump: LivePump) {}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -813,11 +817,7 @@ impl Platform {
         // Popup dismissal where the window system does not grab for us: a press in another window
         // of the app, or the app losing focus, closes the open popups (the press is swallowed).
         if !caps.native_popup_grab && !is_popup {
-            let dismiss = match &event {
-                Event::PointerButton { pressed: true, .. } => true,
-                Event::Focus { focused: false, .. } => true,
-                _ => false,
-            };
+            let dismiss = matches!(&event, Event::PointerButton { pressed: true, .. } | Event::Focus { focused: false, .. });
             let popups = if dismiss { self.open_popups() } else { Vec::new() };
             if !popups.is_empty() {
                 for p in popups {
@@ -850,10 +850,8 @@ impl Platform {
         }
 
         // Client-side title bar: presses on the drag band / borders become move/resize requests.
-        if !caps.native_hit_test && !is_popup {
-            if self.chrome_event(id, &event) {
-                return;
-            }
+        if !caps.native_hit_test && !is_popup && self.chrome_event(id, &event) {
+            return;
         }
 
         let handler = self.0.windows.borrow().get(&id).map(|s| s.handler.clone());

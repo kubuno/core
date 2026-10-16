@@ -25,7 +25,7 @@ use winit::platform::pump_events::EventLoopExtPumpEvents;
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowAttributes};
 
 use crate::keys::vk;
-use crate::{place_popup, Backend, Capabilities, Cursor, Edge, Event, Modifiers, MouseButton, PopupSpec, RectD, WindowId, WindowSpec};
+use crate::{place_popup, Backend, Capabilities, LivePump, Cursor, Edge, Event, Modifiers, MouseButton, PopupSpec, RectD, WindowId, WindowSpec};
 
 struct Win {
     window: Rc<Window>,
@@ -42,7 +42,7 @@ pub struct WinitBackend {
     pending: RefCell<VecDeque<Event>>,
     mods: Cell<Modifiers>,
     pointer: RefCell<HashMap<WindowId, (f32, f32)>>,
-    live_pump: RefCell<Option<Rc<dyn Fn(&mut VecDeque<Event>)>>>,
+    live_pump: RefCell<Option<LivePump>>,
 }
 
 impl WinitBackend {
@@ -124,7 +124,7 @@ impl WinitBackend {
 struct Collector<'a> {
     backend: &'a WinitBackend,
     out: &'a mut VecDeque<Event>,
-    live: Option<Rc<dyn Fn(&mut VecDeque<Event>)>>,
+    live: Option<LivePump>,
 }
 
 fn named_vk(key: &NamedKey) -> u16 {
@@ -337,7 +337,7 @@ impl Backend for WinitBackend {
             return;
         }
         let Ok(mut buffer) = surface.buffer_mut() else { return };
-        for (dst, src) in buffer.iter_mut().zip(rgba.chunks_exact(4)) {
+        for (dst, src) in buffer.iter_mut().zip(rgba.as_chunks::<4>().0) {
             *dst = (src[0] as u32) << 16 | (src[1] as u32) << 8 | src[2] as u32;
         }
         let _ = buffer.present();
@@ -441,7 +441,7 @@ impl Backend for WinitBackend {
         })
     }
 
-    fn set_live_pump(&self, pump: Rc<dyn Fn(&mut VecDeque<Event>)>) {
+    fn set_live_pump(&self, pump: LivePump) {
         *self.live_pump.borrow_mut() = Some(pump);
     }
 }

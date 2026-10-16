@@ -40,7 +40,7 @@ use crate::{place_popup, Backend, Capabilities, Cursor, Edge, Event, Modifiers, 
 const WAKE_SUBTYPE: i16 = 0x4B57;
 
 /// The platform's hook delivering events while AppKit runs a tracking loop.
-type LivePump = Rc<dyn Fn(&mut VecDeque<Event>)>;
+use crate::LivePump;
 
 // ---------------------------------------------------------------------------------------------
 // State shared with the Objective-C callbacks (main thread only)
@@ -817,7 +817,7 @@ impl Backend for AppKitBackend {
         })
     }
 
-    fn set_live_pump(&self, pump: Rc<dyn Fn(&mut VecDeque<Event>)>) {
+    fn set_live_pump(&self, pump: LivePump) {
         *self.shared.live.borrow_mut() = Some(pump);
     }
 }

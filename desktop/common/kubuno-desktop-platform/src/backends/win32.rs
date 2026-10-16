@@ -30,7 +30,7 @@ use windows::Win32::UI::Input::Ime::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetDoubleClickTime, IsWindowEnabled, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::{chrome_hit, place_popup, Backend, Capabilities, Chrome, ChromeHit, Cursor, Edge, Event, Modifiers, MouseButton, PopupSpec, RectD, WindowId, WindowSpec};
+use crate::{chrome_hit, place_popup, Backend, Capabilities, Chrome, ChromeHit, LivePump, Cursor, Edge, Event, Modifiers, MouseButton, PopupSpec, RectD, WindowId, WindowSpec};
 
 const WM_KUBUNO_WAKE: u32 = WM_APP + 1;
 const WM_MOUSELEAVE_: u32 = 0x02A3;
@@ -58,7 +58,7 @@ struct Shared {
     windows: RefCell<HashMap<WindowId, Rc<Win>>>,
     by_hwnd: RefCell<HashMap<isize, WindowId>>,
     queue: RefCell<VecDeque<Event>>,
-    live: RefCell<Option<Rc<dyn Fn(&mut VecDeque<Event>)>>>,
+    live: RefCell<Option<LivePump>>,
     in_size_move: Cell<bool>,
 }
 
@@ -331,7 +331,7 @@ impl Backend for Win32Backend {
             frame.0 = width;
             frame.1 = height;
             frame.2.resize(rgba.len(), 0);
-            for (d, s) in frame.2.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+            for (d, s) in frame.2.as_chunks_mut::<4>().0.iter_mut().zip(rgba.as_chunks::<4>().0) {
                 d[0] = s[2];
                 d[1] = s[1];
                 d[2] = s[0];
@@ -495,7 +495,7 @@ impl Backend for Win32Backend {
         })
     }
 
-    fn set_live_pump(&self, pump: Rc<dyn Fn(&mut VecDeque<Event>)>) {
+    fn set_live_pump(&self, pump: LivePump) {
         *self.shared.live.borrow_mut() = Some(pump);
     }
 }
