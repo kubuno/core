@@ -24,6 +24,7 @@ members  = [
     "common/kubuno-desktop-fonts",
     "common/kubuno-desktop-gfx",
     "common/kubuno-desktop-raster",
+    "common/kubuno-desktop-platform",
     "common/kubuno-desktop-data-model",
     "common/kubuno-desktop-resources-macros",
     "common/kubuno-desktop-resources-model",
@@ -75,6 +76,8 @@ kubuno-drive-desktop-app-controls = { path = "windows/kubuno-drive-desktop-app-c
 kubuno-desktop-gfx                = { path = "common/kubuno-desktop-gfx" }
 kubuno-desktop-fonts              = { path = "common/kubuno-desktop-fonts" }
 kubuno-desktop-raster             = { path = "common/kubuno-desktop-raster" }
+# The platform layer (spike S2, docs/PORTABLE-DESKTOP.md 4.8).
+kubuno-desktop-platform           = { path = "common/kubuno-desktop-platform" }
 kubuno-desktop-ui          = { path = "windows/kubuno-desktop-ui" }
 kubuno-desktop-controls    = { path = "windows/kubuno-desktop-controls" }
 kubuno-desktop-views       = { path = "windows/kubuno-desktop-views" }

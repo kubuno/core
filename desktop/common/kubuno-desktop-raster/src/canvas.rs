@@ -86,6 +86,16 @@ impl RasterContext {
         v
     }
 
+    /// Registers a fallback font for the characters the UI font lacks (see
+    /// [`TextEngine::add_fallback_font`]); drops the shaped-text cache.
+    pub fn add_fallback_font(&self, data: Vec<u8>) -> bool {
+        let added = self.text.borrow_mut().add_fallback_font(data);
+        if added {
+            self.shaped.borrow_mut().clear();
+        }
+        added
+    }
+
     /// Text width in DIP, outside a paint pass (layout before drawing).
     pub fn measure(&self, text: &str, format: &TextFormat) -> f32 {
         self.text.borrow_mut().measure(text, format)

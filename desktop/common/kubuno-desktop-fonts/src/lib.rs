@@ -37,10 +37,23 @@ pub const UI_FACES: &[Face] = &[
 /// The licence the font files are distributed under (to ship next to a binary or show in an About box).
 pub const UI_FONT_LICENSE: &str = include_str!("../fonts/selawik/OFL.txt");
 
-/// The bundled face closest to `weight`, by the CSS font matching rule (section 5.2 of CSS Fonts 4):
-/// for 400..=500 try up to 500 first, then lighter, then heavier; below 400 lighter first; above 500
-/// heavier first. Deterministic, so every backend picks the same face.
+/// The weight the UI is drawn with for a requested `weight`. Owner decision (2026-10-16): the
+/// framework's MEDIUM (500, its heaviest text step) is drawn with **Selawik Semibold** (600), not
+/// with Regular as the CSS matching rule would pick (Selawik has no medium face).
+pub fn ui_weight(weight: u16) -> u16 {
+    if weight == 500 {
+        600
+    } else {
+        weight
+    }
+}
+
+/// The bundled face closest to `weight` (after [`ui_weight`]), by the CSS font matching rule
+/// (section 5.2 of CSS Fonts 4): for 400..=500 try up to 500 first, then lighter, then heavier;
+/// below 400 lighter first; above 500 heavier first. Deterministic, so every backend picks the
+/// same face.
 pub fn ui_face_for_weight(weight: u16) -> &'static Face {
+    let weight = ui_weight(weight);
     let exact = UI_FACES.iter().find(|f| f.weight == weight);
     if let Some(f) = exact {
         return f;
@@ -78,8 +91,9 @@ mod tests {
     #[test]
     fn weight_matching_follows_css() {
         assert_eq!(ui_face_for_weight(400).weight, 400);
-        // 500 (medium) has no face: CSS falls back to the lighter 400 first.
-        assert_eq!(ui_face_for_weight(500).weight, 400);
+        // 500 (medium) is drawn with Semibold (owner decision), not CSS's lighter 400.
+        assert_eq!(ui_face_for_weight(500).weight, 600);
+        assert_eq!(ui_face_for_weight(450).weight, 400);
         assert_eq!(ui_face_for_weight(600).weight, 600);
         assert_eq!(ui_face_for_weight(650).weight, 700);
         assert_eq!(ui_face_for_weight(200).weight, 300);

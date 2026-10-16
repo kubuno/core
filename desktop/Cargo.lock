@@ -2330,6 +2330,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "kubuno-desktop-platform"
+version = "0.1.6-alpha"
+dependencies = [
+ "kubuno-desktop-gfx",
+ "kubuno-desktop-raster",
+ "kubuno-drive-desktop-app-controls",
+ "softbuffer",
+ "tracing",
+ "windows 0.62.2",
+ "winit",
+]
+
+[[package]]
 name = "kubuno-desktop-print"
 version = "0.1.6-alpha"
 dependencies = [

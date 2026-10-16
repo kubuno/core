@@ -12,7 +12,7 @@ use std::sync::Arc;
 use kubuno_desktop_gfx::{FontStyle, ReadingDirection, TextFormat, WordWrap};
 use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride, GenericFamily, SourceCache};
 use parley::{
-    Alignment, AlignmentOptions, FontContext, FontFamily, FontWeight, Layout, LayoutContext, LineHeight, OverflowWrap,
+    Alignment, AlignmentOptions, FontContext, FontFamily, FontFamilyName, FontWeight, Layout, LayoutContext, LineHeight, OverflowWrap,
     StyleProperty, TextWrapMode,
 };
 
@@ -26,7 +26,13 @@ pub struct TextEngine {
     measures: HashMap<(String, TextFormat), f32>,
     vertical: HashMap<(u64, u32), VerticalMetrics>,
     ui_font: Option<parley::FontData>,
+    /// A fallback family registered after the UI font (glyphs Selawik lacks: CJK typed through an
+    /// IME, symbols). Spike S2 stand-in for the defined fallback chain of PORTABLE-DESKTOP.md 4.6.
+    fallback: bool,
 }
+
+/// The family name the fallback faces are registered under.
+pub const FALLBACK_FAMILY: &str = "Kubuno Fallback";
 
 /// Vertical font metrics per unit of font size (multiply by the size in DIP).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,7 +87,24 @@ impl TextEngine {
             measures: HashMap::new(),
             vertical: HashMap::new(),
             ui_font: None,
+            fallback: false,
         }
+    }
+
+    /// Registers a font file (TTF/OTF/TTC) as the fallback family, used for characters the UI font
+    /// does not have. Returns false when the data holds no usable face.
+    pub fn add_fallback_font(&mut self, data: Vec<u8>) -> bool {
+        let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(data);
+        let added = self
+            .font_cx
+            .collection
+            .register_fonts(Blob::new(data), Some(FontInfoOverride { family_name: Some(FALLBACK_FAMILY), ..Default::default() }));
+        if added.is_empty() {
+            return false;
+        }
+        self.fallback = true;
+        self.measures.clear();
+        true
     }
 
     /// Lays `text` out with `format`, in DIP. `max_width` breaks lines when the format wraps.
@@ -89,9 +112,16 @@ impl TextEngine {
         let mut builder = self.layout_cx.ranged_builder(&mut self.font_cx, text, 1.0, false);
         // Whatever family the format names, the portable backend sets UI text in the bundled UI
         // family (owner decision D1); documents are not drawn through this path.
-        builder.push_default(StyleProperty::FontFamily(FontFamily::named(kubuno_desktop_fonts::UI_FAMILY)));
+        const STACK: &[FontFamilyName<'static>] =
+            &[FontFamilyName::named(kubuno_desktop_fonts::UI_FAMILY), FontFamilyName::named(FALLBACK_FAMILY)];
+        if self.fallback {
+            builder.push_default(StyleProperty::FontFamily(FontFamily::List(std::borrow::Cow::Borrowed(STACK))));
+        } else {
+            builder.push_default(StyleProperty::FontFamily(FontFamily::named(kubuno_desktop_fonts::UI_FAMILY)));
+        }
         builder.push_default(StyleProperty::FontSize(format.size));
-        builder.push_default(StyleProperty::FontWeight(FontWeight::new(format.weight as f32)));
+        // Medium is drawn with Semibold (owner decision, `kubuno_desktop_fonts::ui_weight`).
+        builder.push_default(StyleProperty::FontWeight(FontWeight::new(kubuno_desktop_fonts::ui_weight(format.weight) as f32)));
         builder.push_default(StyleProperty::FontStyle(match format.style {
             FontStyle::Normal => parley::FontStyle::Normal,
             FontStyle::Italic => parley::FontStyle::Italic,
