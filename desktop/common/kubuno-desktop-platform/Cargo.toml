@@ -42,6 +42,17 @@ objc2-core-graphics = "0.3"
 objc2-core-foundation = "0.3"
 dispatch2           = "0.3"
 
+# The X11 (x11rb: MIT OR Apache-2.0; xim: MIT) and Wayland (smithay-client-toolkit, wayland-rs: MIT)
+# backends; xkbcommon (MIT) for keymaps and compose on both.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+x11rb      = { version = "0.13.2", features = ["shm", "cursor", "resource_manager"] }
+xim        = { version = "0.4", default-features = false, features = ["x11rb-client"] }
+xkbcommon  = { version = "0.7", default-features = false }
+smithay-client-toolkit = { version = "0.19.2", default-features = false, features = ["xkbcommon"] }
+wayland-client    = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }
+libc       = "0.2"
+
 [dev-dependencies]
 kubuno-desktop-gfx.workspace                = true
 kubuno-desktop-raster.workspace             = true
