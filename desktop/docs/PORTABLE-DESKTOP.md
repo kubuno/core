@@ -622,7 +622,7 @@ AccessKit integration (`accesskit_winit`). It falls short on points the framewor
 
 | Framework need | winit 0.30 |
 |---|---|
-| Synchronous `ShowDialog` (nested modal loop inside an event handler; 45+18 call sites) | not possible: the event loop is borrowed by `run_app`/`pump_app_events`, no re-entrant pumping (a stackful-coroutine workaround exists but makes every handler run on a coroutine stack) |
+| Synchronous `ShowDialog` (nested modal loop inside an event handler; 45+18 call sites) | not inside winit's own callbacks; **S2 showed it works** when the platform only queues winit's events and pumps `pump_app_events` from its own re-entrant loop (Windows, X11, Wayland, macOS) |
 | Menus/tooltips/popovers that overflow the window (`host::popup`, 78 uses) on Wayland | no `xdg_popup`; top-level windows cannot be positioned on Wayland |
 | Owned dialogs on Wayland (`xdg_toplevel.set_parent`) | not exposed |
 | Client-side shadows on Wayland (`xdg_surface.set_window_geometry`) | not exposed when decorations are off |
@@ -794,6 +794,39 @@ widget boxes identical to D2D; acceptable look in the owner's review; frame time
 synchronously, a menu popup that **overflows the window** (xdg_popup on Wayland), text typed with an IME, on GNOME
 Wayland and GNOME Xorg (.100) and macOS (.23). Go criteria: all behaviours work with the own backends; decide
 definitively between own backends and winit (+ coroutines) with measured effort.
+
+**S2 results (2026-10-16, branch `wip/portable-s2`, crate `common/kubuno-desktop-platform`).** The `Backend`
+trait (window/popup create and destroy, present a premultiplied RGBA frame, move/resize/maximise/minimise/window
+menu requests, enable for modality, cursors, IME area, chrome regions, a blocking `wait(deadline)`, a thread-safe
+wake handle, a live-pump hook for OS-owned modal loops) sits under one portable `Platform` written once: window
+registry, per-window handlers, the re-entrant `run_until`, modality (input to blocked windows dropped, their last
+frame kept), popup dismissal, client-side title-bar hit-testing, click counting, timers, wakers, redraw coalescing,
+host-level event injection. The `s2-demo` example (title bar, nested modal dialogs to depth 3, a menu that overflows
+the window, an IME text box, all drawn by the raster canvas in Selawik) ran visibly with captures on Windows,
+GNOME Xorg (.100), GNOME Wayland (nested `gnome-shell --nested --wayland --no-x11` on .100) and macOS (.23).
+
+| Behaviour | Win32 | X11 | Wayland | AppKit | winit (Win / X11 / Wayland / macOS) |
+|---|---|---|---|---|---|
+| Drawn title bar: move, resize (live repaint), double-click maximise, window menu, close | yes (real input) | yes (real input) | yes (real input) | maximise/min/close yes; drag not tested (no Accessibility permission) | yes / yes / yes but window menu untested / **maximise does nothing**, no `drag_resize_window` |
+| Nested modal dialog, synchronous result | yes, owner OS-disabled | yes (transient + modal state) | yes (`set_parent`) | yes | yes on all four (`pump_app_events` is re-entrant from outside the pump), owner never OS-disabled |
+| Menu overflowing the window | yes, non-activating, shadow | yes, override-redirect | yes, `xdg_popup` + positioner + grab | yes, non-activating `NSPanel` | **unusable on Windows** (popup takes activation, clicking an item dismisses it) / yes / **unusable on Wayland** (a toplevel that takes focus, closes after 4 ms) / placed under the Dock |
+| IME | IMM32 path only synthetic (no Japanese IME installed on .101) | Mozc pre-edit + commit, **pre-edit garbled by the `xim` crate** | Mozc via text-input-v3, correct | Kotoeri, correct (in-process key feed) | X11 OK; Wayland pre-edit loops; others untested |
+| Dead keys | yes (AZERTY `^`+`e`) | yes without IBus; lost through `xim` | not testable (nested keymap) | yes | Windows and X11 yes |
+| Cursors, DPI, timers, cross-thread wakes | yes (1.75) | yes (1.25 from Xft.dpi) | yes (1.0 nested) | yes (2.0) | yes |
+
+Measured size of the spike: portable layer 975 lines (`lib.rs`) + 115 (`keys.rs`); backends Win32 815, X11 1077,
+Wayland 967, AppKit 823 (+346 for the in-process IME test), winit 447. Agent wall-clock: about 1 h per own backend.
+
+**Decision: own backends.** The study's premise that winit cannot run nested modal loops is wrong (pumping from
+outside works on all four systems), but winit fails where it cannot be worked around from outside: popups (no
+non-activating popup on Windows, no `xdg_popup` on Wayland, no work area on macOS), window-system modality and
+owned windows outside Windows, maximise of an undecorated window on macOS, edge resizing on macOS. Those are the
+menus, combo lists and tooltips of every Kubuno window (`host::popup`, 78 uses); fixing them means owning the
+platform code anyway. winit stays only as a comparison backend behind the `winit` feature and is not shipped.
+Open items for M4: replace the `xim` 0.4 decoder (Latin-1 commits, doubled pre-edit) or talk to IBus/Fcitx over
+D-Bus; Wayland fractional scale, viewporter, cursor-shape and damage; real-input runs on macOS (grant Accessibility
+to the test runner) and a Japanese IME on a Windows test machine; X11/Wayland/AppKit live-resize repaint through
+the live pump; transparency for rounded corners and client-side shadows.
 
 ### 5.3 Milestones and acceptance tests
 

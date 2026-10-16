@@ -62,6 +62,14 @@ number at release time, and CI publishes that section as the GitHub Release note
     `KUBUNO_RENDER_THREADS=<n>` sets the number of threads (1 = the window's thread only).
   - Offscreen renders can redraw only what changed from one frame to the next, as a window does
     (`KUBUNO_OFFSCREEN_DAMAGE=1`, gallery `--damage`); the PNG is the same.
+- **Portable platform layer spike (S2, work in progress on a branch).** New crate `kubuno-desktop-platform`: a
+  `Backend` trait with own backends for Win32, X11, Wayland (xdg_popup, text-input-v3) and AppKit
+  (NSTextInputClient), a winit backend for comparison, and a portable event loop written once on top (re-entrant
+  `run_until` for synchronous modal dialogs, modality, popups that overflow their window, client-side title bars,
+  click counting, timers, cross-thread wakers). Its `s2-demo` example shows a Kubuno-drawn window, nested modal
+  dialogs, an overflowing menu and IME input on Windows, GNOME Xorg, GNOME Wayland and macOS. The portable text
+  engine draws the medium weight with Selawik Semibold and takes an optional fallback font for characters the UI
+  font lacks (Japanese typed through an IME).
 
 ### Changed
 - **Windows draws every Kubuno window with the portable renderer by default** (the same renderer as Linux and
