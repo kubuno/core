@@ -30,7 +30,7 @@
 //! and nothing under this crate has any of it: [`EditView`] is a **single-line,
 //! single-run** view (`crate::text` already records that a multi-row selection
 //! is out of its reach), and the [`Canvas`] draws one run in one
-//! `IDWriteTextFormat` at a time.
+//! `TextFormat` at a time.
 //!
 //! So the editing area is deliberately absent. What ships is its **toolbar**
 //! ([`RichTextToolbar`]) - a real primitive, reusable by any editor, whose
@@ -87,6 +87,7 @@
 //! dropdown in a dark theme already paints dark - and a colour literal in a
 //! paint body is forbidden here.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut};
 use std::sync::OnceLock;
@@ -98,7 +99,6 @@ use kubuno_desktop_controls::lists as replica;
 use kubuno_desktop_controls::range::OutOfRange;
 use kubuno_desktop_controls::toolstrip::{StripItem, ToolStrip, ToolStripButton, ToolStripSeparator};
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::display::{Label, Role};
 use crate::lists::{list_metrics, menu_metrics};
@@ -297,8 +297,8 @@ pub mod rich_metrics {
 /// The web fades with CSS `opacity`, for which there is no token; alpha over
 /// the surface composites the same way. The hue still comes from the theme, so
 /// this is not a colour literal.
-fn faded(colour: &D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: colour.a * alpha, ..*colour }
+fn faded(colour: &Color, alpha: f32) -> Color {
+    Color { a: colour.a * alpha, ..*colour }
 }
 
 /// The layered shadow under a floating panel - [`crate::lists`]' own, so a
@@ -502,8 +502,8 @@ fn paint_box(
     r: Rect,
     corner: f32,
     joined: SquaredEdge,
-    fill: Option<&D2D1_COLOR_F>,
-    line: Option<&D2D1_COLOR_F>,
+    fill: Option<&Color>,
+    line: Option<&Color>,
 ) {
     let wide = match joined {
         SquaredEdge::None => r,
@@ -575,7 +575,7 @@ fn step_index(i: Option<usize>, delta: i64, n: usize) -> Option<usize> {
 /// rejects the `▼` character « whose shape and baseline change from one font to
 /// the next », which is rule 6 of the brief stated in the web's own words. The
 /// path lives in `assets/lucide-icons.txt` under `CaretDown`.
-fn paint_caret(c: &dyn Canvas, cell: Rect, size: f32, colour: &D2D1_COLOR_F) {
+fn paint_caret(c: &dyn Canvas, cell: Rect, size: f32, colour: &Color) {
     c.vector_icon("CaretDown", &cell, size, colour);
 }
 
@@ -2044,7 +2044,7 @@ impl FontRow {
 /// (`fontFamily: cssFamily(row.font)`). That is not reachable from here, and
 /// pretending otherwise would be the only dishonest line in this crate:
 /// [`Canvas`] exposes the shared [`kubuno_drive_desktop_app_controls::TextFormats`] and
-/// nothing that builds an `IDWriteTextFormat`, so a primitive can pick *which*
+/// nothing that builds an `TextFormat`, so a primitive can pick *which*
 /// of the twelve shared formats to draw with, never *which family*. Adding such
 /// a method is a change to `canvas.rs`, which this family does not own.
 ///
@@ -2124,8 +2124,8 @@ fn paint_edit_line(
     c: &dyn Canvas,
     rect: Rect,
     text: &str,
-    fmt: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
-    ink: &D2D1_COLOR_F,
+    fmt: &TextFormat,
+    ink: &Color,
     selection: (usize, usize),
     caret: Option<usize>,
     caret_at: usize,
@@ -2143,7 +2143,7 @@ fn paint_edit_line(
     if a != b {
         let x0 = origin + c.measure(&text[..byte(a)], fmt);
         let x1 = origin + c.measure(&text[..byte(b)], fmt);
-        let band = D2D1_COLOR_F { a: EDIT_SELECTION_ALPHA, ..t.accent };
+        let band = Color { a: EDIT_SELECTION_ALPHA, ..t.accent };
         c.fill_rounded(&Rect::new(x0, top, x1, bottom), 0.0, &band);
     }
     let w = c.measure(text, fmt).max(inner_w);

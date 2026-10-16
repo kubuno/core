@@ -48,6 +48,7 @@
 //!   sits 1 to 3 DIP OUTSIDE the control, exactly as the web's box-shadow
 //!   does. Leave [`FOCUS_OUTSET`] of room around a focusable control.
 
+use kubuno_desktop_gfx::{Color, TextAlign, TextFormat};
 use std::ops::{Deref, DerefMut};
 
 use kubuno_drive_desktop_app_controls::button as web_button;
@@ -57,8 +58,6 @@ use kubuno_desktop_controls::buttons as replica;
 use kubuno_desktop_controls::enums::{Appearance, CheckState, ContentAlignment, Size as ControlSize};
 use kubuno_desktop_controls::host::{vk, Cursor};
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING};
 
 use crate::metrics::{control, height, pill, radius};
 use crate::widget::{Widget, WidgetState};
@@ -161,8 +160,8 @@ const THUMB_SHADOW: ShadowLayer = ShadowLayer { dy: 1.0, blur: 2.0, spread: 0.0,
 /// The same colour at a different alpha - how this design system dims.
 /// Identical to the predecessor's private `dim` and to the public
 /// [`kubuno_drive_desktop_app_controls::switch::fade`], which a test pins.
-fn fade(c: D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * alpha, ..c }
+fn fade(c: Color, alpha: f32) -> Color {
+    Color { a: c.a * alpha, ..c }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -496,9 +495,9 @@ fn cursor_of(clickable_label: bool, disabled: bool) -> Cursor {
 /// The fill, the label colour and the border, for one state - the shape of
 /// the predecessor's private `Paint`.
 struct Ink {
-    fill: Option<D2D1_COLOR_F>,
-    label: D2D1_COLOR_F,
-    border: Option<D2D1_COLOR_F>,
+    fill: Option<Color>,
+    label: Color,
+    border: Option<Color>,
 }
 
 /// The variant × state colour table, transcribed from `Button.tsx`'s `VARIANT`
@@ -581,7 +580,7 @@ fn dim_ink(p: Ink) -> Ink {
 /// The focus ring: `ring-2 ring-primary ring-offset-1` around `shape`, whose
 /// corner radius is `corner`. The ring lies 1 to 3 DIP outside `shape`, with
 /// its corners grown by the same amount so it stays concentric.
-fn paint_focus_ring(c: &dyn Canvas, shape: Rect, corner: f32, colour: &D2D1_COLOR_F) {
+fn paint_focus_ring(c: &dyn Canvas, shape: Rect, corner: f32, colour: &Color) {
     let out = FOCUS_OUTSET;
     let ring = shape.inflate(out, out);
     c.stroke_rounded_w(&ring, corner + out, colour, focus_metrics::RING);
@@ -1003,7 +1002,7 @@ fn paint_face(c: &dyn Canvas, rect: Rect, face: &Face, ink: &Ink, ring: bool) {
             let band = Rect::new(band.left - 1.0, band.top, band.right + 1.0, band.bottom);
             c.text_ellipsis(face.label, &band, &f.body, &ink.label);
             if let Some(i) = face.mnemonic {
-                crate::mnemonic::underline(c, face.label, i, &band, &f.body, &ink.label, DWRITE_TEXT_ALIGNMENT_LEADING);
+                crate::mnemonic::underline(c, face.label, i, &band, &f.body, &ink.label, TextAlign::Leading);
             }
         }
     } else {
@@ -1020,7 +1019,7 @@ fn paint_face(c: &dyn Canvas, rect: Rect, face: &Face, ink: &Ink, ring: bool) {
                 c.text_ellipsis(face.label, &layout.label, &f.body, &ink.label);
             }
             if let Some(i) = face.mnemonic.filter(|_| !layout.truncated) {
-                let align = if layout.centred { DWRITE_TEXT_ALIGNMENT_CENTER } else { DWRITE_TEXT_ALIGNMENT_LEADING };
+                let align = if layout.centred { TextAlign::Center } else { TextAlign::Leading };
                 crate::mnemonic::underline(c, face.label, i, &layout.label, &f.body, &ink.label, align);
             }
         }
@@ -1367,8 +1366,8 @@ fn paint_text_lines(
     c: &dyn Canvas,
     lines: &[TextLine],
     at: Rect,
-    formats: (&IDWriteTextFormat, &IDWriteTextFormat),
-    colours: (&D2D1_COLOR_F, &D2D1_COLOR_F),
+    formats: (&TextFormat, &TextFormat),
+    colours: (&Color, &Color),
 ) {
     for l in lines {
         let r = Rect::new(at.left, at.top + l.top, at.right, at.top + l.top + l.height);
@@ -1382,7 +1381,7 @@ fn paint_text_lines(
 
 /// The natural single-line width of a label + description column, with the
 /// one DIP of slack that keeps the last glyph from being trimmed.
-fn natural_text_width(c: &dyn Canvas, label: &str, desc: Option<(&str, &IDWriteTextFormat)>) -> f32 {
+fn natural_text_width(c: &dyn Canvas, label: &str, desc: Option<(&str, &TextFormat)>) -> f32 {
     let f = c.formats();
     let mut w = if label.is_empty() { 0.0 } else { c.measure(label, &f.body) };
     if let Some((d, fmt)) = desc {
@@ -1472,7 +1471,7 @@ impl GlyphText<'_> {
 /// The unchecked outline's colour: `--color-border`, or `--color-border-strong`
 /// under the pointer (`readCheckboxPalette` / `readRadioPalette`). A press
 /// keeps the pointer over the label, so it keeps the hover colour.
-fn glyph_border(t: &Theme, state: State) -> D2D1_COLOR_F {
+fn glyph_border(t: &Theme, state: State) -> Color {
     if matches!(state, State::Hover | State::Active) {
         t.border_strong
     } else {
@@ -1515,7 +1514,7 @@ pub struct CheckBox {
     pub description: Option<String>,
     /// `color`: the accent when checked (a calendar's colour). `None` = the
     /// theme's primary.
-    pub accent: Option<D2D1_COLOR_F>,
+    pub accent: Option<Color>,
 }
 
 /// A toggle button IS a check box - `Appearance::Button` is a property of the
@@ -1563,7 +1562,7 @@ impl CheckBox {
     }
 
     /// Builder: the checked accent (the web's `color` prop).
-    pub fn accent(mut self, colour: D2D1_COLOR_F) -> Self {
+    pub fn accent(mut self, colour: Color) -> Self {
         self.accent = Some(colour);
         self
     }
@@ -1669,7 +1668,7 @@ struct CheckGlyph {
     indeterminate: bool,
     progress: f32,
     state: State,
-    accent: D2D1_COLOR_F,
+    accent: Color,
     alpha: f32,
 }
 
@@ -1779,7 +1778,7 @@ pub struct RadioButton {
     /// `description`: a secondary line under the label.
     pub description: Option<String>,
     /// `color`: the accent when selected. `None` = the theme's primary.
-    pub accent: Option<D2D1_COLOR_F>,
+    pub accent: Option<Color>,
 }
 
 impl RadioButton {
@@ -1804,7 +1803,7 @@ impl RadioButton {
     }
 
     /// Builder: the selected accent (the web's `color` prop).
-    pub fn accent(mut self, colour: D2D1_COLOR_F) -> Self {
+    pub fn accent(mut self, colour: Color) -> Self {
         self.accent = Some(colour);
         self
     }
@@ -1882,7 +1881,7 @@ fn paint_radio_glyph(
     glyph: Rect,
     progress: f32,
     state: State,
-    accent: D2D1_COLOR_F,
+    accent: Color,
     alpha: f32,
 ) {
     let t = c.theme();
@@ -2261,7 +2260,7 @@ mod tests {
     use crate::metrics::text as text_size;
     use kubuno_drive_desktop_app_controls::switch as web_switch;
 
-    fn same_colour(a: D2D1_COLOR_F, b: D2D1_COLOR_F) -> bool {
+    fn same_colour(a: Color, b: Color) -> bool {
         a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a
     }
 
@@ -2374,7 +2373,7 @@ mod tests {
     /// Dimming is the same arithmetic the predecessor publishes.
     #[test]
     fn fading_matches_the_predecessors_fade() {
-        let c = D2D1_COLOR_F { r: 0.1, g: 0.2, b: 0.3, a: 0.8 };
+        let c = Color { r: 0.1, g: 0.2, b: 0.3, a: 0.8 };
         for alpha in [1.0, DISABLED_ALPHA, 0.4, 0.0] {
             assert!(same_colour(fade(c, alpha), web_switch::fade(&c, alpha)), "alpha {alpha}");
         }

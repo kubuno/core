@@ -2,13 +2,12 @@
 //! answers with, and [`RecordingCanvas`], a canvas that records the primitives it is asked to
 //! draw - for the tests of anything that paints (widgets, owner-draw handlers, custom controls).
 
+use kubuno_desktop_gfx::{Color, Image, TextAlign, TextFormat};
 use std::cell::RefCell;
 
 use kubuno_drive_desktop_app_controls::{create_text_formats_styled, Canvas, Rect, TextFormats, TextStyle, Theme};
 use kubuno_desktop_controls::{ControlCanvas, Visuals};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::DirectWrite::{DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED, DWRITE_TEXT_ALIGNMENT};
+use windows::Win32::Graphics::DirectWrite::{DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED};
 
 struct Headless {
     theme: Theme,
@@ -20,7 +19,7 @@ fn build() -> Headless {
     // SAFETY: creating the shared DirectWrite factory has no precondition.
     let dwrite: Option<IDWriteFactory> = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok() };
     let dwrite = dwrite.expect("DirectWrite is part of every supported Windows");
-    let formats = create_text_formats_styled(&dwrite, None, &TextStyle::default()).expect("the default text formats can be created");
+    let formats = create_text_formats_styled(None, &TextStyle::default());
     let visuals = Visuals::read(&dwrite, 96.0).ok();
     Headless { theme: Theme::light(), formats, visuals }
 }
@@ -90,51 +89,51 @@ impl Canvas for RecordingCanvas {
     fn scale(&self) -> f32 {
         1.0
     }
-    fn fill_rounded(&self, rect: &Rect, radius: f32, _color: &D2D1_COLOR_F) {
+    fn fill_rounded(&self, rect: &Rect, radius: f32, _color: &Color) {
         self.log(format!("fill_rounded({} r={radius})", r(rect)));
     }
-    fn fill_top_rounded(&self, rect: &Rect, radius: f32, _color: &D2D1_COLOR_F) {
+    fn fill_top_rounded(&self, rect: &Rect, radius: f32, _color: &Color) {
         self.log(format!("fill_top_rounded({} r={radius})", r(rect)));
     }
-    fn fill_triangle(&self, _a: (f32, f32), _b: (f32, f32), _c: (f32, f32), _color: &D2D1_COLOR_F) {
+    fn fill_triangle(&self, _a: (f32, f32), _b: (f32, f32), _c: (f32, f32), _color: &Color) {
         self.log("fill_triangle".to_string());
     }
-    fn stroke_arc(&self, centre: (f32, f32), radius: f32, _start: f32, _sweep: f32, width: f32, _color: &D2D1_COLOR_F) {
+    fn stroke_arc(&self, centre: (f32, f32), radius: f32, _start: f32, _sweep: f32, width: f32, _color: &Color) {
         self.log(format!("stroke_arc({},{} r={radius} w={width})", centre.0, centre.1));
     }
-    fn stroke_rounded(&self, rect: &Rect, radius: f32, _color: &D2D1_COLOR_F) {
+    fn stroke_rounded(&self, rect: &Rect, radius: f32, _color: &Color) {
         self.log(format!("stroke_rounded({} r={radius})", r(rect)));
     }
-    fn stroke_rounded_w(&self, rect: &Rect, radius: f32, _color: &D2D1_COLOR_F, width: f32) {
+    fn stroke_rounded_w(&self, rect: &Rect, radius: f32, _color: &Color, width: f32) {
         self.log(format!("stroke_rounded_w({} r={radius} w={width})", r(rect)));
     }
-    fn text(&self, text: &str, rect: &Rect, _f: &IDWriteTextFormat, _c: &D2D1_COLOR_F, _centered: bool) {
+    fn text(&self, text: &str, rect: &Rect, _f: &TextFormat, _c: &Color, _centered: bool) {
         self.log(format!("text({text:?} {})", r(rect)));
     }
-    fn text_aligned(&self, text: &str, rect: &Rect, _f: &IDWriteTextFormat, _c: &D2D1_COLOR_F, _a: DWRITE_TEXT_ALIGNMENT) {
+    fn text_aligned(&self, text: &str, rect: &Rect, _f: &TextFormat, _c: &Color, _a: TextAlign) {
         self.log(format!("text({text:?} {})", r(rect)));
     }
-    fn text_ellipsis(&self, text: &str, rect: &Rect, _f: &IDWriteTextFormat, _c: &D2D1_COLOR_F) {
+    fn text_ellipsis(&self, text: &str, rect: &Rect, _f: &TextFormat, _c: &Color) {
         self.log(format!("text({text:?} {})", r(rect)));
     }
-    fn text_ellipsis_center(&self, text: &str, rect: &Rect, _f: &IDWriteTextFormat, _c: &D2D1_COLOR_F) {
+    fn text_ellipsis_center(&self, text: &str, rect: &Rect, _f: &TextFormat, _c: &Color) {
         self.log(format!("text({text:?} {})", r(rect)));
     }
-    fn image(&self, _b: &ID2D1Bitmap1, rect: &Rect, _size: f32) {
+    fn image(&self, _b: &Image, rect: &Rect, _size: f32) {
         self.log(format!("image({})", r(rect)));
     }
-    fn image_alpha(&self, _b: &ID2D1Bitmap1, rect: &Rect, _size: f32, _alpha: f32) {
+    fn image_alpha(&self, _b: &Image, rect: &Rect, _size: f32, _alpha: f32) {
         self.log(format!("image({})", r(rect)));
     }
-    fn vector_icon(&self, name: &'static str, rect: &Rect, _size: f32, _color: &D2D1_COLOR_F) {
+    fn vector_icon(&self, name: &'static str, rect: &Rect, _size: f32, _color: &Color) {
         self.log(format!("icon({name} {})", r(rect)));
     }
-    fn vector_icon_layered(&self, name: &'static str, rect: &Rect, _size: f32, _fg: &D2D1_COLOR_F, _accent: &D2D1_COLOR_F) {
+    fn vector_icon_layered(&self, name: &'static str, rect: &Rect, _size: f32, _fg: &Color, _accent: &Color) {
         self.log(format!("icon({name} {})", r(rect)));
     }
-    fn measure(&self, text: &str, format: &IDWriteTextFormat) -> f32 {
+    fn measure(&self, text: &str, format: &TextFormat) -> f32 {
         // SAFETY: a plain COM getter on a live format.
-        let size = unsafe { format.GetFontSize() };
+        let size = format.size;
         text.chars().count() as f32 * size * 0.55
     }
     fn draw_card_shadow(&self, rect: &Rect, _radius: f32) {

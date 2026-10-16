@@ -53,6 +53,7 @@
 //! content. The parity test below therefore drives both with whole numbers,
 //! which is what a scrolled list actually produces.
 
+use kubuno_desktop_gfx::Color;
 use std::ops::{Deref, DerefMut};
 
 use kubuno_drive_desktop_app_controls::themes::shape::{ShadowLayer, SHADOW_BLACK};
@@ -64,7 +65,6 @@ use kubuno_desktop_controls::range::{
     ScrollBar as ScrollBarModel, TickStyle, TrackBar, VScrollBar,
 };
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::metrics::{control as m, height, pill, radius, text as text_size};
 use crate::{Canvas, Rect, Theme, Widget, WidgetState};
@@ -188,8 +188,8 @@ pub const SCROLL_REPEAT_INTERVAL_MS: u64 = 50;
 
 /// `c` with its alpha multiplied by `k` - how a CSS `opacity` on a whole
 /// control is reproduced primitive by primitive.
-fn faded(c: D2D1_COLOR_F, k: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * k, ..c }
+fn faded(c: Color, k: f32) -> Color {
+    Color { a: c.a * k, ..c }
 }
 
 /// CSS `cubic-bezier(x1, y1, x2, y2)` at time `t` (`0..=1`): solves the curve's
@@ -751,7 +751,7 @@ impl Widget for ScrollBar {
     fn paint(&self, canvas: &dyn Canvas, bounds: Rect, state: WidgetState) {
         let t = canvas.theme();
         let f = canvas.formats();
-        let fade = |c: D2D1_COLOR_F| D2D1_COLOR_F { a: c.a * self.opacity, ..c };
+        let fade = |c: Color| Color { a: c.a * self.opacity, ..c };
 
         if self.expanded {
             // The track and its two `RepeatButton`s.
@@ -1394,7 +1394,7 @@ impl ProgressBar {
         }
     }
 
-    fn fill_colour(&self, t: &Theme, state: WidgetState) -> D2D1_COLOR_F {
+    fn fill_colour(&self, t: &Theme, state: WidgetState) -> Color {
         if state.disabled {
             return t.border_strong;
         }

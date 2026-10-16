@@ -62,6 +62,7 @@
 //! host can put it in a `host::popup` and let it leave its container and the
 //! window.
 
+use kubuno_desktop_gfx::{Color, TextAlign, TextFormat};
 use std::ops::{Deref, DerefMut};
 
 use kubuno_drive_desktop_app_controls::{icon_name, Canvas, Rect};
@@ -72,7 +73,6 @@ use kubuno_desktop_controls::toolstrip::{
     ToolStripSeparator,
 };
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::metrics::{control, height, radius, space};
 use crate::metrics::{SHADOW_GREY, SHADOW_MENU};
@@ -180,8 +180,8 @@ pub const DANGER_TAG: &str = "kubuno:danger";
 ///
 /// The web fades a disabled row and the hovered shortcut with CSS `opacity`,
 /// for which there is no token: alpha over the surface composites the same way.
-fn faded(color: &D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: color.a * alpha, ..*color }
+fn faded(color: &Color, alpha: f32) -> Color {
+    Color { a: color.a * alpha, ..*color }
 }
 
 /// A layered menu/popup shadow under a floating panel.
@@ -217,7 +217,7 @@ pub const VIEWPORT_EDGE: f32 = 8.0;
 /// sized to the RAW measure therefore ellipsizes its own widest label - the
 /// « Réinitialiser le mot de pas… » defect. Rounding up and adding one DIP is
 /// what a browser's `auto` column does implicitly (it lays out at whole CSS px).
-fn text_width(c: &dyn Canvas, text: &str, format: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat) -> f32 {
+fn text_width(c: &dyn Canvas, text: &str, format: &TextFormat) -> f32 {
     let w = c.measure(text, format);
     if w <= 0.0 {
         0.0
@@ -2534,7 +2534,7 @@ impl Menu {
         );
         c.text_ellipsis(&m.base.item.text, &label, &f.body, &label_ink);
         if let Some(at) = self.mnemonics.get(index).copied().flatten() {
-            crate::mnemonic::underline(c, &m.base.item.text, at, &label, &f.body, &label_ink, windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_LEADING);
+            crate::mnemonic::underline(c, &m.base.item.text, at, &label, &f.body, &label_ink, TextAlign::Leading);
         }
 
         let shortcut = m.shortcut_text();

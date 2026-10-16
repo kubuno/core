@@ -123,13 +123,13 @@
 //! * a per-cell painter ([`DataTable::cell_painter`]) standing in for the web
 //!   column's `cell` renderer, which a plain string sub-item cannot express.
 
+use kubuno_desktop_gfx as gfx;
 use std::ops::{Deref, DerefMut, Range};
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
 use kubuno_desktop_controls::enums::{CheckState, HorizontalAlignment, Size};
 use kubuno_desktop_controls::views as kc;
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use kubuno_drive_desktop_app_controls::scrollbar::{self as sb, Scrollbar};
 use kubuno_desktop_controls::host::{vk, Cursor, Modifiers};
@@ -321,8 +321,8 @@ pub const INLINE_BULK_COMPACT: usize = 1;
 /// The same colour at a lower alpha - how this design system dims. Same rule as
 /// `buttons::fade` and [`kubuno_drive_desktop_app_controls::switch::fade`]; it is duplicated
 /// rather than imported because both of those are private to their family.
-fn fade(c: D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * alpha, ..c }
+fn fade(c: gfx::Color, alpha: f32) -> gfx::Color {
+    gfx::Color { a: c.a * alpha, ..c }
 }
 
 // =============================================================================
@@ -2673,7 +2673,7 @@ impl DataTable {
     /// alignment: a value too long for its cell fills it from the left edge,
     /// where alignment no longer means anything, and never spills over its
     /// neighbour.
-    fn cell_text_in(c: &dyn Canvas, text: &str, rect: &Rect, align: HorizontalAlignment, ink: &D2D1_COLOR_F) {
+    fn cell_text_in(c: &dyn Canvas, text: &str, rect: &Rect, align: HorizontalAlignment, ink: &gfx::Color) {
         let f = c.formats();
         if align == HorizontalAlignment::Left
             || c.measure(text, &f.body) + grid::TEXT_SLACK > rect.right - rect.left

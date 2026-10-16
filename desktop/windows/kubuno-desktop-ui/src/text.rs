@@ -63,6 +63,7 @@
 //! **There is no hover state.** Neither `@ui/Input` nor `@ui/Textarea` declares
 //! one: a hovered field only changes the pointer (an I-beam).
 
+use kubuno_desktop_gfx::Color;
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
@@ -71,7 +72,6 @@ use kubuno_desktop_controls::enums::{HorizontalAlignment, Size};
 use kubuno_desktop_controls::host::{self, vk, Cursor, Frame, InputEvent, Modifiers};
 use kubuno_desktop_controls::text::{MaskFormat, MaskedTextBox, TextBox, TextBoxBase};
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::focus::{caret_visible, FocusState};
 use crate::lists::{self, Menu, MenuEntry};
@@ -1267,12 +1267,12 @@ struct Edge {
 }
 
 /// `colour` faded to `DISABLED_ALPHA` - `disabled:opacity-60`.
-fn faded(colour: &D2D1_COLOR_F) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: colour.a * DISABLED_ALPHA, ..*colour }
+fn faded(colour: &Color) -> Color {
+    Color { a: colour.a * DISABLED_ALPHA, ..*colour }
 }
 
 /// Ground, border and focus outline - the whole of a box field's chrome.
-fn paint_edge(c: &dyn Canvas, bounds: Rect, edge: &Edge, ground: &D2D1_COLOR_F) {
+fn paint_edge(c: &dyn Canvas, bounds: Rect, edge: &Edge, ground: &Color) {
     let t = c.theme();
     let ground = if edge.disabled { &t.surface_2 } else { ground };
     c.fill_rounded(&bounds, edge.radius, ground);
@@ -1447,7 +1447,7 @@ fn paint_text(c: &dyn Canvas, st: &EditState, g: &TextGeom, p: TextPaint) {
 }
 
 /// The caret at position `pos` of row `row` of an EMPTY field.
-fn paint_caret(c: &dyn Canvas, st: &EditState, g: &TextGeom, _pos: usize, top: f32, colour: &D2D1_COLOR_F) {
+fn paint_caret(c: &dyn Canvas, st: &EditState, g: &TextGeom, _pos: usize, top: f32, colour: &Color) {
     let x = match g.align {
         HorizontalAlignment::Left => g.text.left,
         HorizontalAlignment::Center => (g.text.left + g.text.right) / 2.0,
@@ -1458,7 +1458,7 @@ fn paint_caret(c: &dyn Canvas, st: &EditState, g: &TextGeom, _pos: usize, top: f
 
 /// The blinking caret: only in an active window, in its visible half-period
 /// (`caret_visible` schedules the repaint that toggles it).
-fn paint_caret_at(c: &dyn Canvas, st: &EditState, x: f32, top: f32, colour: &D2D1_COLOR_F) {
+fn paint_caret_at(c: &dyn Canvas, st: &EditState, x: f32, top: f32, colour: &Color) {
     if st.window_blurred || !caret_visible(st.last_input_ms) {
         return;
     }

@@ -55,6 +55,7 @@
 //! edges » and « a stack of toasts overflowing » unit tests instead of
 //! screenshots.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use std::ops::{Deref, DerefMut};
 
 use kubuno_drive_desktop_app_controls::themes::shape::SHADOW_WINDOW;
@@ -63,8 +64,6 @@ use kubuno_desktop_controls::enums::{Padding, Size};
 use kubuno_desktop_controls::host::{vk, Modifiers};
 use kubuno_desktop_controls::labels as kc;
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 use crate::buttons::{Button, Size as ButtonSize, Variant};
 use crate::containers::Panel;
@@ -338,7 +337,7 @@ fn break_word(word: &str, max_width: f32, width_of: &dyn Fn(&str) -> f32) -> Vec
 }
 
 /// [`wrap`] against the live font, in one text format.
-fn wrap_on(canvas: &dyn Canvas, text: &str, max_width: f32, format: &IDWriteTextFormat) -> Vec<String> {
+fn wrap_on(canvas: &dyn Canvas, text: &str, max_width: f32, format: &TextFormat) -> Vec<String> {
     wrap(text, max_width, &|s: &str| canvas.measure(s, format))
 }
 
@@ -353,8 +352,8 @@ fn paint_lines(
     lines: &[String],
     at: Rect,
     line_h: f32,
-    format: &IDWriteTextFormat,
-    colour: &D2D1_COLOR_F,
+    format: &TextFormat,
+    colour: &Color,
 ) -> f32 {
     for (i, line) in lines.iter().enumerate() {
         let y = at.top + i as f32 * line_h;
@@ -367,7 +366,7 @@ fn paint_lines(
 /// part's own radius. `Canvas::stroke_rounded_w` strokes INSIDE its rectangle,
 /// so the rectangle is grown by `offset + ring`: the ring covers 1 to 3 DIP
 /// outside the part's edge and leaves the 1 DIP offset gap, as on the web.
-fn paint_focus_ring(canvas: &dyn Canvas, rect: Rect, corner: f32, colour: &D2D1_COLOR_F) {
+fn paint_focus_ring(canvas: &dyn Canvas, rect: Rect, corner: f32, colour: &Color) {
     let out = FOCUS_OFFSET + FOCUS_RING;
     canvas.stroke_rounded_w(&rect.inflate(out, out), corner + out, colour, FOCUS_RING);
 }
@@ -1148,7 +1147,7 @@ impl ConfirmVariant {
     /// `danger`, `warning_light` / `caution` (the amber the palette already
     /// carries « for the conflict dialog's warning text »), and `surface_2` /
     /// `text_secondary`.
-    fn ink(self, t: &kubuno_drive_desktop_app_controls::Theme) -> (D2D1_COLOR_F, D2D1_COLOR_F) {
+    fn ink(self, t: &kubuno_drive_desktop_app_controls::Theme) -> (Color, Color) {
         match self {
             ConfirmVariant::Danger => (t.danger_light, t.danger),
             ConfirmVariant::Warning => (t.warning_light, t.caution),
@@ -2372,7 +2371,7 @@ impl ToastVariant {
     }
 
     /// `text-primary` / `text-success` / `text-warning` / `text-danger`.
-    fn ink(self, t: &kubuno_drive_desktop_app_controls::Theme) -> D2D1_COLOR_F {
+    fn ink(self, t: &kubuno_drive_desktop_app_controls::Theme) -> Color {
         match self {
             ToastVariant::Info => t.accent,
             ToastVariant::Success => t.success,

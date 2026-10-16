@@ -58,6 +58,7 @@
 //! deliberate difference is documented on [`Spinner::phase`]: a marquee runs
 //! once and therefore **clamps**, a rotation is cyclic and therefore **wraps**.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use std::ops::{Deref, DerefMut};
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect, Theme};
@@ -65,7 +66,6 @@ use kubuno_desktop_controls::containers::Panel as PanelModel;
 use kubuno_desktop_controls::enums::{ContentAlignment, Size};
 use kubuno_desktop_controls::labels as kc;
 use kubuno_desktop_controls::{Control, ControlBase};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::buttons::{Button, Size as ButtonSize, Variant as ButtonVariant};
 use crate::containers::{Panel, Surface};
@@ -113,9 +113,9 @@ fn strong_line(
     c: &dyn Canvas,
     band: Rect,
     text: &str,
-    format: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
+    format: &TextFormat,
     centred: bool,
-    colour: D2D1_COLOR_F,
+    colour: Color,
 ) {
     if text.is_empty() || band.right <= band.left {
         return;
@@ -222,7 +222,7 @@ fn line(
     text: &str,
     role: Role,
     align: ContentAlignment,
-    colour: D2D1_COLOR_F,
+    colour: Color,
     trim: bool,
 ) {
     if text.is_empty() {
@@ -241,7 +241,7 @@ fn line(
 /// draws at native size from the content's TOP-LEFT (the replica's
 /// `labels::image_rect`), so handing it a bigger rectangle would silently
 /// left-align the glyph instead of centring it.
-fn glyph(c: &dyn Canvas, name: &'static str, x: f32, y: f32, size: f32, colour: D2D1_COLOR_F) {
+fn glyph(c: &dyn Canvas, name: &'static str, x: f32, y: f32, size: f32, colour: Color) {
     let icon = Icon::sized(name, size).tint(Some(colour));
     icon.paint(c, Rect::new(x, y, x + size, y + size), WidgetState::REST);
 }
@@ -555,7 +555,7 @@ impl CalloutVariant {
     /// `#3d3218`), so this reads correctly in both without a branch on
     /// [`crate::ThemeMode`]. All four tokens already existed - nothing was added
     /// to the palette for this family.
-    pub fn ground(self, t: &Theme) -> D2D1_COLOR_F {
+    pub fn ground(self, t: &Theme) -> Color {
         match self {
             Self::Info => t.accent_light,
             Self::Success => t.success_light,
@@ -570,7 +570,7 @@ impl CalloutVariant {
     /// on `--color-warning-light` (#fef7e0) fails contrast outright, so body
     /// text stays `text_primary` and the accent colour is reserved for marks
     /// where contrast is not a legibility requirement.
-    pub fn hue(self, t: &Theme) -> D2D1_COLOR_F {
+    pub fn hue(self, t: &Theme) -> Color {
         match self {
             Self::Info => t.accent,
             Self::Success => t.success,
@@ -1073,7 +1073,7 @@ pub const EMPTY_STATE_VARIANTS: [EmptyStateVariant; 4] = [
 
 impl EmptyStateVariant {
     /// `(medallion ground, glyph)` - the `MEDALLION` map, as tokens.
-    pub fn medallion(self, t: &Theme) -> (D2D1_COLOR_F, D2D1_COLOR_F) {
+    pub fn medallion(self, t: &Theme) -> (Color, Color) {
         match self {
             Self::FirstUse => (t.accent_light, t.accent),
             Self::NoResults => (t.surface_2, t.text_secondary),
@@ -1336,7 +1336,7 @@ impl EmptyState {
 
     /// The title's own face: `font-medium` at `--kb-text-heading`, or at
     /// `--kb-text-body` when compact.
-    fn title_format<'a>(&self, canvas: &'a dyn Canvas) -> &'a windows::Win32::Graphics::DirectWrite::IDWriteTextFormat {
+    fn title_format<'a>(&self, canvas: &'a dyn Canvas) -> &'a TextFormat {
         if self.compact {
             &canvas.formats().body_strong
         } else {
@@ -2102,7 +2102,7 @@ impl StepStatus {
     /// the token « what sits ON the accent » - the same choice
     /// [`crate::buttons::Variant::Danger`] already makes for a filled danger
     /// button, so a red bullet and a red button carry the same ink.
-    pub fn bullet(self, t: &Theme) -> (D2D1_COLOR_F, D2D1_COLOR_F, D2D1_COLOR_F) {
+    pub fn bullet(self, t: &Theme) -> (Color, Color, Color) {
         match self {
             Self::Complete => (t.accent, t.accent_foreground, t.accent),
             Self::Current => (t.layer_background, t.accent, t.accent),
@@ -2113,7 +2113,7 @@ impl StepStatus {
     }
 
     /// The label's colour - the `LABEL` map.
-    pub fn label(self, t: &Theme) -> D2D1_COLOR_F {
+    pub fn label(self, t: &Theme) -> Color {
         match self {
             Self::Complete => t.text_primary,
             Self::Current => t.accent,

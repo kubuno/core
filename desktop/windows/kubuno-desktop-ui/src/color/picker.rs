@@ -27,6 +27,7 @@
 //! Direct2D linear gradients with the web's own stops. Without a Direct2D
 //! device (a headless canvas) both fall back to one-DIP strips.
 
+use kubuno_desktop_gfx as gfx;
 use std::ops::{Deref, DerefMut};
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
@@ -35,7 +36,6 @@ use kubuno_desktop_controls::control::FontRole;
 use kubuno_desktop_controls::enums::Size as ControlSize;
 use kubuno_desktop_controls::host::{self, vk, Cursor, Modifiers};
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use super::raster::{self, Raster};
 use super::{
@@ -1540,17 +1540,17 @@ impl ColorPicker {
 // ═════════════════════════════════════════════════════════════════════════════
 
 /// Pure white - `#fff` in the web's literals (handles, active glyphs).
-fn white(alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: alpha }
+fn white(alpha: f32) -> gfx::Color {
+    gfx::Color { r: 1.0, g: 1.0, b: 1.0, a: alpha }
 }
 
-fn black(alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: alpha }
+fn black(alpha: f32) -> gfx::Color {
+    gfx::Color { r: 0.0, g: 0.0, b: 0.0, a: alpha }
 }
 
 /// Text at an explicit web size (10 / 11 px) in the app's font.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn text(c: &dyn Canvas, s: &str, rect: Rect, size: f32, strong: bool, colour: D2D1_COLOR_F, align: StringAlignment) {
+pub(super) fn text(c: &dyn Canvas, s: &str, rect: Rect, size: f32, strong: bool, colour: gfx::Color, align: StringAlignment) {
     let role = if strong { FontRole::CaptionStrong } else { FontRole::Caption };
     let font = Font::role(role).sized(size);
     let fmt = StringFormat::single_line_ellipsis().with_alignment(align);
@@ -1558,7 +1558,7 @@ pub(super) fn text(c: &dyn Canvas, s: &str, rect: Rect, size: f32, strong: bool,
 }
 
 /// A filled + outlined disc, anti-aliased.
-fn disc(g: &Graphics<'_>, rect: Rect, fill: Option<D2D1_COLOR_F>, stroke: Option<(D2D1_COLOR_F, f32)>) {
+fn disc(g: &Graphics<'_>, rect: Rect, fill: Option<gfx::Color>, stroke: Option<(gfx::Color, f32)>) {
     if let Some(f) = fill {
         g.fill_ellipse(Brush::solid(f), rect);
     }
@@ -1571,7 +1571,7 @@ fn disc(g: &Graphics<'_>, rect: Rect, fill: Option<D2D1_COLOR_F>, stroke: Option
 /// A web handle: a filled disc with a `width` white border and a 1 DIP
 /// `box-shadow` ring OUTSIDE it.
 #[allow(clippy::too_many_arguments)]
-fn handle(g: &Graphics<'_>, cx: f32, cy: f32, d: f32, fill: Option<D2D1_COLOR_F>, border: D2D1_COLOR_F, width: f32, shadow: f32, alpha: f32) {
+fn handle(g: &Graphics<'_>, cx: f32, cy: f32, d: f32, fill: Option<gfx::Color>, border: gfx::Color, width: f32, shadow: f32, alpha: f32) {
     let r = Rect::new(cx - d / 2.0, cy - d / 2.0, cx + d / 2.0, cy + d / 2.0);
     if shadow > 0.0 {
         disc(g, r.inflate(1.0, 1.0), None, Some((black(shadow * alpha), 1.0)));
@@ -1582,7 +1582,7 @@ fn handle(g: &Graphics<'_>, cx: f32, cy: f32, d: f32, fill: Option<D2D1_COLOR_F>
 /// `HarmonyIcon` - a hue-ring outline with the scheme's marker dots at their
 /// true angles, joined by the harmony's polygon; `mono` is graduated dots
 /// along one radius.
-fn harmony_icon(g: &Graphics<'_>, scheme: Scheme, rect: Rect, colour: D2D1_COLOR_F) {
+fn harmony_icon(g: &Graphics<'_>, scheme: Scheme, rect: Rect, colour: gfx::Color) {
     let size = pm::HARMONY_ICON;
     let ox = (rect.left + rect.right) / 2.0 - size / 2.0;
     let oy = (rect.top + rect.bottom) / 2.0 - size / 2.0;
@@ -1747,7 +1747,7 @@ impl Widget for ColorPicker {
         }
 
         // ── Left column: shapes, eyedropper, module tools ────────────────
-        let round_button = |rect: Rect, active: bool, hot_accent: bool, part: PickerPart, glyph: &mut dyn FnMut(Rect, D2D1_COLOR_F)| {
+        let round_button = |rect: Rect, active: bool, hot_accent: bool, part: PickerPart, glyph: &mut dyn FnMut(Rect, gfx::Color)| {
             let (fill, edge, ink) = if active {
                 (t.accent, t.accent, white(1.0))
             } else if hot_accent {

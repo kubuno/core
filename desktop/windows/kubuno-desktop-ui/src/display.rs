@@ -52,17 +52,13 @@
 //! `no_paint_path_reads_the_models_own_rectangle` greps this very file and
 //! fails if the field comes back.
 
+use kubuno_desktop_gfx::{Color, TextAlign, TextFormat};
 use std::ops::{Deref, DerefMut};
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect, TextFormats, Theme};
 use kubuno_desktop_controls::enums::{BorderStyle, ContentAlignment, Padding, Size};
 use kubuno_desktop_controls::labels::{self as kc, LinkPaint};
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::{
-    IDWriteTextFormat, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-};
 
 use crate::metrics::{control, pill, radius, space, text as type_size, SHADOW_GREY, SHADOW_MENU};
 use crate::{Widget, WidgetState};
@@ -194,7 +190,7 @@ impl Role {
     ///
     /// Each role has its own face in [`TextFormats`]: `Micro` paints with
     /// `micro` (10.5), `Meta` with `caption` (11.5).
-    pub fn format(self, f: &TextFormats) -> &IDWriteTextFormat {
+    pub fn format(self, f: &TextFormats) -> &TextFormat {
         match self {
             Self::Micro => &f.micro,
             Self::Meta => &f.caption,
@@ -274,11 +270,11 @@ pub fn text_band(content: Rect, alignment: ContentAlignment, line_h: f32) -> Rec
 }
 
 /// The DirectWrite alignment for a content alignment's horizontal third.
-pub fn h_alignment(a: ContentAlignment) -> DWRITE_TEXT_ALIGNMENT {
+pub fn h_alignment(a: ContentAlignment) -> TextAlign {
     match a.fractions().0 {
-        x if x < 0.25 => DWRITE_TEXT_ALIGNMENT_LEADING,
-        x if x > 0.75 => DWRITE_TEXT_ALIGNMENT_TRAILING,
-        _ => DWRITE_TEXT_ALIGNMENT_CENTER,
+        x if x < 0.25 => TextAlign::Leading,
+        x if x > 0.75 => TextAlign::Trailing,
+        _ => TextAlign::Center,
     }
 }
 
@@ -299,7 +295,7 @@ pub fn label_size(text_extent: Size, padding: Padding, style: BorderStyle) -> Si
 /// the trimming pass fire on the last glyph - a bubble reading « au-desso… »
 /// for a label that fits. One DIP of ceiling costs nothing and removes the
 /// class of bug entirely, so every measurement here goes through this.
-fn text_width(canvas: &dyn Canvas, text: &str, format: &IDWriteTextFormat) -> f32 {
+fn text_width(canvas: &dyn Canvas, text: &str, format: &TextFormat) -> f32 {
     if text.is_empty() {
         0.0
     } else {
@@ -395,13 +391,13 @@ pub fn lines_that_fit(height: f32, line_h: f32) -> usize {
 }
 
 /// The widest of `lines`, ceiled like [`text_width`].
-fn widest(canvas: &dyn Canvas, lines: &[String], format: &IDWriteTextFormat) -> f32 {
+fn widest(canvas: &dyn Canvas, lines: &[String], format: &TextFormat) -> f32 {
     lines.iter().map(|l| text_width(canvas, l, format)).fold(0.0, f32::max)
 }
 
 /// The colour inert text is painted in - `--color-text-tertiary`, the palest
 /// step of the ramp and the one the web greys disabled controls with.
-fn inert(t: &Theme) -> D2D1_COLOR_F {
+fn inert(t: &Theme) -> Color {
     t.text_tertiary
 }
 
@@ -634,14 +630,14 @@ impl Widget for Label {
                 // The canvas exposes trimming for leading and centred text
                 // only; trailing falls back to leading, as the replica's does
                 // (an overflowing line fills the box anyway).
-                if align == DWRITE_TEXT_ALIGNMENT_CENTER {
+                if align == TextAlign::Center {
                     canvas.text_ellipsis_center(line, &band, fmt, &colour);
                 } else {
                     canvas.text_ellipsis(line, &band, fmt, &colour);
                 }
             } else if overflows {
                 // Clip: the run starts at the leading edge and is cut.
-                canvas.text_aligned(line, &band, fmt, &colour, DWRITE_TEXT_ALIGNMENT_LEADING);
+                canvas.text_aligned(line, &band, fmt, &colour, TextAlign::Leading);
             } else {
                 canvas.text_aligned(line, &band, fmt, &colour, align);
                 // The mnemonic's letter, on a one-line label drawn whole.
@@ -712,7 +708,7 @@ impl DerefMut for LinkLabel {
 ///
 /// No colour literal: a link that hard-coded blue is what the token was created
 /// to prevent.
-pub fn link_colour(paint: LinkPaint, t: &Theme) -> D2D1_COLOR_F {
+pub fn link_colour(paint: LinkPaint, t: &Theme) -> Color {
     match paint {
         LinkPaint::Normal => t.accent,
         LinkPaint::Active => t.accent_hover,
@@ -888,7 +884,7 @@ impl Widget for LinkLabel {
         } else {
             self.inner.fore_color.unwrap_or(t.text_primary)
         };
-        canvas.text_aligned(&shown, &band, fmt, &base, DWRITE_TEXT_ALIGNMENT_LEADING);
+        canvas.text_aligned(&shown, &band, fmt, &base, TextAlign::Leading);
 
         // …then every link span overpainted in its own colour. Both decisions -
         // which colour, and whether to underline - are the replica's pure
@@ -921,7 +917,7 @@ impl Widget for LinkLabel {
             if is_inert(&self.inner.label.control, state) {
                 colour = inert(t);
             }
-            canvas.text_aligned(&piece, &piece_rect, fmt, &colour, DWRITE_TEXT_ALIGNMENT_LEADING);
+            canvas.text_aligned(&piece, &piece_rect, fmt, &colour, TextAlign::Leading);
 
             if self.inner.underlines_link(&link, control_state) && !state.disabled {
                 // Offset and thickness are the replica's: 12 % of the line box
@@ -976,7 +972,7 @@ pub const BADGE_VARIANTS: [BadgeVariant; 6] = [
 
 impl BadgeVariant {
     /// `(ground, text)` - the two classes the web pairs, as tokens.
-    pub fn colours(self, t: &Theme) -> (D2D1_COLOR_F, D2D1_COLOR_F) {
+    pub fn colours(self, t: &Theme) -> (Color, Color) {
         match self {
             Self::Default => (t.surface_2, t.text_secondary),
             Self::Primary => (t.accent_light, t.accent),
@@ -990,7 +986,7 @@ impl BadgeVariant {
     /// The leading dot's colour - `dotVariants` in `@ui/Badge`, which is a
     /// *different* map from the text colour (the dot is the saturated hue even
     /// when the label is not).
-    pub fn dot_colour(self, t: &Theme) -> D2D1_COLOR_F {
+    pub fn dot_colour(self, t: &Theme) -> Color {
         match self {
             Self::Default => t.text_tertiary,
             Self::Primary => t.accent,
@@ -1189,7 +1185,7 @@ impl Widget for Badge {
         if truncated {
             canvas.text_ellipsis(&shown, &band, fmt, &ink);
         } else {
-            canvas.text_aligned(&shown, &band, fmt, &ink, DWRITE_TEXT_ALIGNMENT_LEADING);
+            canvas.text_aligned(&shown, &band, fmt, &ink, TextAlign::Leading);
         }
         canvas.pop_clip();
     }
@@ -1346,7 +1342,7 @@ impl Icon {
 
     /// Builder: the glyph's colour. `None` (the default) means the ambient
     /// `text_secondary`, which is what an unaccented Kubuno glyph is.
-    pub fn tint(mut self, colour: Option<D2D1_COLOR_F>) -> Self {
+    pub fn tint(mut self, colour: Option<Color>) -> Self {
         self.inner.fore_color = colour;
         self
     }
@@ -1906,7 +1902,7 @@ impl Widget for Tooltip {
             // overflow (a clamped tail) is ellipsized.
             let band = Rect::new(inner.left, top, inner.right + FIT_EPSILON, top + Self::LINE);
             if canvas.measure(line, fmt) <= inner.right - inner.left + FIT_EPSILON {
-                canvas.text_aligned(line, &band, fmt, &t.tooltip_foreground, DWRITE_TEXT_ALIGNMENT_LEADING);
+                canvas.text_aligned(line, &band, fmt, &t.tooltip_foreground, TextAlign::Leading);
             } else {
                 canvas.text_ellipsis(line, &band, fmt, &t.tooltip_foreground);
             }
@@ -2184,13 +2180,13 @@ mod tests {
         for a in NINE {
             let h = a.fractions().0;
             let want = if h < 0.25 {
-                DWRITE_TEXT_ALIGNMENT_LEADING
+                TextAlign::Leading
             } else if h > 0.75 {
-                DWRITE_TEXT_ALIGNMENT_TRAILING
+                TextAlign::Trailing
             } else {
-                DWRITE_TEXT_ALIGNMENT_CENTER
+                TextAlign::Center
             };
-            assert_eq!(h_alignment(a).0, want.0, "{a:?}");
+            assert_eq!(h_alignment(a), want, "{a:?}");
         }
     }
 

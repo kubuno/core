@@ -12,13 +12,11 @@
 //! Without a Direct2D device (a headless canvas) nothing is drawn and the
 //! caller falls back to its strip-based approximation.
 
+use kubuno_desktop_gfx as gfx;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_SIZE_U};
-use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap1, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1};
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 use super::hsv_to_rgb;
 use super::picker::SvShape;
@@ -42,7 +40,7 @@ pub enum Raster {
 type Key = (usize, u8, u64, u32, u32, u32, u32, u32);
 
 thread_local! {
-    static CACHE: RefCell<HashMap<Key, ID2D1Bitmap1>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<HashMap<Key, gfx::Image>> = RefCell::new(HashMap::new());
 }
 
 /// The most bitmaps kept at once; past it the cache starts over.
@@ -92,22 +90,11 @@ pub fn draw(c: &dyn Canvas, rect: Rect, raster: Raster) -> bool {
     true
 }
 
-fn make_bitmap(renderer: &kubuno_drive_desktop_app_controls::Renderer, pixels: &[u8], w: u32, h: u32, scale: f32) -> Option<ID2D1Bitmap1> {
-    let props = D2D1_BITMAP_PROPERTIES1 {
-        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-        dpiX: 96.0 * scale,
-        dpiY: 96.0 * scale,
-        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-        ..Default::default()
-    };
-    // SAFETY: `pixels` holds `w * h` BGRA pixels, `4 * w` bytes per row, and
-    // outlives the call, which copies them.
-    unsafe {
-        renderer
-            .d2d_context
-            .CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(pixels.as_ptr() as *const _), w * 4, &props)
-            .ok()
-    }
+fn make_bitmap(_renderer: &kubuno_drive_desktop_app_controls::Renderer, pixels: &[u8], w: u32, h: u32, scale: f32) -> Option<gfx::Image> {
+    // Premultiplied BGRA rows → a portable image at the surface's resolution (one pixel = one device
+    // pixel), which the backend uploads once (it caches by image id).
+    let rgba: Vec<u8> = pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+    gfx::Image::from_premultiplied_rgba(w, h, rgba).map(|i| i.with_dpi((96.0 * scale, 96.0 * scale)))
 }
 
 /// The premultiplied BGRA pixels of `raster` for a `w × h` DIP box whose

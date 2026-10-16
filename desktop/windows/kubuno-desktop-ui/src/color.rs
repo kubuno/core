@@ -60,6 +60,7 @@
 //!   `GradientStop.opacity`, 0..=100. This family therefore carries alpha as
 //!   [`Color::opacity`], on that scale and with that name.
 
+use kubuno_desktop_gfx as gfx;
 use std::ops::{Deref, DerefMut};
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
@@ -67,7 +68,6 @@ use kubuno_desktop_controls::buttons as replica_buttons;
 use kubuno_desktop_controls::containers::Panel as PanelModel;
 use kubuno_desktop_controls::enums::Size as ControlSize;
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use kubuno_desktop_controls::host::{self, vk};
 
@@ -322,8 +322,8 @@ pub mod m {
 }
 
 /// The same colour at a fraction of its alpha - how this design system dims.
-fn fade(c: D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * alpha, ..c }
+fn fade(c: gfx::Color, alpha: f32) -> gfx::Color {
+    gfx::Color { a: c.a * alpha, ..c }
 }
 
 /// Tailwind's `shadow-lg`: `0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px
@@ -413,9 +413,9 @@ impl Rgb {
     /// Built from the ROUNDED channels, because the web only ever hands CSS a
     /// hex string: what the browser shows is the quantised colour, and this
     /// must show the same one.
-    pub fn to_d2d(self, alpha: f32) -> D2D1_COLOR_F {
+    pub fn to_d2d(self, alpha: f32) -> gfx::Color {
         let (r, g, b) = self.channels();
-        D2D1_COLOR_F {
+        gfx::Color {
             r: r as f32 / 255.0,
             g: g as f32 / 255.0,
             b: b as f32 / 255.0,
@@ -621,7 +621,7 @@ impl Color {
     }
 
     /// The colour a [`Canvas`] paints with, opacity included.
-    pub fn to_d2d(self) -> D2D1_COLOR_F {
+    pub fn to_d2d(self) -> gfx::Color {
         self.rgb.to_d2d((self.opacity.clamp(0.0, 100.0) / 100.0) as f32)
     }
 
@@ -1035,7 +1035,7 @@ impl Gradient {
 ///
 /// `colour_at` receives the strip's own fraction as the web's canvas loop
 /// computes it - `x / n`, the strip's LEFT edge, not its centre.
-fn ramp_x(c: &dyn Canvas, area: Rect, mut colour_at: impl FnMut(f64) -> D2D1_COLOR_F) {
+fn ramp_x(c: &dyn Canvas, area: Rect, mut colour_at: impl FnMut(f64) -> gfx::Color) {
     let w = area.right - area.left;
     if w <= 0.0 {
         return;
@@ -1053,7 +1053,7 @@ fn ramp_x(c: &dyn Canvas, area: Rect, mut colour_at: impl FnMut(f64) -> D2D1_COL
 }
 
 /// Fills `area` with a vertical ramp, one DIP per strip.
-fn ramp_y(c: &dyn Canvas, area: Rect, mut colour_at: impl FnMut(f64) -> D2D1_COLOR_F) {
+fn ramp_y(c: &dyn Canvas, area: Rect, mut colour_at: impl FnMut(f64) -> gfx::Color) {
     let h = area.bottom - area.top;
     if h <= 0.0 {
         return;
@@ -1783,14 +1783,14 @@ fn paint_dot(c: &dyn Canvas, rect: Rect, colour: Color, selected: bool, grow: bo
     };
     swatch_fill(c, rect, radius, colour, alpha);
     let edge = if colour.rgb.channels() == (255, 255, 255) {
-        D2D1_COLOR_F { r: 218.0 / 255.0, g: 220.0 / 255.0, b: 224.0 / 255.0, a: alpha }
+        gfx::Color { r: 218.0 / 255.0, g: 220.0 / 255.0, b: 224.0 / 255.0, a: alpha }
     } else {
-        D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.08 * alpha }
+        gfx::Color { r: 0.0, g: 0.0, b: 0.0, a: 0.08 * alpha }
     };
     c.stroke_rounded(&rect, radius, &edge);
     if selected {
         let ring = rect.inflate(m::SELECT_RING, m::SELECT_RING);
-        let blue = D2D1_COLOR_F { r: 26.0 / 255.0, g: 115.0 / 255.0, b: 232.0 / 255.0, a: alpha };
+        let blue = gfx::Color { r: 26.0 / 255.0, g: 115.0 / 255.0, b: 232.0 / 255.0, a: alpha };
         c.stroke_rounded_w(&ring, radius + m::SELECT_RING, &blue, m::SELECT_RING);
     }
 }
@@ -2744,7 +2744,7 @@ fn paint_gradient(c: &dyn Canvas, bar: Rect, radius: f32, gradient: &Gradient, a
         if chequered {
             chequer(c, bar);
         } else {
-            c.fill_rounded(&bar, 0.0, &D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: alpha });
+            c.fill_rounded(&bar, 0.0, &gfx::Color { r: 1.0, g: 1.0, b: 1.0, a: alpha });
         }
         let g = Graphics::new(c);
         let sorted = gradient.sorted();
@@ -2808,10 +2808,10 @@ fn paint_range(c: &dyn Canvas, track: Rect, fraction: f32, focused: bool, alpha:
     // `0 1px 3px rgba(0,0,0,.35)`, approximated by a soft disc one DIP down.
     let d = 6.0;
     g.fill_ellipse(
-        Brush::solid(D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.18 * alpha }),
+        Brush::solid(gfx::Color { r: 0.0, g: 0.0, b: 0.0, a: 0.18 * alpha }),
         Rect::new(x - d - 1.0, cy - d, x + d + 1.0, cy + d + 2.0),
     );
-    g.fill_ellipse(Brush::solid(D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: alpha }), Rect::new(x - 8.0, cy - 8.0, x + 8.0, cy + 8.0));
+    g.fill_ellipse(Brush::solid(gfx::Color { r: 1.0, g: 1.0, b: 1.0, a: alpha }), Rect::new(x - 8.0, cy - 8.0, x + 8.0, cy + 8.0));
     g.fill_ellipse(Brush::solid(fade(t.accent, alpha)), Rect::new(x - d, cy - d, x + d, cy + d));
     if focused {
         let ring = Rect::new(x - 10.0, cy - 10.0, x + 10.0, cy + 10.0);
@@ -2835,7 +2835,7 @@ impl Widget for GradientPicker {
         let dead = state.disabled;
         let alpha = if dead { DISABLED_ALPHA } else { 1.0 };
         let g = self.layout(bounds);
-        let white = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: alpha };
+        let white = gfx::Color { r: 1.0, g: 1.0, b: 1.0, a: alpha };
 
         // `shadow-2xl p-3`, `background: C.toolbar`, `border: 1px solid C.border`,
         // `borderRadius: 4`.
@@ -2862,7 +2862,7 @@ impl Widget for GradientPicker {
         }
         if self.closable {
             if self.hot == Some(GradientPart::Close) && !dead {
-                canvas.fill_rounded(&g.close, crate::metrics::radius::SM, &D2D1_COLOR_F { a: 0.1, ..white });
+                canvas.fill_rounded(&g.close, crate::metrics::radius::SM, &gfx::Color { a: 0.1, ..white });
             }
             picker::text(canvas, "✕", g.close, pm::TEXT_MD, false, fade(t.text_secondary, alpha), StringAlignment::Center);
             if self.ring_on(GradientPart::Close) {
@@ -3061,7 +3061,7 @@ impl DerefMut for GradientField {
 // (interpolation, insertion, the two-stop floor).
 //
 // The paint bodies are not covered, and cannot be from a `--lib` test: a
-// `Canvas` carries a `TextFormats`, a set of COM `IDWriteTextFormat` objects
+// `Canvas` carries a `TextFormats`, a set of COM `TextFormat` objects
 // built from a DirectWrite factory that a unit test has no way to create. The
 // gallery's `color` page is what exercises those, from a live canvas.
 // ═════════════════════════════════════════════════════════════════════════════

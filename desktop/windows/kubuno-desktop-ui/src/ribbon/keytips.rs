@@ -6,8 +6,8 @@
 //! This module holds the pure parts: automatic assignment (an explicit `KeyTip` wins), conflict
 //! detection (the designer's diagnostic) and the badge painter.
 
+use kubuno_desktop_gfx::TextFormat;
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 /// The letters a label offers, in order: its letters and digits, upper-cased.
 fn candidates(label: &str) -> Vec<char> {
@@ -64,7 +64,7 @@ pub const BADGE_PAD: f32 = 4.0;
 
 /// Paints one KeyTip badge centred on `(cx, cy)`: the inverse of the theme (dark on a light
 /// theme), like a tooltip. `dim` fades a tip that no longer matches what was typed.
-pub fn paint_badge(c: &dyn Canvas, tip: &str, cx: f32, cy: f32, format: &IDWriteTextFormat, dim: bool) {
+pub fn paint_badge(c: &dyn Canvas, tip: &str, cx: f32, cy: f32, format: &TextFormat, dim: bool) {
     let t = c.theme();
     let w = c.measure(tip, format) + BADGE_PAD * 2.0;
     let w = w.max(BADGE_H);

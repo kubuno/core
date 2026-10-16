@@ -52,6 +52,7 @@
 //! design mode (no input, every contextual tab shown, an inline drop-down, « + » glyphs). A ribbon
 //! using none of them renders exactly as before.
 
+use kubuno_desktop_gfx::{Color, TextFormat, WordWrap};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -67,13 +68,6 @@ pub use scaling::{ControlSize, GroupSize, ImageSize, LevelDefinition, ScaleStep,
 use kubuno_drive_desktop_app_controls::{Canvas, Rect, ThemeMode};
 use kubuno_desktop_controls::enums::Size;
 use kubuno_desktop_controls::host::{self, vk, Modifiers};
-use windows::core::HSTRING;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
-};
 
 use crate::display::{place, Placement, Side, Tooltip, TooltipTrigger};
 use crate::editors::{Dropdown, ListKey};
@@ -221,8 +215,8 @@ use metrics as m;
 // ═════════════════════════════════════════════════════════════════════════════
 
 /// `0xRRGGBB` as an opaque colour.
-pub const fn hex(rgb: u32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
+pub const fn hex(rgb: u32) -> Color {
+    Color {
         r: ((rgb >> 16) & 0xff) as f32 / 255.0,
         g: ((rgb >> 8) & 0xff) as f32 / 255.0,
         b: (rgb & 0xff) as f32 / 255.0,
@@ -233,26 +227,25 @@ pub const fn hex(rgb: u32) -> D2D1_COLOR_F {
 /// `OFFICE_TONE`: one tab-strip colour per editor, in the spirit of MS Office.
 /// The colour is ALSO the accent (active tab text, active item tint).
 pub mod tone {
-    use super::hex;
-    use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-    pub const DOCUMENTS: D2D1_COLOR_F = hex(0x1557b0);
-    pub const SPREADSHEET: D2D1_COLOR_F = hex(0x0f7b3f);
-    pub const PRESENTATION: D2D1_COLOR_F = hex(0xb7472a);
-    pub const PROJECTS: D2D1_COLOR_F = hex(0x1e7a6f);
-    pub const DIAGRAMS: D2D1_COLOR_F = hex(0x3b53b5);
-    pub const DATA: D2D1_COLOR_F = hex(0x0e7490);
-    pub const MATHS: D2D1_COLOR_F = hex(0x6a3fa0);
-    pub const WHITEBOARD: D2D1_COLOR_F = hex(0x5b4bd0);
+    use super::{hex, Color};
+    pub const DOCUMENTS: Color = hex(0x1557b0);
+    pub const SPREADSHEET: Color = hex(0x0f7b3f);
+    pub const PRESENTATION: Color = hex(0xb7472a);
+    pub const PROJECTS: Color = hex(0x1e7a6f);
+    pub const DIAGRAMS: Color = hex(0x3b53b5);
+    pub const DATA: Color = hex(0x0e7490);
+    pub const MATHS: Color = hex(0x6a3fa0);
+    pub const WHITEBOARD: Color = hex(0x5b4bd0);
 }
 
 /// WCAG 2 relative luminance of an opaque colour.
-pub fn relative_luminance(c: D2D1_COLOR_F) -> f32 {
+pub fn relative_luminance(c: Color) -> f32 {
     let lin = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
 }
 
 /// WCAG 2 contrast ratio of two colours (1..21).
-pub fn contrast_ratio(a: D2D1_COLOR_F, b: D2D1_COLOR_F) -> f32 {
+pub fn contrast_ratio(a: Color, b: Color) -> f32 {
     let (la, lb) = (relative_luminance(a), relative_luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
@@ -260,7 +253,7 @@ pub fn contrast_ratio(a: D2D1_COLOR_F, b: D2D1_COLOR_F) -> f32 {
 /// A contextual tab group's header chip on the tab strip: its accent with white text, or - when the
 /// accent is too close to the strip (a green group on the green Spreadsheet tone) - a pale tint of
 /// the accent with dark ink, like Office, so the chip stays distinct and its text readable.
-pub fn header_colors(accent: D2D1_COLOR_F, strip: D2D1_COLOR_F) -> (D2D1_COLOR_F, D2D1_COLOR_F) {
+pub fn header_colors(accent: Color, strip: Color) -> (Color, Color) {
     // Distinct from the strip: a different hue or lightness (RGB distance), not only luminance - a
     // green chip on a blue strip has close luminances but reads fine.
     let distance = ((accent.r - strip.r).powi(2) + (accent.g - strip.g).powi(2) + (accent.b - strip.b).powi(2)).sqrt();
@@ -277,19 +270,19 @@ pub fn header_colors(accent: D2D1_COLOR_F, strip: D2D1_COLOR_F) -> (D2D1_COLOR_F
 
 /// lighten: mixes `c` towards white by `f` (0..1), on 8-bit channels like
 /// the web.
-pub fn lighten(c: D2D1_COLOR_F, f: f32) -> D2D1_COLOR_F {
+pub fn lighten(c: Color, f: f32) -> Color {
     let mix = |v: f32| {
         let b = (v * 255.0).round();
         (b + (255.0 - b) * f).round() / 255.0
     };
-    D2D1_COLOR_F { r: mix(c.r), g: mix(c.g), b: mix(c.b), a: c.a }
+    Color { r: mix(c.r), g: mix(c.g), b: mix(c.b), a: c.a }
 }
 
 /// `fileAccentFor`: the « Fichier » tab and Backstage rail colour for an app
 /// accent - a lighter shade that stands out on the dark strip; Documents keeps
 /// the shade the web chose by hand.
-pub fn file_accent_for(accent: D2D1_COLOR_F) -> D2D1_COLOR_F {
-    let same = |a: D2D1_COLOR_F, b: D2D1_COLOR_F| {
+pub fn file_accent_for(accent: Color) -> Color {
+    let same = |a: Color, b: Color| {
         (a.r - b.r).abs() < 0.002 && (a.g - b.g).abs() < 0.002 && (a.b - b.b).abs() < 0.002
     };
     if same(accent, tone::DOCUMENTS) {
@@ -305,14 +298,14 @@ pub fn file_accent_for(accent: D2D1_COLOR_F) -> D2D1_COLOR_F {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RibbonTheme {
     /// The strip colour; `None` = a plain strip.
-    pub tone: Option<D2D1_COLOR_F>,
+    pub tone: Option<Color>,
     /// Active tab text, active item tint.
-    pub accent: D2D1_COLOR_F,
+    pub accent: Color,
 }
 
 impl RibbonTheme {
     /// `officeTheme(color)`: the coloured strip of the Office editors.
-    pub fn office(tone: D2D1_COLOR_F) -> Self {
+    pub fn office(tone: Color) -> Self {
         Self { tone: Some(tone), accent: tone }
     }
 
@@ -322,7 +315,7 @@ impl RibbonTheme {
     }
 
     /// The « Fichier » tab and Backstage rail colour.
-    pub fn file_accent(&self) -> D2D1_COLOR_F {
+    pub fn file_accent(&self) -> Color {
         file_accent_for(self.accent)
     }
 }
@@ -338,25 +331,25 @@ impl Default for RibbonTheme {
 #[derive(Debug, Clone, Copy)]
 struct Colors {
     colored:     bool,
-    bg:          D2D1_COLOR_F,
-    border:      D2D1_COLOR_F,
-    text:        D2D1_COLOR_F,
-    text_dim:    D2D1_COLOR_F,
-    hover:       D2D1_COLOR_F,
-    active_bg:   D2D1_COLOR_F,
-    active_fg:   D2D1_COLOR_F,
-    strip_bg:    D2D1_COLOR_F,
-    strip_text:  D2D1_COLOR_F,
-    strip_hover: D2D1_COLOR_F,
-    file_bg:     D2D1_COLOR_F,
-    accent:      D2D1_COLOR_F,
-    field_bg:    D2D1_COLOR_F,
+    bg:          Color,
+    border:      Color,
+    text:        Color,
+    text_dim:    Color,
+    hover:       Color,
+    active_bg:   Color,
+    active_fg:   Color,
+    strip_bg:    Color,
+    strip_text:  Color,
+    strip_hover: Color,
+    file_bg:     Color,
+    accent:      Color,
+    field_bg:    Color,
 }
 
-const WHITE: D2D1_COLOR_F = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+const WHITE: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
 
-fn alpha(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * a, ..c }
+fn alpha(c: Color, a: f32) -> Color {
+    Color { a: c.a * a, ..c }
 }
 
 impl Colors {
@@ -400,7 +393,7 @@ impl Colors {
     }
 
     /// `disabled:opacity-40`.
-    fn faded(c: D2D1_COLOR_F, disabled: bool) -> D2D1_COLOR_F {
+    fn faded(c: Color, disabled: bool) -> Color {
         if disabled {
             alpha(c, 0.4)
         } else {
@@ -415,81 +408,29 @@ impl Colors {
 
 #[derive(Clone)]
 struct Fonts {
-    item:      IDWriteTextFormat,
-    item_wrap: IDWriteTextFormat,
-    label:     IDWriteTextFormat,
-    tab:       IDWriteTextFormat,
-    tab_file:  IDWriteTextFormat,
-    dot:       IDWriteTextFormat,
-    section:   IDWriteTextFormat,
-    section_b: IDWriteTextFormat,
+    item:      TextFormat,
+    item_wrap: TextFormat,
+    label:     TextFormat,
+    tab:       TextFormat,
+    tab_file:  TextFormat,
+    dot:       TextFormat,
+    section:   TextFormat,
+    section_b: TextFormat,
     /// A contextual group header and a KeyTip badge (10 DIP, semibold).
-    small_b:   IDWriteTextFormat,
+    small_b:   TextFormat,
 }
 
-/// The format cache: the shared factory, the UI family the entries were made
-/// for, and `((size in 1/100 DIP, weight, wraps), format)`.
-type FormatCache = (Option<IDWriteFactory>, String, Vec<((u32, u32, bool), IDWriteTextFormat)>);
-
-thread_local! {
-    static FORMATS: RefCell<FormatCache> =
-        const { RefCell::new((None, String::new(), Vec::new())) };
+/// The UI family the shared body format is set in (a user's font override included).
+fn body_family(c: &dyn Canvas) -> std::sync::Arc<str> {
+    c.formats().body.family.clone()
 }
 
-fn body_family(c: &dyn Canvas) -> String {
-    let f = &c.formats().body;
-    // SAFETY: plain COM getters on a live text format.
-    unsafe {
-        let n = f.GetFontFamilyNameLength() as usize;
-        let mut buf = vec![0u16; n + 1];
-        if f.GetFontFamilyName(&mut buf).is_err() {
-            return String::from("Segoe UI");
-        }
-        String::from_utf16_lossy(&buf[..n])
-    }
-}
-
-/// A text format of the UI family at `size` DIP and `weight`, cached. Falls
-/// back to the closest shared format when DirectWrite refuses.
-fn format(c: &dyn Canvas, size: f32, weight: u32, wrap: bool) -> IDWriteTextFormat {
-    let key = ((size * 100.0).round() as u32, weight, wrap);
-    let family = body_family(c);
-    let made = FORMATS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.1 != family {
-            cache.1 = family.clone();
-            cache.2.clear();
-        }
-        if let Some((_, f)) = cache.2.iter().find(|(k, _)| *k == key) {
-            return Some(f.clone());
-        }
-        if cache.0.is_none() {
-            // SAFETY: creating the shared DirectWrite factory has no preconditions.
-            cache.0 = unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) }.ok();
-        }
-        let factory = cache.0.clone()?;
-        // SAFETY: plain COM calls on a live factory.
-        let f = unsafe {
-            factory
-                .CreateTextFormat(
-                    &HSTRING::from(family.as_str()),
-                    None,
-                    DWRITE_FONT_WEIGHT(weight as i32),
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size,
-                    &HSTRING::from("fr-FR"),
-                )
-                .and_then(|f| {
-                    f.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP })
-                        .map(|_| f)
-                })
-        }
-        .ok()?;
-        cache.2.push((key, f.clone()));
-        Some(f)
-    });
-    made.unwrap_or_else(|| if size >= 14.0 { c.formats().body.clone() } else { c.formats().caption.clone() })
+/// A text format of the UI family at `size` DIP and `weight` (upright, left to right, `fr-FR`, as the
+/// ribbon has always set its labels). A value: the backend caches what it builds from it.
+fn format(c: &dyn Canvas, size: f32, weight: u32, wrap: bool) -> TextFormat {
+    let mut f = TextFormat::new(&body_family(c), size, weight.min(u16::MAX as u32) as u16);
+    f.wrap = if wrap { WordWrap::Wrap } else { WordWrap::NoWrap };
+    f
 }
 
 impl Fonts {
@@ -621,7 +562,7 @@ pub struct RibbonOption {
     /// A Lucide icon name from the shared icon set.
     pub icon:     Option<Icon>,
     /// A gallery cell previewing a colour.
-    pub color:    Option<D2D1_COLOR_F>,
+    pub color:    Option<Color>,
     /// The gallery category it is listed under (its header in the drop-down panel).
     pub category: Option<String>,
 }
@@ -636,7 +577,7 @@ impl RibbonOption {
         self
     }
 
-    pub fn color(mut self, color: D2D1_COLOR_F) -> Self {
+    pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
@@ -736,7 +677,7 @@ pub struct RibbonItem {
     /// A gallery's painter of its items (see [`set_gallery_renderer`]).
     pub cell_render: Option<GalleryCellRenderer>,
     /// A colour picker's current colour (its bar under the icon).
-    pub color:       Option<D2D1_COLOR_F>,
+    pub color:       Option<Color>,
     /// The KeyTip (assigned automatically when `None`).
     pub key_tip:     Option<String>,
     /// Starts a new column (a size definition's `ColumnBreak`).
@@ -831,7 +772,7 @@ impl RibbonItem {
     }
 
     /// A colour picker: the main part applies `color`, the chevron opens the palette.
-    pub fn color_picker(id: impl Into<String>, label: impl Into<String>, icon: impl Into<Icon>, color: Option<D2D1_COLOR_F>) -> Self {
+    pub fn color_picker(id: impl Into<String>, label: impl Into<String>, icon: impl Into<Icon>, color: Option<Color>) -> Self {
         let mut it = Self::new(id, ItemKind::ColorPicker).label(label).icon(icon);
         it.color = color;
         it
@@ -1040,7 +981,7 @@ impl RibbonGroup {
 /// to: consecutive tabs of one group share a coloured header chip naming it (« Outils de tableau »).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Contextual {
-    pub accent: D2D1_COLOR_F,
+    pub accent: Color,
     /// The contextual tab group's id and header.
     pub group:  Option<String>,
     pub header: Option<String>,
@@ -1070,7 +1011,7 @@ impl RibbonTab {
     }
 
     /// A tab of the contextual tab group `group`, whose header chip reads `header`.
-    pub fn contextual_group(mut self, accent: D2D1_COLOR_F, visible: bool, group: impl Into<String>, header: impl Into<String>) -> Self {
+    pub fn contextual_group(mut self, accent: Color, visible: bool, group: impl Into<String>, header: impl Into<String>) -> Self {
         self.contextual = Some(Contextual { accent, group: Some(group.into()), header: Some(header.into()) });
         self.visible = visible;
         self
@@ -1081,7 +1022,7 @@ impl RibbonTab {
         Self { backstage: true, ..Self::new(id, label, Vec::new()) }
     }
 
-    pub fn contextual(mut self, accent: D2D1_COLOR_F, visible: bool) -> Self {
+    pub fn contextual(mut self, accent: Color, visible: bool) -> Self {
         self.contextual = Some(Contextual { accent, group: None, header: None });
         self.visible = visible;
         self
@@ -1805,7 +1746,7 @@ fn paint_item(c: &dyn Canvas, col: &Colors, fonts: &Fonts, it: &RibbonItem, p: &
 /// `LargeButtonContent`: icon on top (32), a label block of two lines always
 /// reserved below it; a menu/split chevron on the second line when the label
 /// fits one, at the end of the second line otherwise.
-fn paint_large(c: &dyn Canvas, col: &Colors, fonts: &Fonts, it: &RibbonItem, r: Rect, fg: D2D1_COLOR_F, dead: bool) {
+fn paint_large(c: &dyn Canvas, col: &Colors, fonts: &Fonts, it: &RibbonItem, r: Rect, fg: Color, dead: bool) {
     let label_bottom = r.bottom - m::GROUP_PAD_Y;
     let label_top = label_bottom - m::LARGE_LABEL_H;
     let icon_area = Rect::new(r.left, r.top + m::GROUP_PAD_Y, r.right, label_top);
@@ -2266,12 +2207,12 @@ pub fn format_number(v: f32) -> String {
 }
 
 /// `#rrggbb` of a colour.
-fn color_hex(c: D2D1_COLOR_F) -> String {
+fn color_hex(c: Color) -> String {
     let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b))
 }
 
-fn same_color(a: D2D1_COLOR_F, b: D2D1_COLOR_F) -> bool {
+fn same_color(a: Color, b: Color) -> bool {
     (a.r - b.r).abs() < 0.003 && (a.g - b.g).abs() < 0.003 && (a.b - b.b).abs() < 0.003
 }
 
@@ -2350,7 +2291,7 @@ impl Ribbon {
     /// The colours a window caption takes to read as one band with the tab strip: the strip's
     /// colour, and of white, the theme's text and near-black, the ink that contrasts most with it
     /// (WCAG relative luminance).
-    pub fn caption_colors(&self, c: &dyn Canvas) -> (D2D1_COLOR_F, D2D1_COLOR_F) {
+    pub fn caption_colors(&self, c: &dyn Canvas) -> (Color, Color) {
         let col = Colors::resolve(c, &self.theme);
         let band = col.strip_bg;
         let ink = [WHITE, c.theme().text_primary, hex(0x1f1f1f)]
@@ -3831,11 +3772,11 @@ struct StripLayout {
     actions:  Vec<Rect>,
     collapse: Option<Rect>,
     /// `(group id, header, rect, accent)` per contextual tab group with a header.
-    headers:  Vec<(String, String, Rect, D2D1_COLOR_F)>,
+    headers:  Vec<(String, String, Rect, Color)>,
     add_tab:  Option<Rect>,
 }
 
-fn dashed_rect(c: &dyn Canvas, r: Rect, color: &D2D1_COLOR_F) {
+fn dashed_rect(c: &dyn Canvas, r: Rect, color: &Color) {
     let (dash, gap) = (4.0, 3.0);
     let mut x = r.left;
     while x < r.right {
@@ -4017,7 +3958,7 @@ fn gallery_panel(it: &RibbonItem, key: Target, anchor: Rect, _texts: &RibbonText
 }
 
 fn color_panel(it: &RibbonItem, key: Target, anchor: Rect, texts: &RibbonTexts) -> Float {
-    let palette: Vec<(String, D2D1_COLOR_F)> = if it.options.is_empty() {
+    let palette: Vec<(String, Color)> = if it.options.is_empty() {
         crate::color::docs_swatches().into_iter().map(|c| {
             let d = c.to_d2d();
             (color_hex(d), d)

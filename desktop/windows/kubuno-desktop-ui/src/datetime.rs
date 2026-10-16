@@ -65,6 +65,7 @@
 //!   « no value » affordance is `ShowCheckBox`, which *is* modelled and *is*
 //!   painted, so the ✕ would be a second, parallel way to say the same thing.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use std::ops::{Deref, DerefMut};
 
 use kubuno_drive_desktop_app_controls::themes::shape::SHADOW_BLACK;
@@ -77,8 +78,6 @@ use kubuno_desktop_controls::datetime::{
 use kubuno_desktop_controls::enums::{CheckState, Size};
 use kubuno_desktop_controls::host::{self, vk, InputEvent, Modifiers};
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 use crate::metrics::{control, height, pill, radius, space, ShadowLayer};
 use crate::{Widget, WidgetState};
@@ -253,8 +252,8 @@ fn physical_pixel(c: &dyn Canvas) -> f32 {
 
 /// The same colour at a fraction of its alpha - how this design system dims
 /// (`opacity-30`, `opacity-60`), for which there is no token.
-fn faded(color: &D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: color.a * alpha, ..*color }
+fn faded(color: &Color, alpha: f32) -> Color {
+    Color { a: color.a * alpha, ..*color }
 }
 
 /// An explicitly-set colour if there is one, else the theme's.
@@ -264,7 +263,7 @@ fn faded(color: &D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
 /// / `ForeColor` means « take the ambient default », never a literal
 /// transparent, and dropping that rule would silently ignore four modelled
 /// properties.
-fn or_theme(opt: Option<D2D1_COLOR_F>, fallback: D2D1_COLOR_F) -> D2D1_COLOR_F {
+fn or_theme(opt: Option<Color>, fallback: Color) -> Color {
     opt.unwrap_or(fallback)
 }
 
@@ -277,7 +276,7 @@ fn or_theme(opt: Option<D2D1_COLOR_F>, fallback: D2D1_COLOR_F) -> D2D1_COLOR_F {
 /// `DayView`, which draws every day at `font-medium` - but the web has no
 /// bolded-dates concept at all, and painting every day medium would leave the
 /// three bold lists nothing to say. Stated here rather than hidden in the paint.
-fn day_formats(c: &dyn Canvas, role: FontRole) -> (&IDWriteTextFormat, &IDWriteTextFormat) {
+fn day_formats(c: &dyn Canvas, role: FontRole) -> (&TextFormat, &TextFormat) {
     let f = c.formats();
     match role {
         FontRole::Caption | FontRole::CaptionStrong => (&f.caption, &f.caption_strong),

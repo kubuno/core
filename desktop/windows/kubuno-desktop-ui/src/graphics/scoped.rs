@@ -80,7 +80,7 @@ impl GraphicsSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graphics::{Color, RectExt};
+    use crate::graphics::Color;
     use kubuno_drive_desktop_app_controls::Rect;
 
     #[test]

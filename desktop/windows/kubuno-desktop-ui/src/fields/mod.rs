@@ -26,6 +26,7 @@
 
 pub mod outlined;
 
+use kubuno_desktop_gfx::Color;
 pub use outlined::{Clipboard, FieldResponse, HostClipboard, KeyOutcome, OutlinedField};
 
 use kubuno_drive_desktop_app_controls::themes::shape::SHADOW_WAFFLE;
@@ -35,7 +36,6 @@ use kubuno_desktop_controls::containers::Panel;
 use kubuno_desktop_controls::enums::Size;
 use kubuno_desktop_controls::host::{vk, Modifiers};
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::metrics::{pill, ShadowLayer};
 use crate::widget::{Widget, WidgetState};
@@ -85,8 +85,8 @@ mod m {
 const SHADOW_SM: [ShadowLayer; 1] = [ShadowLayer { dy: 1.0, blur: 2.0, spread: 0.0, opacity: 0.05 }];
 const SHADOW_BLACK: (f32, f32, f32) = (0.0, 0.0, 0.0);
 
-fn fade(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * a, ..c }
+fn fade(c: Color, a: f32) -> Color {
+    Color { a: c.a * a, ..c }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

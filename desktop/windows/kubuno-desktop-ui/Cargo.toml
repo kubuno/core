@@ -20,6 +20,8 @@ description = "Kubuno's desktop design system, built on the WinForms control rep
 kubuno-desktop-controls    = { path = "../kubuno-desktop-controls" }
 # The painting surface every Kubuno app already draws through.
 kubuno-drive-desktop-app-controls = { path = "../kubuno-drive-desktop-app-controls" }
+# The portable paint vocabulary (Color, TextFormat, Image, ...) every paint signature speaks.
+kubuno-desktop-gfx = { workspace = true }
 windows-numerics   = "0.3"
 # Warnings of the drawing layer (an image that cannot be decoded).
 tracing            = { workspace = true }

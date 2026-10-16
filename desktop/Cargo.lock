@@ -2547,6 +2547,7 @@ dependencies = [
  "accesskit",
  "accesskit_windows",
  "kubuno-desktop-controls",
+ "kubuno-desktop-gfx",
  "kubuno-drive-desktop-app-controls",
  "serde",
  "serde_json",

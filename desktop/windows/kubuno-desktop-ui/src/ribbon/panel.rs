@@ -3,9 +3,8 @@
 //! `MenuDropdown`'s, same grid), section headers and grids of cells (gallery items or colour
 //! swatches) stacked in one floating surface.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 use crate::lists::menu_metrics as mm;
 use crate::metrics::{SHADOW_GREY, SHADOW_MENU};
@@ -19,7 +18,7 @@ pub struct Cell {
     pub label: String,
     pub icon: Option<Icon>,
     /// A colour swatch (or a gallery item previewing a colour).
-    pub color: Option<D2D1_COLOR_F>,
+    pub color: Option<Color>,
     pub selected: bool,
     /// The gallery's own painter of its items' content (`super::GalleryCellPaint`), in place of the label and
     /// icon.
@@ -170,7 +169,7 @@ impl Panel {
     }
 
     /// Paints the panel (shadow, surface, rows) at `bounds`.
-    pub fn paint(&self, c: &dyn Canvas, bounds: Rect, item_font: &IDWriteTextFormat, accent: D2D1_COLOR_F) {
+    pub fn paint(&self, c: &dyn Canvas, bounds: Rect, item_font: &TextFormat, accent: Color) {
         let t = c.theme();
         c.draw_shadow(&bounds, RADIUS, &SHADOW_MENU, SHADOW_GREY);
         c.fill_rounded(&bounds, RADIUS, &t.layer_background);
@@ -187,7 +186,7 @@ impl Panel {
                     c.fill_rounded(&Rect::new(rect.left + mm::SEPARATOR_MARGIN_H, y, rect.right - mm::SEPARATOR_MARGIN_H, y + mm::SEPARATOR_LINE), 0.0, &t.card_stroke);
                 }
                 Row::Entry { label, icon, checked, enabled, .. } => {
-                    let ink = if *enabled { t.text_primary } else { D2D1_COLOR_F { a: t.text_primary.a * mm::DISABLED_ALPHA, ..t.text_primary } };
+                    let ink = if *enabled { t.text_primary } else { Color { a: t.text_primary.a * mm::DISABLED_ALPHA, ..t.text_primary } };
                     if *enabled && self.hot == Some((i, 0)) {
                         c.fill_rounded(&rect, 4.0, &t.row_hover);
                     }
@@ -222,7 +221,7 @@ impl Panel {
 }
 
 /// A gallery cell: a colour, an icon over its label, or its label alone; hot and selected states.
-pub fn paint_cell(c: &dyn Canvas, cell: &Cell, r: Rect, hot: bool, font: &IDWriteTextFormat, accent: D2D1_COLOR_F) {
+pub fn paint_cell(c: &dyn Canvas, cell: &Cell, r: Rect, hot: bool, font: &TextFormat, accent: Color) {
     let t = c.theme();
     if hot {
         c.fill_rounded(&r, 2.0, &t.row_hover);

@@ -1,19 +1,19 @@
 //! [`Image`]: a picture to draw - a file decoded on first use for the surface's device, or a bitmap
 //! the caller already holds.
 
+use kubuno_desktop_gfx as gfx;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use kubuno_drive_desktop_app_controls::Renderer;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 use super::types::SizeF;
 
 #[derive(Clone)]
 enum Source {
     File(Rc<str>),
-    Bitmap(ID2D1Bitmap1),
+    Bitmap(gfx::Image),
 }
 
 /// A picture (`System.Drawing.Image`): cheap to clone, decoded lazily.
@@ -42,7 +42,7 @@ impl PartialEq for Image {
 }
 
 /// Decoded files by (device, path): a device context owns its bitmaps, a new device reloads.
-type Decoded = HashMap<(usize, Rc<str>), Option<ID2D1Bitmap1>>;
+type Decoded = HashMap<(usize, Rc<str>), Option<gfx::Image>>;
 
 thread_local! {
     static DECODED: RefCell<Decoded> = RefCell::new(HashMap::new());
@@ -56,7 +56,7 @@ impl Image {
     }
 
     /// A bitmap already decoded for the surface's device.
-    pub fn from_bitmap(bitmap: ID2D1Bitmap1) -> Self {
+    pub fn from_bitmap(bitmap: gfx::Image) -> Self {
         Self { source: Source::Bitmap(bitmap) }
     }
 
@@ -69,7 +69,7 @@ impl Image {
     }
 
     /// The bitmap for `renderer`'s device, decoding the file on first use.
-    pub fn bitmap(&self, renderer: &Renderer) -> Option<ID2D1Bitmap1> {
+    pub fn bitmap(&self, renderer: &Renderer) -> Option<gfx::Image> {
         match &self.source {
             Source::Bitmap(b) => Some(b.clone()),
             Source::File(path) => {
@@ -93,9 +93,7 @@ impl Image {
 
     /// The size in DIP, once decoded for `renderer` (`Image.Size`).
     pub fn size(&self, renderer: &Renderer) -> Option<SizeF> {
-        let b = self.bitmap(renderer)?;
-        // SAFETY: a plain COM getter on a live bitmap.
-        let s = unsafe { b.GetSize() };
-        Some(SizeF::new(s.width, s.height))
+        let (w, h) = self.bitmap(renderer)?.size_dip();
+        Some(SizeF::new(w, h))
     }
 }

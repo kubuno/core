@@ -51,13 +51,12 @@ pub mod testing;
 pub mod text;
 pub mod types;
 
+use kubuno_desktop_gfx::{TextAlign, TextFormat};
+use kubuno_desktop_gfx as gfx;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect, Renderer, TextFormats, Theme};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_TEXT_ALIGNMENT};
 
 pub use display::{CanvasCall, ClipItem, ClipShape, DisplayList, Op, OpState, Shape};
 pub use image::Image;
@@ -633,7 +632,7 @@ impl<'a> Graphics<'a> {
 }
 
 /// The shared text format of a role.
-pub fn role_format(f: &TextFormats, role: FontRole) -> &IDWriteTextFormat {
+pub fn role_format(f: &TextFormats, role: FontRole) -> &TextFormat {
     match role {
         FontRole::Caption => &f.caption,
         FontRole::CaptionStrong => &f.caption_strong,
@@ -667,68 +666,67 @@ impl Canvas for Graphics<'_> {
         self.dpi_scale()
     }
 
-    fn fill_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F) {
+    fn fill_rounded(&self, rect: &Rect, radius: f32, color: &gfx::Color) {
         self.canvas_call(CanvasCall::FillRounded(*rect, radius, color.into()));
     }
 
-    fn fill_top_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F) {
+    fn fill_top_rounded(&self, rect: &Rect, radius: f32, color: &gfx::Color) {
         self.canvas_call(CanvasCall::FillTopRounded(*rect, radius, color.into()));
     }
 
-    fn fill_triangle(&self, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: &D2D1_COLOR_F) {
+    fn fill_triangle(&self, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: &gfx::Color) {
         self.canvas_call(CanvasCall::FillTriangle(a, b, c, color.into()));
     }
 
-    fn stroke_arc(&self, centre: (f32, f32), radius: f32, start: f32, sweep: f32, width: f32, color: &D2D1_COLOR_F) {
+    fn stroke_arc(&self, centre: (f32, f32), radius: f32, start: f32, sweep: f32, width: f32, color: &gfx::Color) {
         self.canvas_call(CanvasCall::StrokeArc(centre, radius, start, sweep, width, color.into()));
     }
 
-    fn stroke_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F) {
+    fn stroke_rounded(&self, rect: &Rect, radius: f32, color: &gfx::Color) {
         self.canvas_call(CanvasCall::StrokeRounded(*rect, radius, color.into()));
     }
 
-    fn stroke_rounded_w(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F, width: f32) {
+    fn stroke_rounded_w(&self, rect: &Rect, radius: f32, color: &gfx::Color, width: f32) {
         self.canvas_call(CanvasCall::StrokeRoundedW(*rect, radius, color.into(), width));
     }
 
-    fn text(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F, centered: bool) {
+    fn text(&self, text: &str, rect: &Rect, format: &TextFormat, color: &gfx::Color, centered: bool) {
         self.canvas_call(CanvasCall::Text(text.to_string(), *rect, format.clone(), color.into(), centered));
     }
 
-    fn text_aligned(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F, alignment: DWRITE_TEXT_ALIGNMENT) {
+    fn text_aligned(&self, text: &str, rect: &Rect, format: &TextFormat, color: &gfx::Color, alignment: TextAlign) {
         self.canvas_call(CanvasCall::TextAligned(text.to_string(), *rect, format.clone(), color.into(), alignment));
     }
 
-    fn text_ellipsis(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F) {
+    fn text_ellipsis(&self, text: &str, rect: &Rect, format: &TextFormat, color: &gfx::Color) {
         self.canvas_call(CanvasCall::TextEllipsis(text.to_string(), *rect, format.clone(), color.into()));
     }
 
-    fn text_ellipsis_center(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F) {
+    fn text_ellipsis_center(&self, text: &str, rect: &Rect, format: &TextFormat, color: &gfx::Color) {
         self.canvas_call(CanvasCall::TextEllipsisCenter(text.to_string(), *rect, format.clone(), color.into()));
     }
 
-    fn image(&self, bitmap: &ID2D1Bitmap1, rect: &Rect, size: f32) {
+    fn image(&self, bitmap: &gfx::Image, rect: &Rect, size: f32) {
         self.canvas_call(CanvasCall::Image(bitmap.clone(), *rect, size, 1.0));
     }
 
-    fn image_alpha(&self, bitmap: &ID2D1Bitmap1, rect: &Rect, size: f32, alpha: f32) {
+    fn image_alpha(&self, bitmap: &gfx::Image, rect: &Rect, size: f32, alpha: f32) {
         self.canvas_call(CanvasCall::Image(bitmap.clone(), *rect, size, alpha));
     }
 
-    fn vector_icon(&self, name: &'static str, rect: &Rect, size: f32, color: &D2D1_COLOR_F) {
+    fn vector_icon(&self, name: &'static str, rect: &Rect, size: f32, color: &gfx::Color) {
         self.canvas_call(CanvasCall::VectorIcon(name, *rect, size, color.into()));
     }
 
-    fn vector_icon_layered(&self, name: &'static str, rect: &Rect, size: f32, fg: &D2D1_COLOR_F, accent: &D2D1_COLOR_F) {
+    fn vector_icon_layered(&self, name: &'static str, rect: &Rect, size: f32, fg: &gfx::Color, accent: &gfx::Color) {
         self.canvas_call(CanvasCall::VectorIconLayered(name, *rect, size, fg.into(), accent.into()));
     }
 
-    fn measure(&self, text: &str, format: &IDWriteTextFormat) -> f32 {
+    fn measure(&self, text: &str, format: &TextFormat) -> f32 {
         match self.canvas {
             Some(c) => c.measure(text, format),
             None => {
-                // SAFETY: a plain COM getter on a live text format.
-                let size = unsafe { format.GetFontSize() };
+                let size = format.size;
                 text.chars().count() as f32 * size * 0.55
             }
         }
@@ -782,11 +780,11 @@ impl Canvas for Graphics<'_> {
         self.canvas.and_then(|c| c.end_extent())
     }
 
-    fn current_bg(&self) -> D2D1_COLOR_F {
+    fn current_bg(&self) -> gfx::Color {
         self.canvas.map_or_else(|| self.theme().window_background, |c| c.current_bg())
     }
 
-    fn push_bg(&self, colour: D2D1_COLOR_F) {
+    fn push_bg(&self, colour: gfx::Color) {
         self.canvas_call(CanvasCall::PushBg(colour.into()));
     }
 

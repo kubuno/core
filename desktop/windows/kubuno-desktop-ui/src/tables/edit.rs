@@ -23,9 +23,9 @@
 //! | Escape | [`CellAction::CancelRowEdit`] | [`CellAction::CancelEdit`] |
 //! | a click elsewhere, the focus leaving | - | [`CellAction::Commit`] (the caller commits, then moves) |
 
+use kubuno_desktop_gfx::Color;
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
 use kubuno_desktop_controls::host::{self, vk, InputEvent, Modifiers};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use super::{flags, grid, has_flag, DataTable, Mode};
 use crate::metrics::radius;
@@ -390,7 +390,7 @@ impl DataTable {
 
     pub(super) fn paint_error_glyph(c: &dyn Canvas, cell: Rect) {
         let r = Self::error_glyph_rect(cell);
-        let white = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+        let white = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
         c.fill_rounded(&r, ERROR_GLYPH / 2.0, &c.theme().danger);
         let mid = (r.left + r.right) / 2.0;
         c.fill_rounded(&Rect::new(mid - 1.0, r.top + 3.5, mid + 1.0, r.top + 10.0), 0.0, &white);

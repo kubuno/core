@@ -3,8 +3,9 @@
 //! formats, axis-aligned rectangle clips only. Good enough to see what is drawn; the host's own
 //! surface always lends its renderer.
 
+use kubuno_desktop_gfx::TextAlign;
+use kubuno_desktop_gfx as gfx;
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
-use windows::Win32::Graphics::DirectWrite::{DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING};
 
 use super::display::{ClipShape, Op, Shape};
 use super::paint::PenAlignment;
@@ -49,9 +50,9 @@ pub fn execute(c: &dyn Canvas, op: &Op) {
                     f,
                     &color,
                     match a {
-                        StringAlignment::Near => DWRITE_TEXT_ALIGNMENT_LEADING,
-                        StringAlignment::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-                        StringAlignment::Far => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        StringAlignment::Near => TextAlign::Leading,
+                        StringAlignment::Center => TextAlign::Center,
+                        StringAlignment::Far => TextAlign::Trailing,
                     },
                 ),
             }
@@ -123,7 +124,7 @@ fn stroke(c: &dyn Canvas, shape: &Shape, color: Color, width: f32, inset: f32, m
 }
 
 /// A line as fills: a rectangle when axis-aligned, else a row of small squares.
-fn line(c: &dyn Canvas, a: PointF, b: PointF, width: f32, col: &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F) {
+fn line(c: &dyn Canvas, a: PointF, b: PointF, width: f32, col: &gfx::Color) {
     let h = (width / 2.0).max(0.5);
     if (a.y - b.y).abs() < 1e-3 {
         return c.fill_rounded(&Rect::new(a.x.min(b.x), a.y - h, a.x.max(b.x), a.y + h), 0.0, col);

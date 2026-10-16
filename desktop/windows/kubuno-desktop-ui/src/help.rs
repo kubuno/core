@@ -47,6 +47,7 @@
 //! Space, as any `<button>` does, and takes the focus back when the bubble
 //! closes.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use std::ops::{Deref, DerefMut};
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
@@ -55,8 +56,6 @@ use kubuno_desktop_controls::enums::Size;
 use kubuno_desktop_controls::host::{vk, Modifiers};
 use kubuno_desktop_controls::labels as kc;
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 use crate::buttons::circular_hit;
 use crate::display::Side;
@@ -513,13 +512,13 @@ impl Widget for HelpBubble {
 }
 
 /// A button's width: its label plus `px-2` either side.
-fn button_width(canvas: &dyn Canvas, label: &str, fmt: &IDWriteTextFormat) -> f32 {
+fn button_width(canvas: &dyn Canvas, label: &str, fmt: &TextFormat) -> f32 {
     canvas.measure(label, fmt).ceil() + 2.0 * BUTTON_PAD_X
 }
 
 /// Wraps `text` at `width`, keeping its explicit line breaks: each paragraph
 /// wraps on its own and an empty one keeps its blank line.
-fn wrap_paragraphs(text: &str, width: f32, canvas: &dyn Canvas, fmt: &IDWriteTextFormat) -> Vec<String> {
+fn wrap_paragraphs(text: &str, width: f32, canvas: &dyn Canvas, fmt: &TextFormat) -> Vec<String> {
     let mut out = Vec::new();
     for paragraph in text.split('\n') {
         let lines = wrap_lines(paragraph, width, |s| canvas.measure(s, fmt));
@@ -566,7 +565,7 @@ fn arrow_box(p: &HelpPlacement) -> Rect {
 /// The tip: one anti-aliased triangle, right-angled like the corner of the web's
 /// turned square. `LIP` pushes its base a hair into the bubble so the two
 /// same-colour fills overlap and leave no seam.
-fn paint_arrow(canvas: &dyn Canvas, p: &HelpPlacement, fill: &D2D1_COLOR_F) {
+fn paint_arrow(canvas: &dyn Canvas, p: &HelpPlacement, fill: &Color) {
     const LIP: f32 = 0.75;
     let ((bx, by), apex) = arrow_points(p);
     let h = ARROW;
@@ -579,8 +578,8 @@ fn paint_arrow(canvas: &dyn Canvas, p: &HelpPlacement, fill: &D2D1_COLOR_F) {
     canvas.fill_triangle(a, b, apex, fill);
 }
 
-fn fade(c: D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * alpha, ..c }
+fn fade(c: Color, alpha: f32) -> Color {
+    Color { a: c.a * alpha, ..c }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

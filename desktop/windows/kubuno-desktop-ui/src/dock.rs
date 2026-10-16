@@ -51,17 +51,13 @@
 //! * A panel may carry an icon and may be declared non-closable - what the
 //!   designable `<DockPanel>` offers.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect, Theme};
 use kubuno_desktop_controls::host::{self, access, vk, Cursor, Frame, InputEvent, Modifiers};
 use serde::{Deserialize, Serialize};
-use windows::core::HSTRING;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_WORD_WRAPPING_NO_WRAP,
-};
+
 
 use crate::lists::{self, Menu, MenuEntry, MenuKey, MenuOutcome};
 use kubuno_desktop_controls::toolstrip::StripItem;
@@ -536,8 +532,8 @@ pub fn reconcile(layout: &DockLayout, known: &[&str]) -> DockLayout {
 // ═════════════════════════════════════════════════════════════════════════════
 
 /// `0xRRGGBB` as an opaque colour.
-pub const fn hex(rgb: u32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
+pub const fn hex(rgb: u32) -> Color {
+    Color {
         r: ((rgb >> 16) & 0xff) as f32 / 255.0,
         g: ((rgb >> 8) & 0xff) as f32 / 255.0,
         b: (rgb & 0xff) as f32 / 255.0,
@@ -545,34 +541,34 @@ pub const fn hex(rgb: u32) -> D2D1_COLOR_F {
     }
 }
 
-const fn rgba(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
+const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
+    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
 }
 
 /// `color-mix(in srgb, a p, b)`.
-pub fn mix(a: D2D1_COLOR_F, b: D2D1_COLOR_F, p: f32) -> D2D1_COLOR_F {
+pub fn mix(a: Color, b: Color, p: f32) -> Color {
     let q = 1.0 - p;
-    D2D1_COLOR_F { r: a.r * p + b.r * q, g: a.g * p + b.g * q, b: a.b * p + b.b * q, a: a.a * p + b.a * q }
+    Color { r: a.r * p + b.r * q, g: a.g * p + b.g * q, b: a.b * p + b.b * q, a: a.a * p + b.a * q }
 }
 
 /// `DockTheme`: the base tokens, plus the optional Direction-A ones (derived
 /// from the base when absent, exactly as the web derives them).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DockTheme {
-    pub panel: D2D1_COLOR_F,
-    pub header: D2D1_COLOR_F,
-    pub border: D2D1_COLOR_F,
-    pub text: D2D1_COLOR_F,
-    pub text_dim: D2D1_COLOR_F,
-    pub accent: D2D1_COLOR_F,
+    pub panel: Color,
+    pub header: Color,
+    pub border: Color,
+    pub text: Color,
+    pub text_dim: Color,
+    pub accent: Color,
     /// Neutral behind the panel cards and gutters (`color-mix(border 45%, panel)`).
-    pub ground: Option<D2D1_COLOR_F>,
+    pub ground: Option<Color>,
     /// Panel-card corner radius.
     pub radius: Option<f32>,
     /// Gutter between blocks (locked to 12 by the design).
     pub gap: Option<f32>,
     /// Active-tab pill (`color-mix(accent 12%, panel)`).
-    pub tab_active_bg: Option<D2D1_COLOR_F>,
+    pub tab_active_bg: Option<Color>,
 }
 
 impl DockTheme {
@@ -649,16 +645,16 @@ impl DockTheme {
 /// The resolved colours of one frame.
 #[derive(Debug, Clone, Copy)]
 struct Colors {
-    panel: D2D1_COLOR_F,
-    border: D2D1_COLOR_F,
-    text_dim: D2D1_COLOR_F,
-    accent: D2D1_COLOR_F,
-    ground: D2D1_COLOR_F,
-    tab_active_bg: D2D1_COLOR_F,
-    float_strip: D2D1_COLOR_F,
-    grip_line: D2D1_COLOR_F,
-    grip_border: D2D1_COLOR_F,
-    hover: D2D1_COLOR_F,
+    panel: Color,
+    border: Color,
+    text_dim: Color,
+    accent: Color,
+    ground: Color,
+    tab_active_bg: Color,
+    float_strip: Color,
+    grip_line: Color,
+    grip_border: Color,
+    hover: Color,
     radius: f32,
     gap: f32,
 }
@@ -683,79 +679,27 @@ const GUIDE_SHADOW: [ShadowLayer; 2] = [
 
 /// The guides and the ghost are NOT themed on the web (fixed colours).
 mod fixed {
-    use super::{hex, rgba, D2D1_COLOR_F};
-    pub const GHOST_FILL: D2D1_COLOR_F = rgba(90, 160, 255, 0.22);
-    pub const GHOST_BORDER: D2D1_COLOR_F = rgba(90, 160, 255, 0.95);
-    pub const GUIDE_BG: D2D1_COLOR_F = rgba(255, 255, 255, 0.96);
-    pub const GUIDE_ACTIVE: D2D1_COLOR_F = hex(0x1a73e8);
-    pub const GUIDE_INK: D2D1_COLOR_F = hex(0x5f6368);
-    pub const GUIDE_BORDER: D2D1_COLOR_F = hex(0xbdc1c6);
-    pub const WHITE: D2D1_COLOR_F = hex(0xffffff);
+    use super::{hex, rgba, Color};
+    pub const GHOST_FILL: Color = rgba(90, 160, 255, 0.22);
+    pub const GHOST_BORDER: Color = rgba(90, 160, 255, 0.95);
+    pub const GUIDE_BG: Color = rgba(255, 255, 255, 0.96);
+    pub const GUIDE_ACTIVE: Color = hex(0x1a73e8);
+    pub const GUIDE_INK: Color = hex(0x5f6368);
+    pub const GUIDE_BORDER: Color = hex(0xbdc1c6);
+    pub const WHITE: Color = hex(0xffffff);
     /// `viewportBg = '#141414'`, the web's default.
-    pub const VIEWPORT: D2D1_COLOR_F = hex(0x141414);
+    pub const VIEWPORT: Color = hex(0x141414);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
 // Text formats
 // ═════════════════════════════════════════════════════════════════════════════
 
-type FormatCache = (Option<IDWriteFactory>, String, Vec<((u32, u32), IDWriteTextFormat)>);
-
-thread_local! {
-    static FORMATS: std::cell::RefCell<FormatCache> = const { std::cell::RefCell::new((None, String::new(), Vec::new())) };
-}
-
-fn body_family(c: &dyn Canvas) -> String {
-    let f = &c.formats().body;
-    // SAFETY: plain COM getters on a live text format.
-    unsafe {
-        let n = f.GetFontFamilyNameLength() as usize;
-        let mut buf = vec![0u16; n + 1];
-        if f.GetFontFamilyName(&mut buf).is_err() {
-            return String::from("Segoe UI");
-        }
-        String::from_utf16_lossy(&buf[..n])
-    }
-}
-
-/// A one-line text format of the UI family at `size` DIP and `weight`,
-/// cached; falls back to a shared format when DirectWrite refuses.
-pub(crate) fn ui_format(c: &dyn Canvas, size: f32, weight: u32) -> IDWriteTextFormat {
-    let key = ((size * 100.0).round() as u32, weight);
-    let family = body_family(c);
-    let made = FORMATS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.1 != family {
-            cache.1 = family.clone();
-            cache.2.clear();
-        }
-        if let Some((_, f)) = cache.2.iter().find(|(k, _)| *k == key) {
-            return Some(f.clone());
-        }
-        if cache.0.is_none() {
-            // SAFETY: creating the shared DirectWrite factory has no preconditions.
-            cache.0 = unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) }.ok();
-        }
-        let factory = cache.0.clone()?;
-        // SAFETY: plain COM calls on a live factory.
-        let f = unsafe {
-            factory
-                .CreateTextFormat(
-                    &HSTRING::from(family.as_str()),
-                    None,
-                    DWRITE_FONT_WEIGHT(weight as i32),
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size,
-                    &HSTRING::from("fr-FR"),
-                )
-                .and_then(|f| f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).map(|_| f))
-        }
-        .ok()?;
-        cache.2.push((key, f.clone()));
-        Some(f)
-    });
-    made.unwrap_or_else(|| if size >= 14.0 { c.formats().body.clone() } else { c.formats().caption.clone() })
+/// A one-line text format of the UI family (the shared body format's, a user's font override
+/// included) at `size` DIP and `weight`: upright, left to right, `fr-FR`, as the dock has always set
+/// its labels. A value: the backend caches what it builds from it.
+pub(crate) fn ui_format(c: &dyn Canvas, size: f32, weight: u32) -> TextFormat {
+    TextFormat::new(&c.formats().body.family, size, weight.min(u16::MAX as u32) as u16)
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -986,7 +930,7 @@ pub struct DockArea {
     /// `None` follows the app's theme ([`DockTheme::from_theme`]).
     pub theme: Option<DockTheme>,
     /// `viewportBg` (`#141414` when `None`, the web's default).
-    pub viewport_bg: Option<D2D1_COLOR_F>,
+    pub viewport_bg: Option<Color>,
     /// `hidden`: the viewport alone, full size (the panels are kept).
     pub hidden: bool,
     /// `moveTitle`: the tabs' tooltip (reserved; the desktop shows none yet).
@@ -1063,7 +1007,7 @@ impl DockArea {
     }
 
     /// Builder: the viewport's background.
-    pub fn with_viewport_bg(mut self, bg: D2D1_COLOR_F) -> Self {
+    pub fn with_viewport_bg(mut self, bg: Color) -> Self {
         self.viewport_bg = Some(bg);
         self
     }
@@ -2193,7 +2137,7 @@ impl DockArea {
                     if close_hot {
                         c.fill_rounded(&cr, m::CLOSE_BTN / 2.0, &col.hover);
                     }
-                    let ink = D2D1_COLOR_F { a: fg.a * alpha, ..fg };
+                    let ink = Color { a: fg.a * alpha, ..fg };
                     c.vector_icon("X", &cr, m::CLOSE_ICON, &ink);
                 }
             }
@@ -2214,7 +2158,7 @@ impl DockArea {
                 if is_hot {
                     c.fill_rounded(&rect, m::CAPTION_BTN / 2.0, &col.hover);
                 }
-                let ink = D2D1_COLOR_F { a: col.text_dim.a * if is_hot { 1.0 } else { 0.7 }, ..col.text_dim };
+                let ink = Color { a: col.text_dim.a * if is_hot { 1.0 } else { 0.7 }, ..col.text_dim };
                 match which {
                     0 => c.vector_icon(if rolled.0 { "ChevronDown" } else { "ChevronUp" }, &rect, 14.0, &ink),
                     _ => c.vector_icon(if rolled.1 { "Copy" } else { "Square" }, &rect, 12.0, &ink),

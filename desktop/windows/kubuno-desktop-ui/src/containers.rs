@@ -63,6 +63,7 @@
 //! incremental rule would not (the second call would move an anchored child a
 //! second time). See `layout_children_is_idempotent` in the tests below.
 
+use kubuno_desktop_gfx::Color;
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
@@ -78,7 +79,6 @@ use kubuno_desktop_controls::layout_panels::{
 };
 use kubuno_desktop_controls::host::{self, vk, Cursor, Modifiers};
 use kubuno_desktop_controls::{containers as kc, layout_panels as kl, Control};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::metrics::{control, pill, radius, space, ShadowLayer, SHADOW_GREY, SHADOW_MENU};
 use crate::range::{ScrollBar, ScrollPart};
@@ -190,7 +190,7 @@ enum ClipKind {
 }
 
 impl<'a> Scope<'a> {
-    fn new(canvas: &'a dyn Canvas, bg: Option<D2D1_COLOR_F>, clip: ClipKind) -> Self {
+    fn new(canvas: &'a dyn Canvas, bg: Option<Color>, clip: ClipKind) -> Self {
         if let Some(colour) = bg {
             canvas.push_bg(colour);
         }
@@ -198,7 +198,7 @@ impl<'a> Scope<'a> {
     }
 
     /// A scope that only announces `colour` as the parent surface.
-    pub fn bg(canvas: &'a dyn Canvas, colour: D2D1_COLOR_F) -> Self {
+    pub fn bg(canvas: &'a dyn Canvas, colour: Color) -> Self {
         Self::new(canvas, Some(colour), ClipKind::None)
     }
 }
@@ -222,7 +222,7 @@ impl Drop for Scope<'_> {
 
 /// Runs `f` with `colour` announced as the parent surface - the closure form of
 /// [`Scope::bg`].
-pub fn with_bg<R>(canvas: &dyn Canvas, colour: D2D1_COLOR_F, f: impl FnOnce() -> R) -> R {
+pub fn with_bg<R>(canvas: &dyn Canvas, colour: Color, f: impl FnOnce() -> R) -> R {
     let _scope = Scope::bg(canvas, colour);
     f()
 }
@@ -254,8 +254,8 @@ fn inner_radius(r: f32, d: f32) -> f32 {
 
 /// `c` at `alpha` × its own opacity - a token tinted the way Tailwind's `/40`
 /// suffix does.
-fn with_alpha(c: D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * alpha, ..c }
+fn with_alpha(c: Color, alpha: f32) -> Color {
+    Color { a: c.a * alpha, ..c }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -328,7 +328,7 @@ impl Surface {
         }
     }
 
-    pub(crate) fn fill(self, c: &dyn Canvas) -> Option<D2D1_COLOR_F> {
+    pub(crate) fn fill(self, c: &dyn Canvas) -> Option<Color> {
         let t = c.theme();
         match self {
             Surface::None => None,
@@ -340,7 +340,7 @@ impl Surface {
     /// The colour this surface fills with - what a control landing on it must
     /// read as `current_bg()`. `None` for [`Surface::None`], which is
     /// transparent (the web's default).
-    pub fn ground(self, c: &dyn Canvas) -> Option<D2D1_COLOR_F> {
+    pub fn ground(self, c: &dyn Canvas) -> Option<Color> {
         self.fill(c)
     }
 
@@ -349,7 +349,7 @@ impl Surface {
         !matches!(self, Surface::None | Surface::Well)
     }
 
-    fn stroke(self, c: &dyn Canvas) -> Option<D2D1_COLOR_F> {
+    fn stroke(self, c: &dyn Canvas) -> Option<Color> {
         self.is_stroked().then(|| c.theme().card_stroke)
     }
 

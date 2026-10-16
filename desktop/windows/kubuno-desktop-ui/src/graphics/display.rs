@@ -3,10 +3,11 @@
 //! for tests (what was drawn, in which state) and for a control's paint buffer (replayed while the
 //! control is valid, instead of painting it again).
 
+use kubuno_desktop_gfx::{TextAlign, TextFormat};
+use kubuno_desktop_gfx as gfx;
 use std::rc::Rc;
 
 use kubuno_drive_desktop_app_controls::Rect;
-use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_TEXT_ALIGNMENT};
 
 use super::image::Image;
 use super::paint::{Brush, Pen};
@@ -126,11 +127,11 @@ pub enum CanvasCall {
     StrokeArc((f32, f32), f32, f32, f32, f32, Color),
     StrokeRounded(Rect, f32, Color),
     StrokeRoundedW(Rect, f32, Color, f32),
-    Text(String, Rect, IDWriteTextFormat, Color, bool),
-    TextAligned(String, Rect, IDWriteTextFormat, Color, DWRITE_TEXT_ALIGNMENT),
-    TextEllipsis(String, Rect, IDWriteTextFormat, Color),
-    TextEllipsisCenter(String, Rect, IDWriteTextFormat, Color),
-    Image(windows::Win32::Graphics::Direct2D::ID2D1Bitmap1, Rect, f32, f32),
+    Text(String, Rect, TextFormat, Color, bool),
+    TextAligned(String, Rect, TextFormat, Color, TextAlign),
+    TextEllipsis(String, Rect, TextFormat, Color),
+    TextEllipsisCenter(String, Rect, TextFormat, Color),
+    Image(gfx::Image, Rect, f32, f32),
     VectorIcon(&'static str, Rect, f32, Color),
     VectorIconLayered(&'static str, Rect, f32, Color, Color),
     CardShadow(Rect, f32),

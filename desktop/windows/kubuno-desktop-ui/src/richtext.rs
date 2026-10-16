@@ -45,6 +45,7 @@
 //!   inserted like typing. The composition string itself is not exposed by the
 //!   host, so it is not drawn inline.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
 
@@ -53,14 +54,8 @@ use kubuno_desktop_controls::enums::Size;
 use kubuno_desktop_controls::host::{self, vk, Cursor, InputEvent, Modifiers};
 use kubuno_desktop_controls::text::RichTextBox as RichTextModel;
 use kubuno_desktop_controls::Control;
-use windows::core::HSTRING;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_WORD_WRAPPING_NO_WRAP,
-};
+
+use kubuno_desktop_gfx::{weight as gfx_weight, FontStyle};
 
 use crate::editors::{rich_metrics, RichTextCommand, RichTextToolbar};
 use crate::metrics::{height, radius, space, text};
@@ -1222,34 +1217,8 @@ struct FontKey {
     mono: bool,
 }
 
-struct FormatCache {
-    factory: Option<IDWriteFactory>,
-    family: String,
-    entries: Vec<(FontKey, IDWriteTextFormat)>,
-}
-
-thread_local! {
-    static FORMATS: RefCell<FormatCache> =
-        const { RefCell::new(FormatCache { factory: None, family: String::new(), entries: Vec::new() }) };
-}
-
 /// The web's `font-mono` stack resolves to Consolas on Windows.
 const MONO_FAMILY: &str = "Consolas";
-
-/// The family `formats().body` was built with (the user's font override when
-/// there is one).
-fn body_family(c: &dyn Canvas) -> String {
-    let f = &c.formats().body;
-    // SAFETY: plain COM getters on a live text format.
-    unsafe {
-        let n = f.GetFontFamilyNameLength() as usize;
-        let mut buf = vec![0u16; n + 1];
-        if f.GetFontFamilyName(&mut buf).is_err() {
-            return String::from("Segoe UI");
-        }
-        String::from_utf16_lossy(&buf[..n])
-    }
-}
 
 fn block_size(kind: BlockKind) -> f32 {
     match kind {
@@ -1268,81 +1237,31 @@ fn line_height(kind: BlockKind) -> f32 {
 }
 
 fn font_key(kind: BlockKind, marks: &Marks) -> FontKey {
-    let weight: DWRITE_FONT_WEIGHT = if marks.bold {
-        DWRITE_FONT_WEIGHT_BOLD
+    let weight = if marks.bold {
+        gfx_weight::BOLD
     } else if kind.is_heading() {
-        DWRITE_FONT_WEIGHT_SEMI_BOLD
+        gfx_weight::SEMI_BOLD
     } else {
-        DWRITE_FONT_WEIGHT_NORMAL
+        gfx_weight::NORMAL
     };
     FontKey {
         size_centi: (block_size(kind) * 100.0).round() as u32,
-        weight: weight.0,
+        weight: weight as i32,
         italic: marks.italic,
         mono: marks.code,
     }
 }
 
-/// The shared format closest to `key` - used when DirectWrite cannot build a
-/// derived one (it never fails on a real machine; this keeps text visible if
-/// it does).
-fn fallback_format(c: &dyn Canvas, key: FontKey) -> IDWriteTextFormat {
-    let f = c.formats();
-    let size = key.size_centi as f32 / 100.0;
-    if size >= text::TITLE {
-        f.title.clone()
-    } else if size >= text::HEADING {
-        f.heading_strong.clone()
-    } else if key.weight > DWRITE_FONT_WEIGHT_NORMAL.0 {
-        f.body_strong.clone()
-    } else {
-        f.body.clone()
+/// The text format of a run: the UI family (the shared body format's, a user's font override
+/// included) or the monospace one, at the key's size, weight and slant, one line, `fr-FR`. A value:
+/// the backend caches what it builds from it.
+fn format_for(c: &dyn Canvas, key: FontKey) -> TextFormat {
+    let family = if key.mono { std::sync::Arc::from(MONO_FAMILY) } else { c.formats().body.family.clone() };
+    let mut f = TextFormat::new(&family, key.size_centi as f32 / 100.0, key.weight.clamp(0, u16::MAX as i32) as u16);
+    if key.italic {
+        f.style = FontStyle::Italic;
     }
-}
-
-fn format_for(c: &dyn Canvas, key: FontKey) -> IDWriteTextFormat {
-    FORMATS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let family = body_family(c);
-        if cache.family != family {
-            cache.family = family;
-            cache.entries.clear();
-        }
-        if let Some((_, f)) = cache.entries.iter().find(|(k, _)| *k == key) {
-            return f.clone();
-        }
-        if cache.factory.is_none() {
-            // SAFETY: creating the shared DirectWrite factory has no
-            // preconditions.
-            cache.factory = unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) }.ok();
-        }
-        let Some(factory) = cache.factory.clone() else {
-            return fallback_format(c, key);
-        };
-        let family = if key.mono { MONO_FAMILY.to_string() } else { cache.family.clone() };
-        let style = if key.italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL };
-        // SAFETY: plain COM calls on a live factory.
-        let made = unsafe {
-            factory
-                .CreateTextFormat(
-                    &HSTRING::from(family.as_str()),
-                    None,
-                    DWRITE_FONT_WEIGHT(key.weight),
-                    style,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    key.size_centi as f32 / 100.0,
-                    &HSTRING::from("fr-FR"),
-                )
-                .and_then(|f| f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).map(|_| f))
-        };
-        match made {
-            Ok(f) => {
-                cache.entries.push((key, f.clone()));
-                f
-            }
-            Err(_) => fallback_format(c, key),
-        }
-    })
+    f
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -1763,8 +1682,8 @@ impl Default for RichTextBox {
 }
 
 /// `colour` at `DISABLED_ALPHA` of its alpha - `opacity-60`.
-fn faded(colour: &D2D1_COLOR_F) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: colour.a * m::DISABLED_ALPHA, ..*colour }
+fn faded(colour: &Color) -> Color {
+    Color { a: colour.a * m::DISABLED_ALPHA, ..*colour }
 }
 
 impl RichTextBox {

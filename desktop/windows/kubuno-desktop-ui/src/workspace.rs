@@ -29,10 +29,10 @@
 //! window has its own caption, and the shell only reports a click on the
 //! search button ([`WorkspaceRun::search`]).
 
+use kubuno_desktop_gfx::Color;
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
 use kubuno_desktop_controls::host::{self, vk, Cursor, Frame, InputEvent, Modifiers};
 use kubuno_desktop_controls::toolstrip::StripItem;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::dock::{hex, ui_format};
 use crate::lists::{self, Menu, MenuEntry, MenuKey, MenuOutcome};
@@ -46,26 +46,26 @@ use crate::{Widget, WidgetState};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorkspaceTheme {
     /// Body / canvas ground.
-    pub bg: D2D1_COLOR_F,
+    pub bg: Color,
     /// Panels (the dock), menus.
-    pub panel: D2D1_COLOR_F,
+    pub panel: Color,
     /// Tool rail, panel headers.
-    pub toolbar: D2D1_COLOR_F,
+    pub toolbar: Color,
     /// Menu bar + options bar.
-    pub header: D2D1_COLOR_F,
+    pub header: Color,
     /// Active tab / hover.
-    pub active: D2D1_COLOR_F,
-    pub border: D2D1_COLOR_F,
-    pub accent: D2D1_COLOR_F,
-    pub text: D2D1_COLOR_F,
-    pub text_dim: D2D1_COLOR_F,
+    pub active: Color,
+    pub border: Color,
+    pub accent: Color,
+    pub text: Color,
+    pub text_dim: Color,
     /// Title bar (`'#111'` when absent).
-    pub topbar_bg: Option<D2D1_COLOR_F>,
+    pub topbar_bg: Option<Color>,
     /// A COLOURED topbar: its text and icons take this colour, hovers are
     /// translucent white (the Office « coloured ribbon » look).
-    pub topbar_text: Option<D2D1_COLOR_F>,
+    pub topbar_text: Option<Color>,
     /// Status bar (`'#111'` when absent).
-    pub status_bg: Option<D2D1_COLOR_F>,
+    pub status_bg: Option<Color>,
     /// Dark topbar / menus (PaintSharp) or light (Documents).
     pub dark: bool,
 }
@@ -125,11 +125,11 @@ impl WorkspaceTheme {
     }
 }
 
-const fn rgba(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
+const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
+    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
 }
 
-fn fill(c: &dyn Canvas, r: Rect, colour: D2D1_COLOR_F) {
+fn fill(c: &dyn Canvas, r: Rect, colour: Color) {
     c.fill_rounded(&r, 0.0, &colour);
 }
 

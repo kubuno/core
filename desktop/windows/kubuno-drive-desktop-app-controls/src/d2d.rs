@@ -125,7 +125,7 @@ impl<'a> D2dCanvas<'a> {
         for scope in scopes.iter_mut() {
             let mut v = r;
             for c in clips.iter().skip(scope.clip_depth) {
-                v = v.intersect(c);
+                v = v.intersection(c);
             }
             if v.is_empty() {
                 continue;

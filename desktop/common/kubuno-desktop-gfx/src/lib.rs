@@ -141,8 +141,10 @@ impl Rect {
         Rect::new(self.left - dx, self.top - dy, self.right + dx, self.bottom + dy)
     }
 
-    /// The overlap of two rects (possibly empty: right <= left or bottom <= top).
-    pub fn intersect(&self, other: &Rect) -> Rect {
+    /// The overlap of two rects (possibly empty: right <= left or bottom <= top). Named apart from
+    /// the `RectExt::intersect` of `kubuno-desktop-ui` (which answers `None` when they do not
+    /// overlap): an inherent method of the same name would silently take its place.
+    pub fn intersection(&self, other: &Rect) -> Rect {
         Rect::new(
             self.left.max(other.left),
             self.top.max(other.top),

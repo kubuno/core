@@ -41,6 +41,7 @@
 //! Everything else - every fill, every offset, every token - is the
 //! predecessor's, and the unit tests at the bottom pin the geometry against it.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use std::borrow::Cow;
 use std::ops::{Deref, DerefMut};
 
@@ -70,7 +71,6 @@ use kubuno_desktop_controls::toolstrip::{
 };
 use kubuno_desktop_controls::host::{self, vk, Modifiers};
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::lists::{self, Menu, MenuEntry};
 use crate::metrics::{control, height, pill, radius, space};
@@ -166,8 +166,8 @@ fn strip_is_vertical(alignment: TabAlignment) -> bool {
 }
 
 /// A colour at reduced opacity - how a disabled command fades.
-fn dimmed(color: &D2D1_COLOR_F) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: color.a * DISABLED_OPACITY, ..*color }
+fn dimmed(color: &Color) -> Color {
+    Color { a: color.a * DISABLED_OPACITY, ..*color }
 }
 
 /// `rect` deflated by `pad`. The replica's own `inset_margin` is private, and
@@ -233,7 +233,7 @@ const TEXT_SLACK: f32 = 1.0;
 
 /// A caption's width as a box must be sized to hold it - the ceiled extent
 /// plus [`TEXT_SLACK`]. Empty text takes no room at all.
-fn text_width(c: &dyn Canvas, text: &str, format: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat) -> f32 {
+fn text_width(c: &dyn Canvas, text: &str, format: &TextFormat) -> f32 {
     if text.is_empty() {
         0.0
     } else {
@@ -1057,7 +1057,7 @@ impl Toolbar {
 
 /// A chevron, centred in `rect` at the size `formats().icon_small` would have
 /// drawn it. Rule 6: geometry, never a codepoint.
-fn paint_chevron(c: &dyn Canvas, rect: Rect, name: &'static str, color: &D2D1_COLOR_F) {
+fn paint_chevron(c: &dyn Canvas, rect: Rect, name: &'static str, color: &Color) {
     c.vector_icon(name, &rect, CHEVRON_SIZE, color);
 }
 

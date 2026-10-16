@@ -1,8 +1,8 @@
 //! The value types of the drawing API: [`Color`], [`PointF`], [`SizeF`], [`Matrix`] and the
 //! [`RectExt`] helpers on the shared [`Rect`].
 
+use kubuno_desktop_gfx as gfx;
 use kubuno_drive_desktop_app_controls::Rect;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 /// A colour with straight (not premultiplied) alpha, each channel in `0..=1` - WinForms'
 /// `System.Drawing.Color`, built from bytes (`Color::rgb(0x33, 0x66, 0xFF)`) or read from the
@@ -67,8 +67,8 @@ impl Color {
     }
 
     /// The Direct2D colour.
-    pub fn to_d2d(self) -> D2D1_COLOR_F {
-        D2D1_COLOR_F { r: self.r, g: self.g, b: self.b, a: self.a }
+    pub fn to_d2d(self) -> gfx::Color {
+        gfx::Color { r: self.r, g: self.g, b: self.b, a: self.a }
     }
 
     /// Whether nothing would be painted with it.
@@ -77,19 +77,19 @@ impl Color {
     }
 }
 
-impl From<D2D1_COLOR_F> for Color {
-    fn from(c: D2D1_COLOR_F) -> Self {
+impl From<gfx::Color> for Color {
+    fn from(c: gfx::Color) -> Self {
         Self { r: c.r, g: c.g, b: c.b, a: c.a }
     }
 }
 
-impl From<&D2D1_COLOR_F> for Color {
-    fn from(c: &D2D1_COLOR_F) -> Self {
+impl From<&gfx::Color> for Color {
+    fn from(c: &gfx::Color) -> Self {
         Self::from(*c)
     }
 }
 
-impl From<Color> for D2D1_COLOR_F {
+impl From<Color> for gfx::Color {
     fn from(c: Color) -> Self {
         c.to_d2d()
     }
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(Color::from_hex("f00"), Some(Color::rgb(255, 0, 0)));
         assert_eq!(Color::from_hex("#00000080").map(|c| (c.a * 255.0).round()), Some(128.0));
         assert!(Color::from_hex("#12").is_none());
-        let d: D2D1_COLOR_F = Color::WHITE.into();
+        let d: gfx::Color = Color::WHITE.into();
         assert_eq!(Color::from(d), Color::WHITE);
         assert_eq!(Color::BLACK.lerp(Color::WHITE, 0.5).r, 0.5);
     }

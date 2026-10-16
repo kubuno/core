@@ -71,6 +71,7 @@
 //! the pointer), and expose its geometry and gestures (`scrollbar_press`,
 //! `scroll_to_thumb`, `scroll_by`, `ensure_visible`).
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use std::ops::{Deref, DerefMut, Range};
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
@@ -78,8 +79,6 @@ use kubuno_desktop_controls::enums::{HorizontalAlignment, Size};
 use kubuno_desktop_controls::host::{self, vk, InputEvent, Modifiers};
 use kubuno_desktop_controls::views as kc;
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 use crate::metrics::{control, height, radius, space};
 use crate::range::{ScrollBar, ScrollPart};
@@ -357,8 +356,8 @@ fn nearest_scroll(scroll: f32, viewport: f32, top: f32, bottom: f32) -> f32 {
 }
 
 /// `color` at `alpha` of its own opacity - a token, faded.
-fn faded(color: &D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: color.a * alpha, ..*color }
+fn faded(color: &Color, alpha: f32) -> Color {
+    Color { a: color.a * alpha, ..*color }
 }
 
 /// Text in a cell with the web's `truncate`: aligned as asked while it fits,
@@ -368,8 +367,8 @@ fn cell_text(
     c: &dyn Canvas,
     text: &str,
     rect: &Rect,
-    format: &IDWriteTextFormat,
-    colour: &D2D1_COLOR_F,
+    format: &TextFormat,
+    colour: &Color,
     align: HorizontalAlignment,
 ) {
     if align == HorizontalAlignment::Left || c.measure(text, format) > rect.right - rect.left {

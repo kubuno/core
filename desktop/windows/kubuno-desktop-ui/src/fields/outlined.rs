@@ -58,6 +58,7 @@
 //! methods with unit tests; [`OutlinedField::handle_frame`] is the thin host
 //! binding that feeds them the frame's pointer and key queue.
 
+use kubuno_desktop_gfx::{Color, TextFormat};
 use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
 
@@ -67,8 +68,6 @@ use kubuno_desktop_controls::enums::Size;
 use kubuno_desktop_controls::host::{self, vk, Cursor, Frame, InputEvent, Modifiers};
 use kubuno_desktop_controls::text::TextBox;
 use kubuno_desktop_controls::Control;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 
 use crate::focus::{caret_visible, FocusState};
 use crate::widget::{Widget, WidgetState};
@@ -560,12 +559,12 @@ impl OutlinedField {
     /// The face the value and the resting label use: the body role (13.5 px;
     /// the web field sets 14), or the title role (21.5 px) for `large` (the
     /// web's 20). Roles, not ad hoc sizes: the design system has six steps.
-    fn font<'a>(&self, c: &'a dyn Canvas) -> &'a IDWriteTextFormat {
+    fn font<'a>(&self, c: &'a dyn Canvas) -> &'a TextFormat {
         if self.large { &c.formats().title } else { &c.formats().body }
     }
 
     /// The border colour for a state (`:125-127`).
-    fn border_colour(&self, t: &crate::Theme, state: WidgetState, floated: bool) -> D2D1_COLOR_F {
+    fn border_colour(&self, t: &crate::Theme, state: WidgetState, floated: bool) -> Color {
         if self.invalid {
             t.danger
         } else if state.focused {
@@ -1160,7 +1159,7 @@ impl OutlinedField {
     }
 
     /// Paints the value, the selection band and the caret in the text area.
-    fn paint_value(&self, c: &dyn Canvas, bx: Rect, display: &str, editing: bool, ink: &D2D1_COLOR_F) {
+    fn paint_value(&self, c: &dyn Canvas, bx: Rect, display: &str, editing: bool, ink: &Color) {
         let t = c.theme();
         let font = self.font(c);
         let view = self.view.borrow();
@@ -1224,9 +1223,9 @@ impl OutlinedField {
     }
 }
 
-fn faded(c: D2D1_COLOR_F, disabled: bool) -> D2D1_COLOR_F {
+fn faded(c: Color, disabled: bool) -> Color {
     if disabled {
-        D2D1_COLOR_F { a: c.a * m::DISABLED_ALPHA, ..c }
+        Color { a: c.a * m::DISABLED_ALPHA, ..c }
     } else {
         c
     }

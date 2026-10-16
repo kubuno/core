@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect, Renderer};
 use windows::core::{Interface, HSTRING};
-use windows::Win32::Graphics::Direct2D::Common::{
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, 
     D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP,
     D2D_RECT_F, D2D_SIZE_F,
 };
@@ -204,7 +204,7 @@ unsafe fn draw(renderer: &Renderer, canvas: &dyn Canvas, cache: &RefCell<Cache>,
             ctx.DrawTextLayout(pt(PointF::new(layout.left, layout.top)), &tl, &b, options);
         }
         Op::Image { image, dest, src, opacity, .. } => {
-            let Some(bitmap) = image.bitmap(renderer) else { return };
+            let Some(bitmap) = image.bitmap(renderer).and_then(|i| renderer.bitmap(&i)) else { return };
             let s = src.map(|r| rect_f(&r));
             ctx.DrawBitmap(&bitmap, Some(&rect_f(dest)), *opacity, interpolation(state.interpolation), s.as_ref().map(|r| r as *const _), None);
         }
@@ -272,7 +272,7 @@ fn extend(w: WrapMode) -> D2D1_EXTEND_MODE {
 }
 
 unsafe fn stops(ctx: &ID2D1DeviceContext, stops: &[GradientStop], wrap: WrapMode) -> Option<windows::Win32::Graphics::Direct2D::ID2D1GradientStopCollection1> {
-    let list: Vec<D2D1_GRADIENT_STOP> = stops.iter().map(|s| D2D1_GRADIENT_STOP { position: s.position, color: s.color.to_d2d() }).collect();
+    let list: Vec<D2D1_GRADIENT_STOP> = stops.iter().map(|s| D2D1_GRADIENT_STOP { position: s.position, color: s.color.to_d2d().into() }).collect();
     ctx.CreateGradientStopCollection(
         &list,
         D2D1_COLOR_SPACE_SRGB,
@@ -289,10 +289,10 @@ unsafe fn make_brush(ctx: &ID2D1DeviceContext, cache: &RefCell<Cache>, brush: &B
         Brush::Solid(c) => {
             let mut cache = cache.borrow_mut();
             if cache.solid.is_none() {
-                cache.solid = ctx.CreateSolidColorBrush(&c.to_d2d(), None).ok();
+                cache.solid = ctx.CreateSolidColorBrush(&D2D1_COLOR_F::from(c.to_d2d()), None).ok();
             }
             let b = cache.solid.as_ref()?;
-            b.SetColor(&c.to_d2d());
+            b.SetColor(&D2D1_COLOR_F::from(c.to_d2d()));
             b.cast().ok()
         }
         Brush::Linear(l) => {
@@ -407,15 +407,9 @@ fn text_mode(h: TextRenderingHint) -> Option<windows::Win32::Graphics::Direct2D:
 fn text_format(renderer: &Renderer, canvas: &dyn Canvas, font: &Font) -> Option<IDWriteTextFormat> {
     let role = super::role_format(canvas.formats(), font.role);
     if font.is_plain_role() {
-        return Some(role.clone());
+        return renderer.dwrite_format(role);
     }
-    // SAFETY: plain COM getters on a live format.
-    let (role_family, role_size, role_weight) = unsafe {
-        let len = role.GetFontFamilyNameLength() as usize;
-        let mut buf = vec![0u16; len + 1];
-        let name = if role.GetFontFamilyName(&mut buf).is_ok() { String::from_utf16_lossy(&buf[..len]) } else { "Segoe UI".to_string() };
-        (name, role.GetFontSize(), role.GetFontWeight())
-    };
+    let (role_family, role_size, role_weight) = (role.family.to_string(), role.size, DWRITE_FONT_WEIGHT(role.weight as i32));
     let family = font.family.clone().unwrap_or(role_family);
     let size = font.size.unwrap_or(role_size);
     let bold = font.style.contains(FontStyle::BOLD) || role_weight.0 >= DWRITE_FONT_WEIGHT_BOLD.0 && font.family.is_none();
