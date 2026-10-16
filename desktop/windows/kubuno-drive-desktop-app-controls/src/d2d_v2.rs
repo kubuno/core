@@ -234,6 +234,7 @@ pub fn push_layer(renderer: &Renderer, ctx: &ID2D1DeviceContext, opacity: f32, c
 
 /// Draws `image` (its `src` part, in image pixels) into `dest`, after `transform` composed onto the
 /// context's `current` transform. Restores `current`.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_image(
     renderer: &Renderer,
     ctx: &ID2D1DeviceContext,
@@ -384,7 +385,7 @@ pub fn measure_text(renderer: &Renderer, text: &str, format: &TextFormat) -> Tex
             let k = f.GetFontSize() / fm.designUnitsPerEm.max(1) as f32;
             out.ascent = fm.ascent as f32 * k;
             out.descent = fm.descent as f32 * k;
-            out.line_gap = fm.lineGap as i16 as f32 * k;
+            out.line_gap = fm.lineGap as f32 * k;
         }
     }
     out
