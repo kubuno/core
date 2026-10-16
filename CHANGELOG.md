@@ -10,6 +10,14 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **A reproducible benchmark of the mobile renderer.** `kubuno-mobile-bench` renders real `.kbview` screens
+  offscreen at a device resolution, through the same path the Android and iOS shells use, and reports the frame
+  time (median and p95) for a screen change, a repaint and a typed key, the allocations per frame, the heap peak
+  and the process memory (RSS / private bytes on Windows, RSS / PSS on Linux and Android, the physical footprint on
+  macOS and iOS). It writes every frame as a PNG with a pixel hash and compares two runs (identical pixels, or the
+  differing pixels and the SSIM), so a change to the renderer can be checked for speed, memory and output on
+  Windows, Linux, macOS, Android and the iOS Simulator. The modules' screens (Maps, Drive, Mail, Photos) are
+  benched through a generated driver (`make_driver.sh`), so the core never depends on a module.
 - **One ribbon for every module, in `@kubuno/ui`.** The Office-style ribbon used by Office, App, Build and Flow was
   copied into each of them and the copies had drifted apart (Build had lost the mobile ribbon and the menu buttons,
   App and Flow the double-click and the larger icons). The complete one, from Office, is now `Ribbon` /

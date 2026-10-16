@@ -20,6 +20,7 @@ members  = [
     "common/kubuno-mobile-render",
     "common/kubuno-mobile-account",
     "common/kubuno-mobile-signin",
+    "common/kubuno-mobile-bench",
     "android/kubuno-mobile-shell-android",
     "ios/kubuno-mobile-shell-ios",
 ]
