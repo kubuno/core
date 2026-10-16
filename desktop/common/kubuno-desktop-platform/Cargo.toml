@@ -40,6 +40,7 @@ objc2-app-kit       = "0.3"
 objc2-quartz-core   = "0.3"
 objc2-core-graphics = "0.3"
 objc2-core-foundation = "0.3"
+objc2-io-surface    = "0.3"
 dispatch2           = "0.3"
 
 # The X11 (x11rb: MIT OR Apache-2.0; xim: MIT) and Wayland (smithay-client-toolkit, wayland-rs: MIT)

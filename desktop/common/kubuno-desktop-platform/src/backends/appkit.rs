@@ -1,11 +1,20 @@
 //! The AppKit backend (macOS): `NSWindow`s with a transparent, hidden title bar over a full-size
-//! content view (the page draws its own caption and buttons, decision D3), one `NSView` subclass
-//! per window that queues mouse/keyboard events and implements `NSTextInputClient` (marked text =
-//! pre-edit, `insertText:` = commits, dead keys included), a layer-hosting view whose `CALayer`
-//! shows the CPU frame as a `CGImage` (sRGB, premultiplied RGBA), borderless non-activating
-//! `NSPanel` popups placed in screen coordinates, and a blocking wait built on
+//! content view (the page draws its own caption and buttons, decision D3; the window keeps the
+//! system's edge resizing, shadow, Mission Control and full-screen behaviour), one `NSView`
+//! subclass per window that queues mouse/keyboard events and implements `NSTextInputClient`
+//! (marked text = pre-edit, `insertText:` = commits, dead keys included), borderless
+//! non-activating `NSPanel` popups placed in screen coordinates, and a blocking wait built on
 //! `nextEventMatchingMask:untilDate:inMode:dequeue:` + `sendEvent:` - re-entrant by nature, so the
 //! platform's nested modal loops need nothing more.
+//!
+//! **Presenter.** Each window owns ONE `IOSurface` (premultiplied BGRA bytes, sRGB) that the
+//! `CALayer` of its layer-hosting view shows as its `contents`. The window server composites
+//! straight from that memory, so [`Backend::draw`] lends the locked surface to the paint callback,
+//! which rewrites only its dirty rectangles in place, and `-[CALayer setContentsChanged]` makes
+//! Core Animation composite it again: no copy and no new image per frame. That selector is not in
+//! the public headers; where it is missing, two surfaces alternate instead and the previous frame's
+//! damage is copied into the one being reused (buffer age 2). Windows and popups are transparent
+//! where their frame is: rounded corners and popup shadows are the page's own pixels.
 //!
 //! The Objective-C callbacks only queue [`Event`]s into a thread-local queue; the exception is the
 //! live pump while AppKit runs its own tracking loop (live resize by the window edges, and our own
@@ -19,25 +28,36 @@ use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSCursor, NSCursorFrameResizeDirections, NSCursorFrameResizePosition, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSPanel,
-    NSPopUpMenuWindowLevel, NSResponder, NSScreen, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowButton,
-    NSWindowDelegate, NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSCursor, NSCursorFrameResizeDirections, NSCursorFrameResizePosition, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSEventType, NSPanel, NSPopUpMenuWindowLevel, NSResponder, NSScreen, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow,
+    NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility,
 };
-use objc2_core_foundation::{CFData, CGFloat};
-use objc2_core_graphics::{CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo};
+use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CGFloat};
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSDate, NSDefaultRunLoopMode, NSNotification, NSPoint, NSRange, NSRangePointer, NSRect, NSSize,
     NSString, NSUInteger,
 };
+use objc2_io_surface::{
+    kIOSurfaceBytesPerElement, kIOSurfaceBytesPerRow, kIOSurfaceColorSpace, kIOSurfaceHeight, kIOSurfacePixelFormat, kIOSurfaceWidth, IOSurfaceLockOptions, IOSurfaceRef,
+};
 use objc2_quartz_core::{kCAGravityTopLeft, CALayer, CATransaction};
 
 use crate::keys::vk_from_mac_keycode;
-use crate::{place_popup, Backend, Capabilities, Cursor, Edge, Event, Modifiers, MouseButton, PopupSpec, RectD, WindowId, WindowSpec};
+use crate::{
+    place_popup, Backend, Capabilities, Cursor, Edge, Event, FrameBuffer, Modifiers, MouseButton, PixelRect, PopupSpec, RectD, ScreenGeometry, WindowId, WindowSpec,
+};
 
 /// Subtype of the application-defined event that interrupts `wait`.
 const WAKE_SUBTYPE: i16 = 0x4B57;
+
+/// What Windows reports for a key the input method consumed (`VK_PROCESSKEY`): reported the
+/// same way here, so a text box does not act on Return/Backspace/arrows that edit the pre-edit.
+const VK_PROCESSKEY: u16 = 0xE5;
+
+/// One mouse-wheel notch, in DIP (the host's `WHEEL_NOTCH_DIP`).
+const WHEEL_NOTCH_DIP: f32 = 100.0;
 
 /// The platform's hook delivering events while AppKit runs a tracking loop.
 use crate::LivePump;
@@ -52,7 +72,7 @@ struct Shared {
     live: RefCell<Option<LivePump>>,
     ime: RefCell<HashMap<WindowId, RectD>>,
     maximized: RefCell<HashMap<WindowId, bool>>,
-    /// The last mouse-down, for `performWindowDragWithEvent:`.
+    /// The last mouse-down, for `performWindowDragWithEvent:` and the start of an edge resize.
     last_down: RefCell<Option<Retained<NSEvent>>>,
     /// Inside our own edge-resize tracking loop.
     resizing: Cell<bool>,
@@ -95,6 +115,18 @@ fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
     }
 }
 
+/// The modifier flag a modifier key (`kVK_*`) sets, for `flagsChanged:`.
+fn modifier_flag(code: u16) -> Option<NSEventModifierFlags> {
+    Some(match code {
+        0x38 | 0x3C => NSEventModifierFlags::Shift,
+        0x3B | 0x3E => NSEventModifierFlags::Control,
+        0x3A | 0x3D => NSEventModifierFlags::Option,
+        0x37 | 0x36 => NSEventModifierFlags::Command,
+        0x39 => NSEventModifierFlags::CapsLock,
+        _ => return None,
+    })
+}
+
 /// UTF-16 offset to a byte offset in `s`.
 fn utf16_to_byte(s: &str, units: usize) -> usize {
     let mut n = 0;
@@ -115,6 +147,106 @@ fn string_of(obj: &AnyObject) -> String {
     } else {
         String::new()
     }
+}
+
+/// A wheel event in the platform's convention: DIP, web sign (`dy > 0` scrolls down, the content
+/// moves up). AppKit's `scrollingDelta*` is positive when the content moves down and already
+/// includes the user's "natural scrolling" choice; precise deltas (trackpads, Magic Mouse) are
+/// points, i.e. DIP, line deltas (wheel mice) are notches.
+fn wheel_dip(dx: f64, dy: f64, precise: bool) -> (f32, f32) {
+    let k = if precise { 1.0 } else { WHEEL_NOTCH_DIP };
+    (-(dx as f32) * k, -(dy as f32) * k)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The presenter: IOSurface frame buffers shown by the view's layer
+// ---------------------------------------------------------------------------------------------
+
+/// `'BGRA'`: premultiplied B, G, R, A bytes per pixel (`kCVPixelFormatType_32BGRA`), what Core
+/// Animation shows as `kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little`.
+const FOURCC_BGRA: i32 = 0x4247_5241;
+
+/// One frame buffer, shared with the window server (it composites from this memory).
+struct Surface {
+    io: CFRetained<IOSurfaceRef>,
+}
+
+impl Surface {
+    fn new(width: u32, height: u32) -> Option<Self> {
+        // SAFETY: the keys are IOSurface's documented property keys and every value is a CFNumber
+        // of the documented meaning; the colour space value is a CFString name.
+        unsafe {
+            let stride = IOSurfaceRef::align_property(kIOSurfaceBytesPerRow, width as usize * 4);
+            let (w, h) = (CFNumber::new_i32(width as i32), CFNumber::new_i32(height as i32));
+            let bpe = CFNumber::new_i32(4);
+            let bpr = CFNumber::new_isize(stride as isize);
+            let format = CFNumber::new_i32(FOURCC_BGRA);
+            let keys: [&CFString; 5] = [kIOSurfaceWidth, kIOSurfaceHeight, kIOSurfaceBytesPerElement, kIOSurfaceBytesPerRow, kIOSurfacePixelFormat];
+            let props = CFDictionary::<CFString, CFNumber>::from_slices(&keys, &[&*w, &*h, &*bpe, &*bpr, &*format]);
+            let io = IOSurfaceRef::new(props.as_opaque())?;
+            // The frames are sRGB on every platform: the window server colour-matches them to the
+            // display (wide-gamut panels included), as it did for the S2 `CGImage`s.
+            io.set_value(kIOSurfaceColorSpace, objc2_core_graphics::kCGColorSpaceSRGB);
+            Some(Self { io })
+        }
+    }
+
+    /// Locks the surface for the CPU and lends its pixels (rows of `stride` bytes) to `f`.
+    fn with_pixels<R>(&self, read_only: bool, f: impl FnOnce(&mut [u8], usize) -> R) -> Option<R> {
+        let options = if read_only { IOSurfaceLockOptions::ReadOnly } else { IOSurfaceLockOptions::empty() };
+        // SAFETY: a null seed pointer is allowed.
+        if unsafe { self.io.lock(options, std::ptr::null_mut()) } != 0 {
+            return None;
+        }
+        let stride = self.io.bytes_per_row();
+        let len = (stride * self.io.height()).min(self.io.alloc_size());
+        // SAFETY: while the surface is locked its base address is valid for `alloc_size` bytes,
+        // and nothing else in this process writes to it (the window server only reads).
+        let data = unsafe { std::slice::from_raw_parts_mut(self.io.base_address().as_ptr().cast::<u8>(), len) };
+        let result = f(data, stride);
+        // SAFETY: as above; the slice is not used past this point.
+        unsafe { self.io.unlock(options, std::ptr::null_mut()) };
+        Some(result)
+    }
+
+    /// The surface as a layer's `contents` object (an `IOSurfaceRef` is toll-free bridged to the
+    /// Objective-C `IOSurface` class).
+    fn as_contents(&self) -> &AnyObject {
+        let ptr: *const IOSurfaceRef = &*self.io;
+        // SAFETY: every CF object is an Objective-C object; IOSurface is a valid layer content.
+        unsafe { &*ptr.cast::<AnyObject>() }
+    }
+}
+
+/// Copies the rectangles `rects` from `src` into `dst` (both `stride` bytes per row).
+fn copy_rects(dst: &mut [u8], src: &[u8], stride: usize, rects: &[PixelRect], width: u32, height: u32) {
+    for r in rects {
+        let r = r.clamped(width, height);
+        if r.is_empty() {
+            continue;
+        }
+        let (x0, x1) = (r.x0 as usize * 4, r.x1 as usize * 4);
+        for y in r.y0 as usize..r.y1 as usize {
+            let o = y * stride;
+            if o + x1 <= dst.len() && o + x1 <= src.len() {
+                dst[o + x0..o + x1].copy_from_slice(&src[o + x0..o + x1]);
+            }
+        }
+    }
+}
+
+/// A window's frame buffers: one surface written in place, or two alternating (fallback).
+struct Buffer {
+    surfaces: Vec<Surface>,
+    /// The surface the layer shows.
+    front: usize,
+    width: u32,
+    height: u32,
+    /// The `contentsScale` the layer was given.
+    scale: f64,
+    /// Two surfaces: what the back one lacks of the front one (the front frame's damage); `None`
+    /// when the back one holds no frame at all.
+    behind: Option<Vec<PixelRect>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -214,26 +346,46 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
-            let (dx, dy) = (event.scrollingDeltaX() as f32, event.scrollingDeltaY() as f32);
-            let k = if event.hasPreciseScrollingDeltas() { 1.0 } else { 100.0 };
-            push(Event::Wheel { window: self.wid(), dx: dx * k, dy: dy * k });
+            let (dx, dy) = wheel_dip(event.scrollingDeltaX(), event.scrollingDeltaY(), event.hasPreciseScrollingDeltas());
+            if dx != 0.0 || dy != 0.0 {
+                push(Event::Wheel { window: self.wid(), dx, dy });
+            }
         }
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             let mods = modifiers(event.modifierFlags());
-            push(Event::Key { window: self.wid(), vk: vk_from_mac_keycode(event.keyCode()), pressed: true, repeat: event.isARepeat(), mods });
+            let sh = shared();
+            let at = sh.queue.borrow().len();
+            let had_marked = !self.ivars().marked.borrow().is_empty();
             // Text, dead keys and IME go through the input context (NSTextInputClient below);
             // Command shortcuts do not produce text.
             if !mods.ctrl {
                 let events = NSArray::from_slice(&[event]);
                 self.interpretKeyEvents(&events);
             }
+            // A key the input method used (pre-edit before or after it) is VK_PROCESSKEY, like
+            // Windows. The key comes before the text it produced, as WM_KEYDOWN before WM_CHAR.
+            let ime = had_marked || !self.ivars().marked.borrow().is_empty();
+            let vk = if ime { VK_PROCESSKEY } else { vk_from_mac_keycode(event.keyCode()) };
+            let mut queue = sh.queue.borrow_mut();
+            let at = at.min(queue.len());
+            queue.insert(at, Event::Key { window: self.wid(), vk, pressed: true, repeat: event.isARepeat(), mods });
         }
 
         #[unsafe(method(keyUp:))]
         fn key_up(&self, event: &NSEvent) {
             push(Event::Key { window: self.wid(), vk: vk_from_mac_keycode(event.keyCode()), pressed: false, repeat: false, mods: modifiers(event.modifierFlags()) });
+        }
+
+        /// Modifier keys alone (Shift, Control, Option, Command, Caps Lock) come here, not to
+        /// `keyDown:`: reported as key presses/releases like on Windows.
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, event: &NSEvent) {
+            let code = event.keyCode();
+            let Some(flag) = modifier_flag(code) else { return };
+            let flags = event.modifierFlags();
+            push(Event::Key { window: self.wid(), vk: vk_from_mac_keycode(code), pressed: flags.contains(flag), repeat: false, mods: modifiers(flags) });
         }
     }
 
@@ -307,8 +459,8 @@ define_class!(
 
         #[unsafe(method(firstRectForCharacterRange:actualRange:))]
         fn first_rect(&self, _range: NSRange, _actual: NSRangePointer) -> NSRect {
-            // The caret area the page declared, in screen coordinates: the candidate window
-            // opens under it.
+            // The caret area the page declared (`set_ime_area`), in screen coordinates: the
+            // candidate window opens under it.
             let area = shared().ime.borrow().get(&self.wid()).copied().unwrap_or(RectD::new(0.0, 0.0, 1.0, 20.0));
             let local = NSRect::new(NSPoint::new(area.x as f64, area.y as f64), NSSize::new(area.w.max(1.0) as f64, area.h as f64));
             let in_window = self.convertRect_toView(local, None);
@@ -384,6 +536,14 @@ define_class!(
             }
         }
 
+        #[unsafe(method(windowDidEndLiveResize:))]
+        fn window_did_end_live_resize(&self, notification: &NSNotification) {
+            // The shadow follows the frame's alpha: recomputed once the size settles.
+            if let Some(window) = window_of(notification) {
+                window.invalidateShadow();
+            }
+        }
+
         #[unsafe(method(windowDidChangeBackingProperties:))]
         fn window_did_change_backing(&self, notification: &NSNotification) {
             if let Some(window) = window_of(notification) {
@@ -419,7 +579,7 @@ impl KubunoDelegate {
 
     fn configured(&self, window: &NSWindow) {
         let id = self.wid();
-        let zoomed = window.isZoomed();
+        let zoomed = is_zoomed(window);
         let sh = shared();
         let was = sh.maximized.borrow_mut().insert(id, zoomed);
         if was.is_some_and(|w| w != zoomed) {
@@ -435,6 +595,14 @@ fn configured_event(id: WindowId, window: &NSWindow) -> Event {
     Event::Configured { window: id, width: (size.width as f32 * scale).round() as u32, height: (size.height as f32 * scale).round() as u32, scale }
 }
 
+/// Maximised = the window fills the work area of its screen (what `set_maximized` does, and what
+/// the system's "Fill" tiling does).
+fn is_zoomed(window: &NSWindow) -> bool {
+    let Some(screen) = window.screen() else { return false };
+    let (f, v) = (window.frame(), screen.visibleFrame());
+    (f.origin.x - v.origin.x).abs() < 1.0 && (f.origin.y - v.origin.y).abs() < 1.0 && (f.size.width - v.size.width).abs() < 1.0 && (f.size.height - v.size.height).abs() < 1.0
+}
+
 // ---------------------------------------------------------------------------------------------
 // The backend
 // ---------------------------------------------------------------------------------------------
@@ -444,8 +612,17 @@ struct Win {
     view: Retained<KubunoView>,
     layer: Retained<CALayer>,
     _delegate: Option<Retained<KubunoDelegate>>,
+    /// The owner (dialogs) or parent (popups): this window is its child while shown.
     parent: Option<Retained<NSWindow>>,
-    min: (f32, f32),
+    popup: bool,
+    min: Cell<(f32, f32)>,
+    buffer: RefCell<Option<Buffer>>,
+    /// Shown with its next frame (created visible, or made visible before its first frame).
+    show_pending: Cell<bool>,
+    /// Attached to `parent` as a child window.
+    attached: Cell<bool>,
+    /// The frame to go back to when leaving the maximised state.
+    restore: Cell<Option<NSRect>>,
 }
 
 pub struct AppKitBackend {
@@ -453,11 +630,18 @@ pub struct AppKitBackend {
     app: Retained<NSApplication>,
     shared: Rc<Shared>,
     windows: RefCell<HashMap<WindowId, Rc<Win>>>,
+    /// `-[CALayer setContentsChanged]` exists: one surface per window, updated in place.
+    in_place: bool,
 }
 
 /// Height of the primary screen: Cocoa's global coordinates grow upwards from its bottom edge.
 fn primary_height(mtm: MainThreadMarker) -> f64 {
     NSScreen::screens(mtm).firstObject().map(|s| s.frame().size.height).unwrap_or(0.0)
+}
+
+/// A Cocoa screen rectangle as top-down screen DIP.
+fn top_down(r: NSRect, h0: f64) -> RectD {
+    RectD::new(r.origin.x as f32, (h0 - (r.origin.y + r.size.height)) as f32, r.size.width as f32, r.size.height as f32)
 }
 
 impl AppKitBackend {
@@ -466,7 +650,20 @@ impl AppKitBackend {
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
         app.finishLaunching();
-        Ok(Self { mtm, app, shared: shared(), windows: RefCell::new(HashMap::new()) })
+        // `KUBUNO_APPKIT_BUFFERS=2` forces the two-surface presenter (measurements, fallback test).
+        let forced_double = std::env::var("KUBUNO_APPKIT_BUFFERS").is_ok_and(|v| v.trim() == "2");
+        let in_place = !forced_double && CALayer::new().respondsToSelector(sel!(setContentsChanged));
+        tracing::debug!("appkit: presenter with {} surface(s) per window", if in_place { 1 } else { 2 });
+        Ok(Self { mtm, app, shared: shared(), windows: RefCell::new(HashMap::new()), in_place })
+    }
+
+    /// Frame buffers per window of the presenter (1: in place, 2: alternating).
+    pub fn buffers_per_window(&self) -> usize {
+        if self.in_place {
+            1
+        } else {
+            2
+        }
     }
 
     fn win(&self, id: WindowId) -> Option<Rc<Win>> {
@@ -478,7 +675,9 @@ impl AppKitBackend {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, h));
         let view = KubunoView::new(self.mtm, id, frame);
         let layer = CALayer::new();
+        // Never stretched: a frame of another size (during a resize) stays at the top left.
         layer.setContentsGravity(unsafe { kCAGravityTopLeft });
+        layer.setOpaque(false);
         // Layer-hosting: AppKit never draws into this layer; we set its contents.
         view.setLayer(Some(&layer));
         view.setWantsLayer(true);
@@ -489,17 +688,143 @@ impl AppKitBackend {
     }
 
     fn register(&self, id: WindowId, win: Win) {
-        self.shared.maximized.borrow_mut().insert(id, win.window.isZoomed());
+        self.shared.maximized.borrow_mut().insert(id, is_zoomed(&win.window));
         push(configured_event(id, &win.window));
         self.windows.borrow_mut().insert(id, Rc::new(win));
+    }
+
+    fn activate_app(&self) {
+        if self.app.respondsToSelector(sel!(activate)) {
+            self.app.activate();
+        } else {
+            #[allow(deprecated)]
+            self.app.activateIgnoringOtherApps(true);
+        }
+    }
+
+    /// Orders a window in: attached to its owner/parent, key for a top-level window.
+    fn show(&self, win: &Win) {
+        win.show_pending.set(false);
+        if let Some(parent) = &win.parent {
+            if !win.attached.get() {
+                // SAFETY: both windows are alive; the child is detached again before it closes.
+                unsafe { parent.addChildWindow_ordered(&win.window, NSWindowOrderingMode::Above) };
+                win.attached.set(true);
+            }
+        }
+        if win.popup {
+            win.window.orderFront(None);
+        } else {
+            if !self.app.isActive() {
+                self.activate_app();
+            }
+            win.window.makeKeyAndOrderFront(None);
+            win.window.makeFirstResponder(Some(&win.view));
+        }
+    }
+
+    fn hide(&self, win: &Win) {
+        win.show_pending.set(false);
+        if let Some(parent) = &win.parent {
+            if win.attached.replace(false) {
+                parent.removeChildWindow(&win.window);
+            }
+        }
+        win.window.orderOut(None);
+    }
+
+    /// Paints into the window's frame buffer and shows the result (see the module docs).
+    fn draw_into(&self, win: &Win, width: u32, height: u32, paint: &mut dyn FnMut(FrameBuffer<'_>) -> Vec<PixelRect>) {
+        let (width, height) = (width.max(1), height.max(1));
+        let count = self.buffers_per_window();
+        let scale = win.window.backingScaleFactor();
+        let mut slot = win.buffer.borrow_mut();
+        let realloc = slot.as_ref().is_none_or(|b| (b.width, b.height) != (width, height) || b.surfaces.len() != count);
+        if realloc {
+            // Our references go first; the layer keeps the old surface until it gets the new one.
+            *slot = None;
+            let surfaces: Option<Vec<Surface>> = (0..count).map(|_| Surface::new(width, height)).collect();
+            let Some(surfaces) = surfaces else {
+                tracing::error!("appkit: cannot allocate a {width} x {height} IOSurface");
+                return;
+            };
+            *slot = Some(Buffer { surfaces, front: 0, width, height, scale: 0.0, behind: None });
+        }
+        let Some(buf) = slot.as_mut() else { return };
+        let full = PixelRect::new(0, 0, width as i32, height as i32);
+        let target = if count == 1 { 0 } else { 1 - buf.front };
+        // Two surfaces: bring the reused one up to the shown frame first (buffer age 2).
+        let catch_up: Option<Vec<PixelRect>> = match (count, realloc, &buf.behind) {
+            (1, _, _) | (_, true, _) => None,
+            (_, false, None) => Some(vec![full]),
+            (_, false, Some(rects)) => Some(rects.clone()),
+        };
+        let fresh = realloc;
+        let front = buf.front;
+        let surfaces = &buf.surfaces;
+        let painted = surfaces[target].with_pixels(false, |data, stride| {
+            if let Some(rects) = &catch_up {
+                let _ = surfaces[front].with_pixels(true, |src, _| copy_rects(data, src, stride, rects, width, height));
+            }
+            paint(FrameBuffer { data, width, height, stride, bgra: true, fresh })
+        });
+        let Some(mut dirty) = painted else {
+            tracing::error!("appkit: cannot lock the frame buffer");
+            return;
+        };
+        if fresh {
+            dirty = vec![full];
+        }
+        dirty.retain(|r| !r.clamped(width, height).is_empty());
+        let new_object = realloc || count == 2;
+        if count == 2 {
+            buf.behind = if realloc { None } else { Some(dirty.clone()) };
+            buf.front = target;
+        }
+        if dirty.is_empty() && !new_object && buf.scale == scale {
+            drop(slot);
+            if win.show_pending.get() {
+                self.show(win);
+            }
+            return;
+        }
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        if buf.scale != scale {
+            win.layer.setContentsScale(scale as CGFloat);
+            buf.scale = scale;
+        }
+        if new_object {
+            // SAFETY: an IOSurface is a valid `contents` object of a CALayer.
+            unsafe { win.layer.setContents(Some(buf.surfaces[buf.front].as_contents())) };
+        } else {
+            // SAFETY: checked at start-up that CALayer responds to it; no arguments, no result.
+            let _: () = unsafe { msg_send![&*win.layer, setContentsChanged] };
+        }
+        CATransaction::commit();
+        drop(slot);
+        if realloc && !win.popup && !win.window.inLiveResize() && !self.shared.resizing.get() {
+            win.window.invalidateShadow();
+        }
+        if win.show_pending.get() {
+            self.show(win);
+        }
     }
 
     /// Our own resize loop for the page's resize border (`begin_resize`): tracks the mouse until
     /// it is released, resizing the frame and live-pumping the repaints.
     fn resize_loop(&self, win: &Win, edge: Edge) {
-        let start_mouse = NSEvent::mouseLocation();
+        // From where the button went down (the press that asked for the resize), in screen points.
+        let start_mouse = match self.shared.last_down.borrow().as_ref() {
+            Some(down) => match down.window(self.mtm) {
+                Some(w) => w.convertPointToScreen(down.locationInWindow()),
+                None => down.locationInWindow(),
+            },
+            None => NSEvent::mouseLocation(),
+        };
         let start = win.window.frame();
-        let min_frame = win.window.frameRectForContentRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(win.min.0 as f64, win.min.1 as f64))).size;
+        let min = win.min.get();
+        let min_frame = win.window.frameRectForContentRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(min.0 as f64, min.1 as f64))).size;
         self.shared.resizing.set(true);
         let mask = NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
         let mode = unsafe { objc2_app_kit::NSEventTrackingRunLoopMode };
@@ -508,7 +833,9 @@ impl AppKitBackend {
             if ev.r#type() == NSEventType::LeftMouseUp {
                 break;
             }
-            let m = NSEvent::mouseLocation();
+            // Events of the window server carry a window (the cursor is the truth); an event
+            // without one (posted by the application itself) carries screen coordinates.
+            let m = if ev.windowNumber() == 0 { ev.locationInWindow() } else { NSEvent::mouseLocation() };
             let (dx, dy) = (m.x - start_mouse.x, m.y - start_mouse.y);
             let mut f = start;
             let (left, right, top, bottom) = match edge {
@@ -536,10 +863,13 @@ impl AppKitBackend {
                 f.size.height = (start.size.height - dy).max(min_frame.height);
                 f.origin.y = start.origin.y + start.size.height - f.size.height;
             }
+            // `windowDidResize:` repaints through the live pump inside this call, so the new
+            // frame and its content reach Core Animation in the same transaction.
             win.window.setFrame_display(f, true);
             live_if_tracking(&win.window);
         }
         self.shared.resizing.set(false);
+        win.window.invalidateShadow();
     }
 }
 
@@ -569,6 +899,15 @@ impl Backend for AppKitBackend {
                 button.setHidden(true);
             }
         }
+        // Transparent where the frame is (the page's rounded corners); the system shadow follows
+        // the frame's alpha.
+        window.setOpaque(false);
+        window.setBackgroundColor(Some(&NSColor::clearColor()));
+        window.setCollectionBehavior(if spec.owner.is_none() && spec.resizable {
+            NSWindowCollectionBehavior::FullScreenPrimary
+        } else {
+            NSWindowCollectionBehavior::FullScreenAuxiliary
+        });
         window.setContentMinSize(NSSize::new(spec.min_width as f64, spec.min_height as f64));
         window.setAcceptsMouseMovedEvents(true);
         let (view, layer) = self.make_view(id, spec.width as f64, spec.height as f64);
@@ -578,11 +917,10 @@ impl Backend for AppKitBackend {
         let parent = spec.owner.and_then(|o| self.win(o)).map(|o| o.window.clone());
         match &parent {
             Some(owner) => {
-                // Centred on the owner, and attached to it (moves and orders with it).
+                // Centred on the owner, and attached to it when shown (moves and orders with it).
                 let of = owner.frame();
                 let f = window.frame();
                 window.setFrameOrigin(NSPoint::new(of.origin.x + (of.size.width - f.size.width) / 2.0, of.origin.y + (of.size.height - f.size.height) / 2.0));
-                unsafe { owner.addChildWindow_ordered(&window, NSWindowOrderingMode::Above) };
             }
             None => {
                 // Centred horizontally, near the top of the work area (like CW_USEDEFAULT on
@@ -598,11 +936,22 @@ impl Backend for AppKitBackend {
                 }
             }
         }
-        window.makeKeyAndOrderFront(None);
         window.makeFirstResponder(Some(&view));
-        #[allow(deprecated)]
-        self.app.activateIgnoringOtherApps(true);
-        self.register(id, Win { window, view, layer, _delegate: Some(delegate), parent, min: (spec.min_width, spec.min_height) });
+        // Shown with its first frame (never an empty window on screen).
+        let win = Win {
+            window,
+            view,
+            layer,
+            _delegate: Some(delegate),
+            parent,
+            popup: false,
+            min: Cell::new((spec.min_width, spec.min_height)),
+            buffer: RefCell::new(None),
+            show_pending: Cell::new(spec.visible),
+            attached: Cell::new(false),
+            restore: Cell::new(None),
+        };
+        self.register(id, win);
         Ok(())
     }
 
@@ -614,36 +963,62 @@ impl Backend for AppKitBackend {
         let content = parent.window.convertRectToScreen(parent.view.frame());
         let (ox, oy) = (content.origin.x as f32, (h0 - (content.origin.y + content.size.height)) as f32);
         let vf = parent.window.screen().map(|s| s.visibleFrame()).unwrap_or(content);
-        let work = RectD::new(vf.origin.x as f32, (h0 - (vf.origin.y + vf.size.height)) as f32, vf.size.width as f32, vf.size.height as f32);
+        let work = top_down(vf, h0);
         let (x, y) = place_popup(spec.anchor.offset(ox, oy), spec.width, spec.height, spec.placement, work);
         let frame = NSRect::new(NSPoint::new(x as f64, h0 - (y + spec.height) as f64), NSSize::new(spec.width as f64, spec.height as f64));
         let panel = NSPanel::initWithContentRect_styleMask_backing_defer(NSPanel::alloc(mtm), frame, NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, NSBackingStoreType::Buffered, false);
         unsafe { panel.setReleasedWhenClosed(false) };
         panel.setLevel(NSPopUpMenuWindowLevel);
-        panel.setHasShadow(true);
+        // The popup draws its own rounded corners and shadow: transparent, no system shadow.
+        panel.setOpaque(false);
+        panel.setBackgroundColor(Some(&NSColor::clearColor()));
+        panel.setHasShadow(false);
+        // Dismissal is the platform's business (a press elsewhere, focus loss), not AppKit's.
+        panel.setHidesOnDeactivate(false);
+        panel.setCollectionBehavior(NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle | NSWindowCollectionBehavior::FullScreenAuxiliary);
+        // A tooltip lets the pointer through to what is under it.
+        panel.setIgnoresMouseEvents(!spec.grab);
         panel.setAcceptsMouseMovedEvents(true);
         let (view, layer) = self.make_view(id, spec.width as f64, spec.height as f64);
         panel.setContentView(Some(&view));
-        unsafe { parent.window.addChildWindow_ordered(&panel, NSWindowOrderingMode::Above) };
-        panel.orderFront(None);
         let window: Retained<NSWindow> = Retained::into_super(panel);
         push(Event::PopupPlaced { window: id, x: x - ox, y: y - oy });
-        self.register(id, Win { window, view, layer, _delegate: None, parent: Some(parent.window.clone()), min: (0.0, 0.0) });
+        // Shown with its first frame.
+        let win = Win {
+            window,
+            view,
+            layer,
+            _delegate: None,
+            parent: Some(parent.window.clone()),
+            popup: true,
+            min: Cell::new((0.0, 0.0)),
+            buffer: RefCell::new(None),
+            show_pending: Cell::new(true),
+            attached: Cell::new(false),
+            restore: Cell::new(None),
+        };
+        self.register(id, win);
         Ok(())
     }
 
     fn destroy(&self, id: WindowId) {
         let win = self.windows.borrow_mut().remove(&id);
         if let Some(win) = win {
+            let was_key = win.window.isKeyWindow();
             if let Some(parent) = &win.parent {
-                parent.removeChildWindow(&win.window);
+                if win.attached.replace(false) {
+                    parent.removeChildWindow(&win.window);
+                }
             }
             win.window.setDelegate(None);
             win.window.orderOut(None);
+            // The surfaces go with the window.
+            unsafe { win.layer.setContents(None) };
+            win.buffer.borrow_mut().take();
             win.window.close();
             // Keyboard focus back to the owner (the dialog was key).
             if let Some(parent) = &win.parent {
-                if parent.isVisible() {
+                if was_key && !win.popup && parent.isVisible() {
                     parent.makeKeyWindow();
                 }
             }
@@ -653,40 +1028,76 @@ impl Backend for AppKitBackend {
     }
 
     fn present(&self, id: WindowId, width: u32, height: u32, rgba: &[u8]) {
-        let Some(win) = self.win(id) else { return };
-        if width == 0 || height == 0 || rgba.len() < (width * height * 4) as usize {
+        let row = width as usize * 4;
+        if rgba.len() < row * height as usize {
             return;
         }
-        let data = unsafe { CFData::new(None, rgba.as_ptr(), rgba.len() as isize) };
-        let Some(data) = data else { return };
-        let Some(provider) = CGDataProvider::with_cf_data(Some(&data)) else { return };
-        let space = CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }));
-        let image = unsafe {
-            CGImage::new(
-                width as usize,
-                height as usize,
-                8,
-                32,
-                width as usize * 4,
-                space.as_deref(),
-                CGBitmapInfo(CGImageAlphaInfo::PremultipliedLast.0),
-                Some(&provider),
-                std::ptr::null(),
-                false,
-                CGColorRenderingIntent::RenderingIntentDefault,
-            )
-        };
-        let Some(image) = image else { return };
-        let scale = win.window.backingScaleFactor();
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-        win.layer.setContentsScale(scale as CGFloat);
-        // SAFETY: a CGImage is a valid `contents` object of a CALayer.
-        unsafe {
-            let obj: &AnyObject = &*((&*image) as *const CGImage as *const AnyObject);
-            win.layer.setContents(Some(obj));
+        self.draw(id, width, height, &mut |fb| {
+            for (dst, src) in fb.data.chunks_mut(fb.stride).zip(rgba.chunks(row)) {
+                for (d, s) in dst[..row].as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+                    *d = [s[2], s[1], s[0], s[3]];
+                }
+            }
+            vec![PixelRect::new(0, 0, width as i32, height as i32)]
+        });
+    }
+
+    fn draw(&self, id: WindowId, width: u32, height: u32, paint: &mut dyn FnMut(FrameBuffer<'_>) -> Vec<PixelRect>) {
+        if let Some(win) = self.win(id) {
+            self.draw_into(&win, width, height, paint);
         }
-        CATransaction::commit();
+    }
+
+    fn set_visible(&self, id: WindowId, visible: bool) {
+        let Some(win) = self.win(id) else { return };
+        let has_frame = win.buffer.borrow().is_some();
+        match (visible, has_frame) {
+            (true, true) => self.show(&win),
+            // No frame yet: it appears with its first one.
+            (true, false) => win.show_pending.set(true),
+            (false, _) => self.hide(&win),
+        }
+    }
+
+    fn activate(&self, id: WindowId) {
+        let Some(win) = self.win(id) else { return };
+        if win.window.isMiniaturized() {
+            win.window.deminiaturize(None);
+        }
+        self.activate_app();
+        self.show(&win);
+    }
+
+    fn set_size(&self, id: WindowId, width: f32, height: f32) {
+        let Some(win) = self.win(id) else { return };
+        // The top-left corner stays where it is (Cocoa keeps the bottom-left one).
+        let f = win.window.frame();
+        let top_left = NSPoint::new(f.origin.x, f.origin.y + f.size.height);
+        win.window.setContentSize(NSSize::new(width as f64, height as f64));
+        win.window.setFrameTopLeftPoint(top_left);
+    }
+
+    fn set_min_size(&self, id: WindowId, width: f32, height: f32) {
+        if let Some(win) = self.win(id) {
+            win.min.set((width, height));
+            win.window.setContentMinSize(NSSize::new(width as f64, height as f64));
+        }
+    }
+
+    fn set_fullscreen(&self, id: WindowId, on: bool) {
+        let Some(win) = self.win(id) else { return };
+        // The system's full screen (its own Space, animated); the size arrives as `Configured`.
+        if win.window.styleMask().contains(NSWindowStyleMask::FullScreen) != on {
+            win.window.toggleFullScreen(None);
+        }
+    }
+
+    fn screen_geometry(&self, id: WindowId) -> Option<ScreenGeometry> {
+        let win = self.win(id)?;
+        let h0 = primary_height(self.mtm);
+        let content = top_down(win.window.convertRectToScreen(win.view.frame()), h0);
+        let screen = win.window.screen().or_else(|| NSScreen::mainScreen(self.mtm))?;
+        Some(ScreenGeometry { client_origin: Some((content.x, content.y)), work_area: top_down(screen.visibleFrame(), h0) })
     }
 
     fn set_title(&self, id: WindowId, title: &str) {
@@ -712,15 +1123,30 @@ impl Backend for AppKitBackend {
     }
 
     fn set_maximized(&self, id: WindowId, maximized: bool) {
-        if let Some(win) = self.win(id) {
-            if win.window.isZoomed() != maximized {
-                win.window.zoom(None);
-            }
+        let Some(win) = self.win(id) else { return };
+        if is_zoomed(&win.window) == maximized {
+            return;
+        }
+        // Not `zoom:`: its animation resizes the window in steps while the page that asked is
+        // still running, so the content could not follow. The new frame and the page's next
+        // frame reach the screen together instead.
+        if maximized {
+            let Some(screen) = win.window.screen().or_else(|| NSScreen::mainScreen(self.mtm)) else { return };
+            win.restore.set(Some(win.window.frame()));
+            win.window.setFrame_display(screen.visibleFrame(), true);
+        } else {
+            let frame = win.restore.take().unwrap_or_else(|| {
+                // Maximised by the system: three quarters of the work area, centred.
+                let v = win.window.screen().map(|s| s.visibleFrame()).unwrap_or(win.window.frame());
+                let (w, h) = (v.size.width * 0.75, v.size.height * 0.75);
+                NSRect::new(NSPoint::new(v.origin.x + (v.size.width - w) / 2.0, v.origin.y + (v.size.height - h) / 2.0), NSSize::new(w, h))
+            });
+            win.window.setFrame_display(frame, true);
         }
     }
 
     fn is_maximized(&self, id: WindowId) -> bool {
-        self.win(id).is_some_and(|w| w.window.isZoomed())
+        self.win(id).is_some_and(|w| is_zoomed(&w.window))
     }
 
     fn minimize(&self, id: WindowId) {
@@ -821,5 +1247,38 @@ impl Backend for AppKitBackend {
 
     fn set_live_pump(&self, pump: LivePump) {
         *self.shared.live.borrow_mut() = Some(pump);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wheel_follows_the_web_sign() {
+        // A wheel notch toward the user: AppKit reports -1 line; the platform scrolls down 100 DIP.
+        assert_eq!(wheel_dip(0.0, -1.0, false), (0.0, 100.0));
+        // A trackpad moving the content down by 30 points scrolls up 30 DIP.
+        assert_eq!(wheel_dip(0.0, 30.0, true), (0.0, -30.0));
+        assert_eq!(wheel_dip(2.0, 0.0, false), (-200.0, 0.0));
+    }
+
+    #[test]
+    fn rects_copy_between_buffers() {
+        let (w, h, stride) = (4u32, 3u32, 20usize);
+        let src: Vec<u8> = (0..stride * h as usize).map(|i| i as u8).collect();
+        let mut dst = vec![0u8; src.len()];
+        copy_rects(&mut dst, &src, stride, &[PixelRect::new(1, 1, 3, 2), PixelRect::new(3, 2, 9, 9)], w, h);
+        assert_eq!(&dst[stride + 4..stride + 12], &src[stride + 4..stride + 12]);
+        assert_eq!(&dst[2 * stride + 12..2 * stride + 16], &src[2 * stride + 12..2 * stride + 16]);
+        assert!(dst[..stride].iter().all(|&b| b == 0));
+        assert_eq!(&dst[stride..stride + 4], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn modifier_keys_have_flags() {
+        assert_eq!(modifier_flag(0x37), Some(NSEventModifierFlags::Command));
+        assert_eq!(modifier_flag(0x3B), Some(NSEventModifierFlags::Control));
+        assert_eq!(modifier_flag(0x00), None);
     }
 }
