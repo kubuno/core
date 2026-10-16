@@ -591,8 +591,8 @@ fn open_menu(p: &Platform, ui: &Rc<Ui>, main: &Rc<RefCell<Main>>, parent: Window
     let main2 = Rc::downgrade(main);
     let choice = main.borrow().menu_choice.clone();
     let spec = PopupSpec { parent, anchor, width: MENU_W, height: menu_height(), placement: Placement::Below };
-    let (_, parent_h_px, parent_scale) = p.size(parent);
-    let parent_h = parent_h_px as f32 / parent_scale;
+    let (parent_w_px, parent_h_px, parent_scale) = p.size(parent);
+    let (parent_w, parent_h) = (parent_w_px as f32 / parent_scale, parent_h_px as f32 / parent_scale);
     let result = p.create_popup(&spec, move |p, e| {
         let id = e.window();
         let mut close = false;
@@ -600,8 +600,13 @@ fn open_menu(p: &Platform, ui: &Rc<Ui>, main: &Rc<RefCell<Main>>, parent: Window
             let mut m = state.borrow_mut();
             match e {
                 Event::PopupPlaced { x, y, .. } => {
-                    let overflow = (y + menu_height()) - parent_h;
-                    ui2.note(format!("menu popup placed at ({x:.1}, {y:.1}) DIP relative to the window; bottom {:.1} vs window height {parent_h:.1}: overflow {overflow:.1} DIP", y + menu_height()));
+                    // How far the popup reaches outside the window, on whichever side (it may have
+                    // flipped above the button or slid on a small screen).
+                    let overflow = [(y + menu_height()) - parent_h, (x + MENU_W) - parent_w, -y, -x].into_iter().fold(f32::MIN, f32::max);
+                    ui2.note(format!(
+                        "menu popup placed at ({x:.1}, {y:.1}) DIP relative to the window ({parent_w:.1} x {parent_h:.1} DIP, popup {MENU_W} x {:.1}): overflow {overflow:.1} DIP",
+                        menu_height()
+                    ));
                     if let Some(main) = main2.upgrade() {
                         if let Ok(mut mm) = main.try_borrow_mut() {
                             mm.checks.popup_overflow = Some((*x, *y, overflow));
