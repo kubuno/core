@@ -7,7 +7,7 @@
 use crate::geometry::Rect;
 use crate::themes::{shape::radius, ThemeMode};
 use crate::Canvas;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use kubuno_desktop_gfx::Color;
 
 /// `ScrollBarSize`: the gutter's width once expanded. Wider than the web's
 /// 8px rail because the expanded state also has to hold the two chevrons.
@@ -104,14 +104,14 @@ impl Scrollbar {
     }
 }
 
-const fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
+const fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
 }
 
 /// `--scrollbar-thumb-hover`: #bdc1c6 in the light theme (theme.css), #80868b
 /// in `kubuno-dark/theme.json`. Resolved here rather than read from `Theme`,
 /// which only carries `scrollbar_thumb` - see the note in the task report.
-fn thumb_hover(mode: ThemeMode) -> D2D1_COLOR_F {
+fn thumb_hover(mode: ThemeMode) -> Color {
     match mode {
         ThemeMode::Light => rgb(189, 193, 198),
         ThemeMode::Dark => rgb(128, 134, 139),
@@ -121,7 +121,7 @@ fn thumb_hover(mode: ThemeMode) -> D2D1_COLOR_F {
 /// Draws the bar. `alpha` carries the resting indicator's fade-out.
 pub fn draw(c: &dyn Canvas, bar: &Scrollbar, alpha: f32, hot_thumb: bool) {
     let t = c.theme();
-    let fade = |col: D2D1_COLOR_F| D2D1_COLOR_F { a: col.a * alpha, ..col };
+    let fade = |col: Color| Color { a: col.a * alpha, ..col };
 
     if bar.expanded {
         // The track and its two `RepeatButton`s.

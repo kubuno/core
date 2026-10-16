@@ -18,7 +18,7 @@
 //! Horizontal padding IS overridable, because the web overrides it (the waffle's
 //! edit buttons use `px-5` and `px-6`).
 
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use kubuno_desktop_gfx::Color;
 
 use crate::themes::Theme;
 use crate::{Canvas, Rect};
@@ -146,13 +146,13 @@ impl<'a> Button<'a> {
 
 /// The fill, label colour and whether a border is stroked, for one state.
 struct Paint {
-    fill:   Option<D2D1_COLOR_F>,
-    label:  D2D1_COLOR_F,
+    fill:   Option<Color>,
+    label:  Color,
     border: bool,
 }
 
-fn dim(c: D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * alpha, ..c }
+fn dim(c: Color, alpha: f32) -> Color {
+    Color { a: c.a * alpha, ..c }
 }
 
 fn paint_for(b: &Button, t: &Theme, state: State) -> Paint {

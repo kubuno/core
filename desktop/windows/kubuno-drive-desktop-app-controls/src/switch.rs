@@ -6,7 +6,7 @@
 //! that stays WHITE in both states - the switch reads by its track, not its
 //! knob.
 
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use kubuno_desktop_gfx::Color;
 
 use crate::{Canvas, Rect};
 
@@ -18,8 +18,8 @@ const THUMB_RADIUS: f32 = 4.0;
 const INSET: f32 = 3.0;
 
 /// The same colour at a different alpha - how a disabled control dims.
-pub fn fade(color: &D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: color.a * alpha, ..*color }
+pub fn fade(color: &Color, alpha: f32) -> Color {
+    Color { a: color.a * alpha, ..*color }
 }
 
 /// Draws a switch with its top-left at `origin` and returns its bounds, which

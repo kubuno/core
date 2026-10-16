@@ -156,6 +156,76 @@ pub const SHADOW_WAFFLE: [ShadowLayer; 2] = [
 
 pub const SHADOW_BLACK: (f32, f32, f32) = (0.0, 0.0, 0.0);
 
+/// One filled ring of a layered shadow: a rounded rect and its colour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowRing {
+    pub rect: crate::geometry::Rect,
+    pub radius: f32,
+    pub color: kubuno_desktop_gfx::Color,
+}
+
+/// The web's layered `box-shadow`, rebuilt as concentric rounded rects whose alphas add up, outermost
+/// first - the recipe every backend paints (Direct2D has no `box-shadow`; sharing the rings keeps the
+/// portable backend on the very same shapes). Two values are easy to get wrong: the CSS SPREAD
+/// inflates the shape before the blur, and a blur radius reaches about three quarters of its value,
+/// not all of it. `scale` is the DPI scale (rings are two per device pixel).
+///
+/// The float functions come from `libm` so the rings are identical on every OS.
+pub fn shadow_rings(
+    rect: &crate::geometry::Rect,
+    radius: f32,
+    layers: &[ShadowLayer],
+    colour: (f32, f32, f32),
+    scale: f32,
+) -> Vec<ShadowRing> {
+    let (sr, sg, sb) = colour;
+    let mut out = Vec::new();
+    for layer in layers {
+        // A CSS blur of radius B is a gaussian centred ON the spread
+        // boundary: the shadow is already half faded there, and reaches
+        // about B/2 either side.
+        let half = (layer.blur / 2.0).max(0.01);
+        // A NEGATIVE spread shrinks the shape before the blur: the ramp must
+        // then start INSIDE the panel's edge.
+        let inner = if layer.spread < 0.0 { layer.spread - half } else { (layer.spread - half).max(0.0) };
+        let outer = layer.spread + half;
+        let span = (outer - inner).max(0.01);
+        // Never past the panel's own half-size, where a ring would turn inside out.
+        let half_size = ((rect.right - rect.left).min(rect.bottom - rect.top) / 2.0).max(0.0);
+        let lo = inner.min(0.0).max(-half_size);
+        if outer <= lo {
+            continue;
+        }
+        // Opacity at distance `d` beyond the panel's edge, smooth at both ends.
+        let profile = |d: f32| {
+            let x = ((d - inner) / span).clamp(0.0, 1.0);
+            layer.opacity * (1.0 - x * x * (3.0 - 2.0 * x))
+        };
+        // Two rings per DEVICE pixel, so a step is always finer than a pixel can show.
+        let steps = (((outer - lo) * scale * 2.0).ceil() as usize).clamp(16, 96);
+        // Rings composite source-over, which stacks MULTIPLICATIVELY: the
+        // increments are taken in optical depth.
+        let mut laid = 0.0f32;
+        for i in 0..steps {
+            let d = outer - (outer - lo) * (i as f32 / (steps - 1) as f32);
+            let depth = -libm::logf(1.0 - profile(d).min(0.999));
+            let step = depth - laid;
+            if step <= 0.0005 {
+                continue;
+            }
+            laid = depth;
+            // Deliberately NOT snapped to the pixel grid: rings this close
+            // together would snap onto one another into a dark band.
+            out.push(ShadowRing {
+                rect: crate::geometry::Rect::new(rect.left - d, rect.top - d + layer.dy, rect.right + d, rect.bottom + d + layer.dy),
+                radius: (radius + d).max(0.0),
+                color: kubuno_desktop_gfx::Color { r: sr, g: sg, b: sb, a: 1.0 - libm::expf(-step) },
+            });
+        }
+    }
+    out
+}
+
 /// `--kb-shadow-window`: dialogs.
 pub const SHADOW_WINDOW: [ShadowLayer; 1] =
     [ShadowLayer { dy: 6.0, blur: 18.0, spread: 0.0, opacity: 0.24 }];

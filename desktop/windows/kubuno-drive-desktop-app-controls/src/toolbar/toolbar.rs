@@ -9,7 +9,7 @@ use super::toolbar_button::{ButtonVisual, ToolbarButton};
 use crate::geometry::Rect;
 use crate::themes::shape::pill;
 use crate::Canvas;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use kubuno_desktop_gfx::Color;
 
 /// `ToolbarInnerPadding` = 4. Card's inner margin.
 pub const INNER_PADDING: f32 = 4.0;
@@ -39,13 +39,13 @@ const DISABLED_OPACITY: f32 = 0.40;
 
 /// A color at reduced opacity - a disabled command keeps its hue and only
 /// fades (the web dims the whole button, it does not recolor it).
-fn dimmed(color: &D2D1_COLOR_F) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: color.a * DISABLED_OPACITY, ..*color }
+fn dimmed(color: &Color) -> Color {
+    Color { a: color.a * DISABLED_OPACITY, ..*color }
 }
 
 /// The web's `Plus` icon (2 DIP stroke, rounded caps) built from primitives:
 /// `Canvas` exposes no path API, and a plus is just two rounded bars.
-fn draw_plus(c: &dyn Canvas, rect: &Rect, size: f32, thickness: f32, color: &D2D1_COLOR_F) {
+fn draw_plus(c: &dyn Canvas, rect: &Rect, size: f32, thickness: f32, color: &Color) {
     let cx = (rect.left + rect.right) / 2.0;
     let cy = (rect.top + rect.bottom) / 2.0;
     let (arm, half) = (size / 2.0, thickness / 2.0);

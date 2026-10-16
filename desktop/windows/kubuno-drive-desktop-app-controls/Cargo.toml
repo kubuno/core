@@ -1,16 +1,26 @@
 [package]
 name = "kubuno-drive-desktop-app-controls"
-description = "Custom Direct2D-rendered controls (port of Files.App.Controls)"
+description = "Custom controls of the Kubuno desktop (port of Files.App.Controls), painted through the backend-neutral Canvas trait; the Direct2D renderer is the Windows backend"
 version = "0.1.0"   # its own version (ported from Files), not the desktop workspace's
 edition.workspace = true
 license = "MIT"     # the licence of Files, the project it is ported from (LICENSE-MIT)
 
 [dependencies]
+kubuno-desktop-gfx.workspace = true
 kubuno-drive-desktop-shared.workspace = true
 tracing.workspace = true
+# Vector icons parse to kurbo paths; libm floats so arcs flatten identically on every OS.
+kurbo = { version = "0.13.1", default-features = false, features = ["libm"] }
+# The embedded Files PNG assets, decoded portably (no WIC).
+png = "0.18"
+# Pure-Rust float functions (shadow ramps): the same bits on every OS.
+libm = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+kubuno-desktop-fonts.workspace = true
 windows-numerics.workspace = true
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
     "Win32_Foundation",

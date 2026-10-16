@@ -10,8 +10,8 @@
 //!   by the port (WinUI renders via the DataTemplate) but kept at row level.
 
 use crate::geometry::Rect;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use kubuno_desktop_gfx::Color;
+use kubuno_desktop_gfx::Image;
 
 use super::sidebar_item_drop_position::SidebarItemDropPosition;
 
@@ -63,11 +63,11 @@ pub fn sidebar_row_width(indent: f32, text_width: f32) -> f32 {
 /// A row's icon, ALREADY resolved by the application (`shell_icon` contract).
 pub enum RowIcon<'a> {
     /// Shell bitmap / imageres / embedded PNG, already resolved.
-    Bitmap(&'a ID2D1Bitmap1),
+    Bitmap(&'a Image),
     /// Tinted monochrome ThemedIcon geometry (a tag's `FilledTag`).
-    Vector { name: &'static str, color: D2D1_COLOR_F },
+    Vector { name: &'static str, color: Color },
     /// Segoe glyph fallback (when no bitmap could be resolved).
-    Glyph { text: &'static str, color: D2D1_COLOR_F },
+    Glyph { text: &'static str, color: Color },
 }
 
 /// A sidebar row, in primitives.

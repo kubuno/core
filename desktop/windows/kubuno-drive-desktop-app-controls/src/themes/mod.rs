@@ -10,7 +10,7 @@
 //! not have to be rewritten wholesale; the comment on each field names the web
 //! token it now carries.
 
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use kubuno_desktop_gfx::Color;
 
 pub mod shape;
 
@@ -26,134 +26,134 @@ pub enum ThemeMode {
 pub struct Theme {
     pub mode: ThemeMode,
     /// Fallback window background when Mica is unavailable.
-    pub window_background: D2D1_COLOR_F,
+    pub window_background: Color,
     /// Title-bar band tint. Derived from the DWM accent color when the user
     /// enables "accent color on title bars"; alpha 0 lets Mica show instead.
-    pub titlebar_background: D2D1_COLOR_F,
+    pub titlebar_background: Color,
     /// Title-bar tint when the window has LOST focus
     /// (`AccentColorInactive` - desaturated gray instead of the accent).
-    pub titlebar_background_inactive: D2D1_COLOR_F,
+    pub titlebar_background_inactive: Color,
     /// Separator between inactive tabs on the title-bar band.
-    pub tab_separator: D2D1_COLOR_F,
+    pub tab_separator: Color,
     /// Content layer background (the rounded panel over Mica).
-    pub layer_background: D2D1_COLOR_F,
-    pub card_background: D2D1_COLOR_F,
-    pub card_stroke: D2D1_COLOR_F,
+    pub layer_background: Color,
+    pub card_background: Color,
+    pub card_stroke: Color,
     /// `SystemFillColorNeutralBackgroundBrush`: a card's preview box
     /// (`CardsBrowserTemplate`).
-    pub card_preview_background: D2D1_COLOR_F,
+    pub card_preview_background: Color,
     /// `--color-surface-2` and `--color-surface-3`, named after the web's own
     /// steps because that is how its components pick them: a `ghost` button
     /// hovers to surface-2 and presses to surface-3, a `secondary` one hovers to
     /// surface-1 (`card_background`). Other tokens happen to carry the same
     /// values, but reading `card_preview_background` on a button would say
     /// nothing about why that colour is right.
-    pub surface_2: D2D1_COLOR_F,
-    pub surface_3: D2D1_COLOR_F,
-    pub text_primary: D2D1_COLOR_F,
-    pub text_secondary: D2D1_COLOR_F,
+    pub surface_2: Color,
+    pub surface_3: Color,
+    pub text_primary: Color,
+    pub text_secondary: Color,
     /// `TextFillColorTertiary`: column headers, sort glyph, subtle labels.
     /// Paler than `text_secondary`.
-    pub text_tertiary: D2D1_COLOR_F,
+    pub text_tertiary: Color,
     /// `SystemFillColorCautionBrush`: the conflict dialog's warning (amber)
     /// text.
-    pub caution: D2D1_COLOR_F,
+    pub caution: Color,
     /// `--color-primary`.
-    pub accent: D2D1_COLOR_F,
+    pub accent: Color,
     /// `--color-primary-hover`.
-    pub accent_hover: D2D1_COLOR_F,
+    pub accent_hover: Color,
     /// `--color-primary-light`: the filled pill behind an ACTIVE nav row, and
     /// the resting fill of `text` buttons on hover.
-    pub accent_light: D2D1_COLOR_F,
+    pub accent_light: Color,
     /// `--color-text-nav-active`: the label of an active nav row (it sits on
     /// `accent_light`, so it is a deep blue, not the accent itself).
-    pub text_nav_active: D2D1_COLOR_F,
+    pub text_nav_active: Color,
     /// What sits ON the accent (`--color-white` in the web).
-    pub accent_foreground: D2D1_COLOR_F,
+    pub accent_foreground: Color,
     /// A hyperlink that has already been followed. The accent covers the
     /// unvisited state; a visited one is the platform's purple, and it is a
     /// token rather than a constant so `LinkLabel` never hard-codes a colour.
-    pub link_visited: D2D1_COLOR_F,
+    pub link_visited: Color,
     /// `--color-danger`: destructive menu entries, delete buttons.
-    pub danger: D2D1_COLOR_F,
+    pub danger: Color,
     /// `--color-danger-light`: the fill behind a hovered destructive button.
-    pub danger_light: D2D1_COLOR_F,
+    pub danger_light: Color,
     /// `--color-success` / `--color-warning`, plus the tinted surface behind a
     /// warning callout (`--color-warning-light`).
-    pub success: D2D1_COLOR_F,
+    pub success: Color,
     /// `--color-success-light`: the tinted pill behind a « success » badge, the
     /// counterpart of `warning_light` / `danger_light`. Added because the web's
     /// `@ui/Badge` needs all three tinted grounds and only this one was missing.
-    pub success_light: D2D1_COLOR_F,
-    pub warning: D2D1_COLOR_F,
-    pub warning_light: D2D1_COLOR_F,
+    pub success_light: Color,
+    pub warning: Color,
+    pub warning_light: Color,
     /// Tooltip bubble (`TOOLTIP_STYLE` in `@ui/Tooltip`). Deliberately the
     /// SAME dark grey in both themes - the web ships one style, no dark
     /// variant, so a tooltip always reads as an overlay rather than a surface.
-    pub tooltip_background: D2D1_COLOR_F,
-    pub tooltip_foreground: D2D1_COLOR_F,
+    pub tooltip_background: Color,
+    pub tooltip_foreground: Color,
     /// The veil a MODAL dialog puts over what it covers - `bg-black/30` on
     /// `FloatingWindow`'s backdrop (`backdrop-blur-[1px]` has no desktop
     /// counterpart: `Canvas` publishes no blur). Like the tooltip pair it is
     /// the SAME in both palettes, because the web writes one value: a scrim
     /// darkens whatever is behind it, and a pale one over a dark page would
     /// stop separating the dialog from its host.
-    pub dialog_scrim: D2D1_COLOR_F,
+    pub dialog_scrim: Color,
     /// The ground of the header's panels (the apps launcher, the account panel): the web's
     /// `--color-panel-bg`, which defaults to the search field's ground `--color-search-bg` (light `#e9eef6`,
     /// dark `#303134`). The panels paint it at 80 % over their blur.
-    pub panel_background: D2D1_COLOR_F,
+    pub panel_background: Color,
     /// Drive selection tints (`modules/drive.css`): a selected FILE card, a
     /// selected FOLDER card, and the hover of either.
-    pub selected_card: D2D1_COLOR_F,
-    pub selected_folder: D2D1_COLOR_F,
-    pub row_hover: D2D1_COLOR_F,
-    pub control_fill_hover: D2D1_COLOR_F,
-    pub control_fill_pressed: D2D1_COLOR_F,
+    pub selected_card: Color,
+    pub selected_folder: Color,
+    pub row_hover: Color,
+    pub control_fill_hover: Color,
+    pub control_fill_pressed: Color,
     /// `ListViewItemBackgroundSelected` (`SubtleFillColorSecondary`): the fill
     /// of a SELECTED row - must be at least as pronounced as hover (in dark
     /// mode, `control_fill_pressed` 0.04 < hover 0.06 would invert the
     /// reading).
-    pub list_selected: D2D1_COLOR_F,
-    pub tab_active_background: D2D1_COLOR_F,
+    pub list_selected: Color,
+    pub tab_active_background: Color,
     /// App.xaml overrides `TabViewItemHeaderBackgroundPointerOver` with
     /// `SubtleFillColorSecondary`. (The resting background is
     /// `SubtleFillColorTransparent` - nothing is painted.)
-    pub tab_hover_background: D2D1_COLOR_F,
+    pub tab_hover_background: Color,
     /// WinUI `TabViewBorderBrush` = `CardStrokeColorDefault`: the tab strip's
     /// BottomBorderLine and the two 4×4 foot crescents. It is BLACK in both
     /// themes - a light stroke here reads as bright nubs at the tab's feet.
-    pub tab_border: D2D1_COLOR_F,
-    pub divider: D2D1_COLOR_F,
+    pub tab_border: Color,
+    pub divider: Color,
     /// `ScrollBarThumbFill` = `ControlStrongFillColorDefault`. Sampled pixel
     /// by pixel from the original app: #9C9EA4 on a #262B38 background, i.e.
     /// white at 54.5%.
-    pub scrollbar_thumb: D2D1_COLOR_F,
+    pub scrollbar_thumb: Color,
     /// `--scrollbar-thumb-hover`. The thumb is OPAQUE in both themes, so a
     /// hover state has to change hue - brightening its alpha does nothing.
-    pub scrollbar_thumb_hover: D2D1_COLOR_F,
+    pub scrollbar_thumb_hover: Color,
     /// The expanded bar's fill (`ScrollBarBackground`).
-    pub scrollbar_track: D2D1_COLOR_F,
+    pub scrollbar_track: Color,
     /// `--color-border-strong`: a control's outline on hover (checkbox…).
-    pub border_strong: D2D1_COLOR_F,
-    pub drive_bar_track: D2D1_COLOR_F,
+    pub border_strong: Color,
+    pub drive_bar_track: Color,
     /// Opaque flyout/menu surface - the acrylic FALLBACK colour, used when the
     /// popup's DWM `DWMSBT_TRANSIENTWINDOW` backdrop is unavailable.
-    pub flyout_background: D2D1_COLOR_F,
+    pub flyout_background: Color,
     /// `MenuFlyoutPresenterBorderBrush` = `SurfaceStrokeColorFlyoutBrush`
     /// (#0F000000 light / #33000000 dark) - darker than `card_stroke`, which
     /// is why the original's menus read as detached from the page.
-    pub flyout_border: D2D1_COLOR_F,
+    pub flyout_border: Color,
     /// Toolbar card fill (CardBackgroundFillColorSecondary).
-    pub toolbar_background: D2D1_COLOR_F,
+    pub toolbar_background: Color,
     /// LayerOnMicaBaseAltFillColorDefault (theme-preview surfaces).
-    pub layer_fill: D2D1_COLOR_F,
+    pub layer_fill: Color,
     /// `ThemedIconAltColor`: the color of a ThemedIcon's `@alt` layers when
     /// TINTED (menus). It's the INVERSE color of the foreground at 40%
     /// (dark = black #66161616, light = white #66F0F0F0). Renders a menu
     /// icon's cutouts/recesses as a translucent gray, instead of the solid
     /// foreground.
-    pub icon_alt: D2D1_COLOR_F,
+    pub icon_alt: Color,
 
     // ── Colour picker chrome ────────────────────────────────────────────────
     //
@@ -167,26 +167,21 @@ pub struct Theme {
     /// The light square of the transparency chequer - `#fff` in
     /// `GradientPicker.tsx`'s `repeating-conic-gradient(#bbb 0% 25%, #fff 0%
     /// 50%)`.
-    pub picker_chequer_a: D2D1_COLOR_F,
+    pub picker_chequer_a: Color,
     /// The dark square of the same chequer - `#bbb`.
-    pub picker_chequer_b: D2D1_COLOR_F,
+    pub picker_chequer_b: Color,
     /// The white ring every picker handle wears - `border: '2px solid #fff'`
     /// on the SV handle, the hue handle and the gradient stop markers
     /// (`ColorPicker.tsx`, `GradientPicker.tsx`).
-    pub picker_handle: D2D1_COLOR_F,
+    pub picker_handle: Color,
     /// The hairline under that ring - `boxShadow: '0 0 0 1px rgba(0,0,0,.5)'`.
     /// The web writes `.5` on the SV handle and `.6` on the slider thumb; the
     /// difference is 0.1 of alpha on a one-DIP outline and is not modelled.
-    pub picker_handle_shadow: D2D1_COLOR_F,
+    pub picker_handle_shadow: Color,
 }
 
-const fn rgba(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
-        r: r as f32 / 255.0,
-        g: g as f32 / 255.0,
-        b: b as f32 / 255.0,
-        a,
-    }
+const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
+    Color::rgba8(r, g, b, a)
 }
 
 impl Theme {
@@ -389,17 +384,20 @@ impl Theme {
 
 }
 
-fn read_dwm_dword(value_name: windows::core::PCWSTR) -> Option<u32> {
-    use windows::core::w;
+/// A DWORD of `HKCU\Software\Microsoft\Windows\DWM` (Windows only).
+#[cfg(windows)]
+fn read_dwm_dword(value_name: &str) -> Option<u32> {
+    use windows::core::{w, HSTRING};
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
+    let value_name = HSTRING::from(value_name);
     let mut value: u32 = 0;
     let mut size = std::mem::size_of::<u32>() as u32;
     unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             w!(r"Software\Microsoft\Windows\DWM"),
-            value_name,
+            &value_name,
             RRF_RT_REG_DWORD,
             None,
             Some(&mut value as *mut _ as *mut _),
@@ -412,10 +410,8 @@ fn read_dwm_dword(value_name: windows::core::PCWSTR) -> Option<u32> {
 
 /// Title-bar tint matching the DWM behavior: when "accent color on title
 /// bars" is enabled, blend the accent into the theme background.
-fn titlebar_tint(mode: ThemeMode, active: bool) -> D2D1_COLOR_F {
-    use windows::core::w;
-
-    let transparent = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+fn titlebar_tint(mode: ThemeMode, active: bool) -> Color {
+    let transparent = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
     // TabBar.xaml: TitlebarArea Background="Transparent" - the Mica
     // backdrop shows through the title band; accent tint only applies in
     // light mode when "accent color on title bars" is enabled. When the
@@ -425,14 +421,14 @@ fn titlebar_tint(mode: ThemeMode, active: bool) -> D2D1_COLOR_F {
     if mode == ThemeMode::Dark {
         return transparent;
     }
-    let prevalence = read_dwm_dword(w!("ColorPrevalence")).unwrap_or(0) != 0;
+    let prevalence = read_dwm_dword("ColorPrevalence").unwrap_or(0) != 0;
     if !prevalence {
         // Transparent: the Mica backdrop shows as-is (and desaturates on its
         // own when inactive).
         return transparent;
     }
     // AccentColor / AccentColorInactive are stored as ABGR.
-    let key = if active { w!("AccentColor") } else { w!("AccentColorInactive") };
+    let key = if active { "AccentColor" } else { "AccentColorInactive" };
     let default = if active { 0x00D47800 } else { 0x009E9E9E };
     let abgr = read_dwm_dword(key).unwrap_or(default);
     let (r, g, b) = (
@@ -446,10 +442,25 @@ fn titlebar_tint(mode: ThemeMode, active: bool) -> D2D1_COLOR_F {
     // against the compiled original, at the same window position (the Mica
     // backdrop depends on position - comparing elsewhere would skew the
     // measurement), comparison from 2026-07-23.
-    D2D1_COLOR_F { r, g, b, a: 0.35 }
+    Color { r, g, b, a: 0.35 }
+}
+
+/// No DWM elsewhere: no accent tint on the title band (the portable backends draw the band
+/// themselves; theme and accent detection per OS is a platform service, PORTABLE-DESKTOP.md 4.9).
+#[cfg(not(windows))]
+fn read_dwm_dword(_value_name: &str) -> Option<u32> {
+    None
+}
+
+/// Whether the system prefers the light theme. Outside Windows this answers `true` until the
+/// platform theme service exists (portal `color-scheme`, `NSApp.effectiveAppearance`).
+#[cfg(not(windows))]
+pub fn system_uses_light_theme() -> bool {
+    true
 }
 
 /// Reads `AppsUseLightTheme` from the registry (1 = light).
+#[cfg(windows)]
 pub fn system_uses_light_theme() -> bool {
     use windows::core::w;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};

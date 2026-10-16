@@ -1,0 +1,12 @@
+[package]
+name         = "kubuno-desktop-fonts"
+version.workspace    = true
+edition.workspace    = true
+# The crate's code is AGPL like the workspace; the font files under fonts/ keep their own licence
+# (fonts/selawik/OFL.txt: SIL Open Font License 1.1, Reserved Font Name "Selawik").
+license.workspace    = true
+repository.workspace = true
+description  = "The fonts the Kubuno desktop bundles on every OS (owner decision D1, 2026-10-16): the UI family Selawik (Microsoft, SIL OFL 1.1), embedded in the binary and loaded from memory, never registered system-wide."
+include      = ["src/**", "fonts/**", "Cargo.toml"]
+
+[dependencies]

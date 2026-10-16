@@ -9,6 +9,22 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+### Added
+- **Portable rendering spike (S1, work in progress on a branch).** Three new crates: `kubuno-desktop-gfx` (the
+  backend-neutral graphics vocabulary: `Color` with the fields of `D2D1_COLOR_F`, `Rect`, `Point`, `Affine`, `Path`,
+  `TextFormat`, `TextAlign`, `Image`, `Brush`, `Pen`), `kubuno-desktop-fonts` (the bundled UI font Selawik, SIL Open
+  Font License 1.1, loaded from memory on every OS) and `kubuno-desktop-raster` (a `Canvas` drawn on the CPU with
+  tiny-skia, text shaped by parley/harfrust from the bundled font only, glyph and shadow caches). Its `canvas-parity`
+  example renders every Files control in every state to PNG and compares it with Direct2D; `canvas-viewer` shows the
+  sheet live with hover.
+
+### Changed
+- **`kubuno-drive-desktop-app-controls` builds on Windows, Linux and macOS.** The `Canvas` trait, `Theme`,
+  `TextFormats`, the embedded images and the vector icons use the portable types; the Direct2D renderer and a
+  Direct2D `Canvas` (`D2dCanvas`) are Windows-only and convert at their boundary (DirectWrite formats, bitmaps and
+  icon geometries are created once and cached). Windows output through Direct2D is unchanged. The crates that build
+  on top of it (`kubuno-desktop-controls`, `-ui`, `-views`, ...) are not migrated yet on this branch (milestone M1).
+
 ## [0.1.6-alpha] - 2026-10-16
 
 ### Added

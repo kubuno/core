@@ -1,0 +1,41 @@
+[package]
+name         = "kubuno-desktop-raster"
+version.workspace    = true
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+description  = "The portable Canvas of the Kubuno desktop (spike S1, docs/PORTABLE-DESKTOP.md): CPU rasterisation with tiny-skia, text shaped and laid out by parley (fontique, harfrust) from the bundled UI font only, glyph outlines from skrifa into a coverage cache. Same code + same font files + same scale = the same pixels on Windows, Linux and macOS."
+
+[dependencies]
+kubuno-desktop-gfx.workspace                = true
+kubuno-desktop-fonts.workspace              = true
+kubuno-drive-desktop-app-controls.workspace = true
+tracing.workspace                           = true
+
+# Determinism: every float function of the raster path comes from libm (pure Rust), never from the
+# platform's C runtime, so Windows, Linux and macOS compute the same bits.
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["simd", "no-std-float"] }
+kurbo     = { version = "0.13.1", default-features = false, features = ["libm"] }
+libm      = "0.2"
+# Text: shaping (harfrust), bidi, line breaking and layout; fontique restricted to the bundled faces
+# (no system font enumeration, so no fontconfig/CoreText/DirectWrite discovery).
+parley    = { version = "=0.12.0", default-features = false, features = ["std"] }
+skrifa    = "=0.44.0"   # the version parley 0.12 shapes with (one copy in the binary)
+png       = "0.18"
+
+[dev-dependencies]
+# The live viewer of the canvas-parity example (allowed for the spike; never Tauri/wry/tao).
+winit      = "0.30.13"
+softbuffer = "0.4.8"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Dxgi_Common", "Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+
+[[example]]
+name = "canvas-parity"
+path = "examples/canvas_parity/main.rs"
+
+[[example]]
+name = "canvas-viewer"
+path = "examples/canvas_viewer/main.rs"
+

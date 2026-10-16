@@ -1,0 +1,88 @@
+//! The fonts the Kubuno desktop bundles on every OS.
+//!
+//! Owner decision D1 (2026-10-16, PORTABLE-DESKTOP.md 5.1): the interface is set in **Selawik**, bundled
+//! on Windows, Linux and macOS alike, so the same font files produce the same pixels everywhere.
+//! Selawik is Microsoft's open font (SIL Open Font License 1.1, see `fonts/selawik/OFL.txt`), metric
+//! compatible with Segoe UI, taken unmodified from the official release
+//! (<https://github.com/microsoft/Selawik/releases/tag/1.01>, `Selawik_Release.zip`).
+//!
+//! The files are embedded (`include_bytes!`) and handed to the text engines from memory: nothing is
+//! installed or registered with the operating system. Documents use the system fonts of each OS
+//! (decision D2) and are not covered here.
+
+/// The family name the bundled UI faces declare.
+pub const UI_FAMILY: &str = "Selawik";
+
+/// One bundled face: its file name, CSS weight and bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct Face {
+    pub file: &'static str,
+    /// The face's family name as the font itself declares it (Selawik 1.01 has no typographic family
+    /// entry, so each weight other than Regular/Bold is its own family name).
+    pub family: &'static str,
+    pub weight: u16,
+    pub italic: bool,
+    pub data: &'static [u8],
+}
+
+/// The UI faces, lightest first. Selawik 1.01 has five weights and no italics.
+pub const UI_FACES: &[Face] = &[
+    Face { file: "selawkl.ttf", family: "Selawik Light", weight: 300, italic: false, data: include_bytes!("../fonts/selawik/selawkl.ttf") },
+    Face { file: "selawksl.ttf", family: "Selawik Semilight", weight: 350, italic: false, data: include_bytes!("../fonts/selawik/selawksl.ttf") },
+    Face { file: "selawk.ttf", family: "Selawik", weight: 400, italic: false, data: include_bytes!("../fonts/selawik/selawk.ttf") },
+    Face { file: "selawksb.ttf", family: "Selawik Semibold", weight: 600, italic: false, data: include_bytes!("../fonts/selawik/selawksb.ttf") },
+    Face { file: "selawkb.ttf", family: "Selawik", weight: 700, italic: false, data: include_bytes!("../fonts/selawik/selawkb.ttf") },
+];
+
+/// The licence the font files are distributed under (to ship next to a binary or show in an About box).
+pub const UI_FONT_LICENSE: &str = include_str!("../fonts/selawik/OFL.txt");
+
+/// The bundled face closest to `weight`, by the CSS font matching rule (section 5.2 of CSS Fonts 4):
+/// for 400..=500 try up to 500 first, then lighter, then heavier; below 400 lighter first; above 500
+/// heavier first. Deterministic, so every backend picks the same face.
+pub fn ui_face_for_weight(weight: u16) -> &'static Face {
+    let exact = UI_FACES.iter().find(|f| f.weight == weight);
+    if let Some(f) = exact {
+        return f;
+    }
+    let lighter = || UI_FACES.iter().filter(|f| f.weight < weight).max_by_key(|f| f.weight);
+    let heavier = || UI_FACES.iter().filter(|f| f.weight > weight).min_by_key(|f| f.weight);
+    let found = if (400..=500).contains(&weight) {
+        UI_FACES
+            .iter()
+            .filter(|f| f.weight > weight && f.weight <= 500)
+            .min_by_key(|f| f.weight)
+            .or_else(lighter)
+            .or_else(heavier)
+    } else if weight < 400 {
+        lighter().or_else(heavier)
+    } else {
+        heavier().or_else(lighter)
+    };
+    // UI_FACES is never empty.
+    found.unwrap_or(&UI_FACES[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_face_is_a_truetype_file() {
+        for face in UI_FACES {
+            assert_eq!(&face.data[..4], &[0, 1, 0, 0], "{}", face.file);
+        }
+        assert!(UI_FONT_LICENSE.contains("SIL Open Font License"));
+    }
+
+    #[test]
+    fn weight_matching_follows_css() {
+        assert_eq!(ui_face_for_weight(400).weight, 400);
+        // 500 (medium) has no face: CSS falls back to the lighter 400 first.
+        assert_eq!(ui_face_for_weight(500).weight, 400);
+        assert_eq!(ui_face_for_weight(600).weight, 600);
+        assert_eq!(ui_face_for_weight(650).weight, 700);
+        assert_eq!(ui_face_for_weight(200).weight, 300);
+        assert_eq!(ui_face_for_weight(900).weight, 700);
+    }
+}

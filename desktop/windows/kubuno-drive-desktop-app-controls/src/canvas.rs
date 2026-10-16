@@ -18,10 +18,10 @@
 //! COMPOSITES, not primitives, and they depend on types that live in
 //! `kubuno-drive-desktop` (so unknown here):
 //!
-//! * **`shell_icon`** - resolves an `ID2D1Bitmap1` from the app's
+//! * **`shell_icon`** - resolves an `Image` from the app's
 //!   `IconCache`. A control NEVER does this resolution itself. The app
 //!   resolves the bitmap BEFORE drawing and passes it into the control's view
-//!   struct as `Option<&ID2D1Bitmap1>`; the control renders it via
+//!   struct as `Option<&Image>`; the control renders it via
 //!   [`Canvas::image`].
 //! * **`draw_scrollbar`** - takes a `Scrollbar` (a `kubuno-drive-desktop` type) and
 //!   composes track + thumb + chevrons. Stays app-side, or moves to a
@@ -30,16 +30,26 @@
 //!   composes selection + text + caret with clipping. Stays app-side.
 //!
 //! See the detailed contract at the bottom of this file.
+//!
+//! # Portable types (spike S1, PORTABLE-DESKTOP.md 2.4 / 4.3)
+//!
+//! The trait names no Direct2D/DirectWrite type any more: colours are
+//! [`kubuno_desktop_gfx::Color`] (same fields as `D2D1_COLOR_F`), text formats
+//! are [`kubuno_desktop_gfx::TextFormat`] values, alignment is
+//! [`kubuno_desktop_gfx::TextAlign`] and bitmaps are [`kubuno_desktop_gfx::Image`].
+//! Two backends implement it: the Direct2D one (Windows; it converts at its
+//! boundary and caches the DirectWrite formats and uploaded bitmaps) and the
+//! portable raster one (`kubuno-desktop-raster`, every OS).
 
 use crate::geometry::Rect;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_TEXT_ALIGNMENT};
+use kubuno_desktop_gfx::Color;
+use kubuno_desktop_gfx::Image;
+use kubuno_desktop_gfx::{TextAlign, TextFormat};
 
 /// The drawing surface a control receives to paint itself.
 ///
-/// Implemented by the app's `Painter` (Direct2D). Signatures are IDENTICAL to
-/// `Painter`'s inherent methods: the implementation forwards.
+/// Implemented by the Direct2D painters (Windows) and by the portable raster
+/// canvas (`kubuno-desktop-raster`).
 ///
 /// The trait is object-safe (`&dyn Canvas`): every method takes `&self`, no
 /// generic parameter/return, no bare `Self`.
@@ -51,7 +61,7 @@ pub trait Canvas {
     /// The current theme (resolved light/dark colors + system accent).
     fn theme(&self) -> &crate::Theme;
 
-    /// The shared DirectWrite formats (body, titles, icon glyphs…).
+    /// The shared text formats (body, titles, icon glyphs…), as portable values.
     fn formats(&self) -> &crate::TextFormats;
 
     /// The current DPI scale factor (`dpi / 96`), already clamped to > 0.
@@ -62,11 +72,11 @@ pub trait Canvas {
     // ------------------------------------------------------------------
 
     /// Fills a rounded-corner rectangle, aligned to the pixel grid.
-    fn fill_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F);
+    fn fill_rounded(&self, rect: &Rect, radius: f32, color: &Color);
 
     /// Fills a rectangle where ONLY the TOP corners are rounded - the shape of
     /// a tab's `TabContainer` (`TopCornerRadiusFilterConverter`).
-    fn fill_top_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F);
+    fn fill_top_rounded(&self, rect: &Rect, radius: f32, color: &Color);
 
     /// Fills the triangle `a`→`b`→`c` with `color`, anti-aliased - used for the
     /// tooltip arrow. A stack of one-pixel bands rendered it as a hard, jagged
@@ -75,7 +85,7 @@ pub trait Canvas {
     /// detached while the grounded sides looked clean. A single filled path is
     /// smooth on every side. The default does nothing; only a real renderer
     /// draws it, so a headless canvas simply omits the cosmetic arrow.
-    fn fill_triangle(&self, _a: (f32, f32), _b: (f32, f32), _c: (f32, f32), _color: &D2D1_COLOR_F) {}
+    fn fill_triangle(&self, _a: (f32, f32), _b: (f32, f32), _c: (f32, f32), _color: &Color) {}
 
     /// Strokes an arc of the circle of `radius` around `centre`, `width` DIP
     /// thick with ROUND caps - the moving quarter of a spinner, the web's
@@ -92,7 +102,7 @@ pub trait Canvas {
         start: f32,
         sweep: f32,
         width: f32,
-        color: &D2D1_COLOR_F,
+        color: &Color,
     ) {
         let half = width / 2.0;
         let steps = ((sweep.abs() * radius) / (width * 0.5)).ceil().max(1.0) as usize;
@@ -105,11 +115,11 @@ pub trait Canvas {
 
     /// Strokes a rounded border exactly one physical pixel wide, centered on
     /// pixel centers (crisp border at any DPI).
-    fn stroke_rounded(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F);
+    fn stroke_rounded(&self, rect: &Rect, radius: f32, color: &Color);
 
     /// Strokes a rounded border `width` DIP thick, inward - the 2 DIP
     /// selection border of the `ListViewItemPresenter`.
-    fn stroke_rounded_w(&self, rect: &Rect, radius: f32, color: &D2D1_COLOR_F, width: f32);
+    fn stroke_rounded_w(&self, rect: &Rect, radius: f32, color: &Color, width: f32);
 
     // ------------------------------------------------------------------
     // Text primitives.
@@ -117,26 +127,26 @@ pub trait Canvas {
 
     /// Draws text in `rect`, left-aligned or horizontally centered, always
     /// vertically centered.
-    fn text(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F, centered: bool);
+    fn text(&self, text: &str, rect: &Rect, format: &TextFormat, color: &Color, centered: bool);
 
-    /// Like [`Canvas::text`], but with an explicit DirectWrite alignment.
+    /// Like [`Canvas::text`], but with an explicit horizontal alignment.
     fn text_aligned(
         &self,
         text: &str,
         rect: &Rect,
-        format: &IDWriteTextFormat,
-        color: &D2D1_COLOR_F,
-        alignment: DWRITE_TEXT_ALIGNMENT,
+        format: &TextFormat,
+        color: &Color,
+        alignment: TextAlign,
     );
 
     /// Left-aligned text, truncated with an ELLIPSIS (« … ») at the right
     /// edge - the `TextTrimming.CharacterEllipsis` of the original TextBlocks.
-    fn text_ellipsis(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F);
+    fn text_ellipsis(&self, text: &str, rect: &Rect, format: &TextFormat, color: &Color);
 
     /// Like [`Canvas::text_ellipsis`], but the text is horizontally CENTERED
     /// (the alignment lives on the layout, not the shared format, so it does
     /// not leak into other calls).
-    fn text_ellipsis_center(&self, text: &str, rect: &Rect, format: &IDWriteTextFormat, color: &D2D1_COLOR_F);
+    fn text_ellipsis_center(&self, text: &str, rect: &Rect, format: &TextFormat, color: &Color);
 
     // ------------------------------------------------------------------
     // Image primitives (bitmaps ALREADY resolved - see `shell_icon` contract).
@@ -144,10 +154,10 @@ pub trait Canvas {
 
     /// Draws a bitmap as a square icon centered in `rect`, aligned to the
     /// pixel grid at its native `size` DIP (no resampling).
-    fn image(&self, bitmap: &ID2D1Bitmap1, rect: &Rect, size: f32);
+    fn image(&self, bitmap: &Image, rect: &Rect, size: f32);
 
     /// Like [`Canvas::image`], with an `alpha` opacity (0..=1).
-    fn image_alpha(&self, bitmap: &ID2D1Bitmap1, rect: &Rect, size: f32, alpha: f32);
+    fn image_alpha(&self, bitmap: &Image, rect: &Rect, size: f32, alpha: f32);
 
     // ------------------------------------------------------------------
     // Vector icon primitives (ThemedIcon geometries from the original).
@@ -159,7 +169,7 @@ pub trait Canvas {
     ///
     /// `name` is the geometry's name (static literal: icons are code
     /// constants, as in the original).
-    fn vector_icon(&self, name: &'static str, rect: &Rect, size: f32, color: &D2D1_COLOR_F);
+    fn vector_icon(&self, name: &'static str, rect: &Rect, size: f32, color: &Color);
 
     /// MULTI-LAYER ThemedIcon: each layer is painted according to its role -
     /// foreground (`fg`), accent (`accent`), or contrast (white) - the
@@ -169,17 +179,17 @@ pub trait Canvas {
         name: &'static str,
         rect: &Rect,
         size: f32,
-        fg: &D2D1_COLOR_F,
-        accent: &D2D1_COLOR_F,
+        fg: &Color,
+        accent: &Color,
     );
 
     // ------------------------------------------------------------------
     // Measurement & shadow.
     // ------------------------------------------------------------------
 
-    /// Exact text width via DirectWrite (caret/selection positioning, tight
+    /// Exact text width from the backend's text engine (caret/selection positioning, tight
     /// sizing).
-    fn measure(&self, text: &str, format: &IDWriteTextFormat) -> f32;
+    fn measure(&self, text: &str, format: &TextFormat) -> f32;
 
     /// Soft drop shadow under a card (approximates WinUI's `ThemeShadow`).
     fn draw_card_shadow(&self, rect: &Rect, radius: f32);
@@ -277,14 +287,14 @@ pub trait Canvas {
     /// The parent surface's fill, as most recently pushed. The default returns
     /// the theme's window background - a Canvas that has not yet implemented
     /// the stack still speaks the rule, from the outermost surface down.
-    fn current_bg(&self) -> D2D1_COLOR_F {
+    fn current_bg(&self) -> Color {
         self.theme().window_background
     }
 
     /// Announces a new parent surface. Children painted between this call and
     /// the matching [`Canvas::pop_bg`] see `colour` as their default background.
     /// Default is a no-op, again to keep an out-of-date Canvas compilable.
-    fn push_bg(&self, _colour: D2D1_COLOR_F) {}
+    fn push_bg(&self, _colour: Color) {}
 
     /// Pops the last [`Canvas::push_bg`].
     fn pop_bg(&self) {}
@@ -301,6 +311,10 @@ pub trait Canvas {
     /// The Direct2D / DirectWrite renderer this surface draws with, when it
     /// has one and lets a higher drawing layer use its device context
     /// directly. `None` (the default) for a surface that does not.
+    ///
+    /// Windows only, and transitional: Canvas v2 (transforms, layers, paths,
+    /// text layouts) replaces this escape hatch (PORTABLE-DESKTOP.md 4.3).
+    #[cfg(windows)]
     fn graphics_renderer(&self) -> Option<&crate::Renderer> {
         None
     }

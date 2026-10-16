@@ -1,21 +1,13 @@
-//! The original app's ThemedIcon vector paths, rendered as Direct2D
-//! geometries. Path data is extracted verbatim from
-//! `Files.App.Controls/ThemedIcon/Styles/*.xaml` (OutlineIconData) into
-//! `assets/themed-icons.txt`; the mini-language is SVG path syntax
-//! (M/L/H/V/C/S/Z + relatives), 16×16 design units.
+//! The original app's ThemedIcon vector paths, parsed into portable `kurbo` paths. Path data is
+//! extracted verbatim from `Files.App.Controls/ThemedIcon/Styles/*.xaml` (OutlineIconData) into
+//! `assets/themed-icons.txt`; the mini-language is SVG path syntax (M/L/H/V/C/S/A/Z + relatives),
+//! 16×16 design units. Each backend turns the paths into its own geometry: the raster canvas fills
+//! them directly, the Direct2D backend builds (and caches) an `ID2D1PathGeometry` per layer.
 
 use std::collections::HashMap;
 
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
-    D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D_SIZE_F,
-};
-use windows::Win32::Graphics::Direct2D::{
-    ID2D1Factory, ID2D1PathGeometry, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
-    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, D2D1_STROKE_STYLE_PROPERTIES,
-    D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
-};
-
+use kubuno_desktop_gfx::{Color, FillRule, Path};
+use kurbo::{PathEl, Point};
 pub mod data;
 
 pub use data::{LayerRole, ThemedIconColorType, ThemedIconLayers, ThemedIconTypes, ToggleBehaviors};
@@ -55,12 +47,15 @@ fn headers() -> &'static Headers {
 
 /// A geometric layer ready to paint: its path, role and opacity.
 pub struct IconLayer {
-    pub geometry: ID2D1PathGeometry,
+    /// The outline, in design units (the icon's viewbox).
+    pub path: Path,
+    /// XAML's default is even-odd; an `F1` prefix selects non-zero.
+    pub fill_rule: FillRule,
     pub role: LayerRole,
     pub opacity: f32,
     /// A fixed brand colour (`@#rrggbb`), which overrides the role. Module
     /// logos are multi-coloured with hard-coded fills, exactly as on the web.
-    pub color: Option<D2D1_COLOR_F>,
+    pub color: Option<Color>,
     /// Stroke width in DESIGN units when the layer is drawn as an outline
     /// rather than filled - Lucide icons are strokes, not solid shapes.
     pub stroke: Option<f32>,
@@ -70,33 +65,17 @@ pub struct IconLayer {
     pub transform: [f32; 6],
 }
 
+/// The parsed icons, built lazily and kept for the life of the owner (one per renderer / canvas).
 #[derive(Default)]
 pub struct VectorIcons {
     cache: HashMap<&'static str, Option<(Vec<IconLayer>, f32)>>,
-    stroke_style: Option<ID2D1StrokeStyle>,
 }
 
 impl VectorIcons {
-    /// Round caps and joins - how Lucide draws every icon.
-    pub fn stroke_style(&mut self, factory: &ID2D1Factory) -> Option<&ID2D1StrokeStyle> {
-        if self.stroke_style.is_none() {
-            let props = D2D1_STROKE_STYLE_PROPERTIES {
-                startCap: D2D1_CAP_STYLE_ROUND,
-                endCap: D2D1_CAP_STYLE_ROUND,
-                dashCap: D2D1_CAP_STYLE_ROUND,
-                lineJoin: D2D1_LINE_JOIN_ROUND,
-                miterLimit: 10.0,
-                ..Default::default()
-            };
-            self.stroke_style = unsafe { factory.CreateStrokeStyle(&props, None).ok() };
-        }
-        self.stroke_style.as_ref()
-    }
-
     /// All layers of an icon, with its viewbox (16 for ThemedIcon, 20 for
     /// `PathIcons.xaml @20`). A single-layer icon (one line, no `@` prefix)
     /// yields a single `Base` layer.
-    pub fn get_layers(&mut self, factory: &ID2D1Factory, name: &'static str) -> Option<(&[IconLayer], f32)> {
+    pub fn get_layers(&mut self, name: &'static str) -> Option<(&[IconLayer], f32)> {
         self.cache
             .entry(name)
             .or_insert_with(|| {
@@ -104,8 +83,9 @@ impl VectorIcons {
                 let built: Vec<IconLayer> = layers
                     .into_iter()
                     .filter_map(|spec| {
-                        build_geometry(factory, spec.path).map(|geometry| IconLayer {
-                            geometry,
+                        parse_path(spec.path).map(|(path, fill_rule)| IconLayer {
+                            path,
+                            fill_rule,
                             role: spec.role,
                             opacity: spec.opacity,
                             color: spec.color,
@@ -120,14 +100,13 @@ impl VectorIcons {
             .map(|(l, v)| (l.as_slice(), *v))
     }
 
-    /// The `Base` geometry (foreground) and the viewbox - for single-color
+    /// The `Base` path (foreground) and the viewbox - for single-color
     /// callers (the vast majority of icons).
-    pub fn get(&mut self, factory: &ID2D1Factory, name: &'static str) -> Option<(&ID2D1PathGeometry, f32)> {
-        let (layers, v) = self.get_layers(factory, name)?;
-        layers.first().map(|l| (&l.geometry, v))
+    pub fn get(&mut self, name: &'static str) -> Option<(&Path, f32)> {
+        let (layers, v) = self.get_layers(name)?;
+        layers.first().map(|l| (&l.path, v))
     }
 }
-
 /// The embedded name matching `name`, if this icon exists.
 ///
 /// Drawing takes a `&'static str`, and the names a server sends are runtime
@@ -238,7 +217,7 @@ struct LayerSpec {
     path: &'static str,
     role: LayerRole,
     opacity: f32,
-    color: Option<D2D1_COLOR_F>,
+    color: Option<Color>,
     stroke: Option<f32>,
     transform: [f32; 6],
 }
@@ -256,13 +235,13 @@ fn numbers<const N: usize>(s: &str) -> Option<[f32; N]> {
 }
 
 /// `#rrggbb` → a colour. Anything malformed is ignored rather than guessed.
-fn parse_hex(s: &str) -> Option<D2D1_COLOR_F> {
+fn parse_hex(s: &str) -> Option<Color> {
     let s = s.strip_prefix('#')?;
     if s.len() != 6 {
         return None;
     }
     let v = u32::from_str_radix(s, 16).ok()?;
-    Some(D2D1_COLOR_F {
+    Some(Color {
         r: ((v >> 16) & 0xFF) as f32 / 255.0,
         g: ((v >> 8) & 0xFF) as f32 / 255.0,
         b: (v & 0xFF) as f32 / 255.0,
@@ -382,187 +361,182 @@ fn section_in(data: &'static str, name: &str) -> Option<(Vec<LayerSpec>, f32)> {
     None
 }
 
-/// Minimal SVG path parser feeding a D2D geometry sink.
-fn build_geometry(factory: &ID2D1Factory, data: &str) -> Option<ID2D1PathGeometry> {
-    unsafe {
-        let geometry = factory.CreatePathGeometry().ok()?;
-        let sink = geometry.Open().ok()?;
-        // XAML default fill rule: EvenOdd; an "F1" prefix selects Nonzero.
-        let mut data = data.trim();
-        let mut fill_mode = D2D1_FILL_MODE_ALTERNATE;
-        if let Some(rest) = data.strip_prefix("F1") {
-            fill_mode = D2D1_FILL_MODE_WINDING;
-            data = rest.trim_start();
-        } else if let Some(rest) = data.strip_prefix("F0") {
-            data = rest.trim_start();
-        }
-        sink.SetFillMode(fill_mode);
+/// Tolerance (design units) of the arc-to-cubic conversion: arcs become cubic Béziers far below a
+/// device pixel at any icon size (an icon is 16 to 572 units drawn at most a few hundred pixels).
+const ARC_TOLERANCE: f64 = 1e-3;
 
-        let mut chars = data.chars().peekable();
-        let mut command = ' ';
-        let mut current = windows_numerics::Vector2::default();
-        let mut start = windows_numerics::Vector2::default();
-        let mut last_c2 = windows_numerics::Vector2::default();
-        let mut in_figure = false;
+/// Minimal SVG path parser producing a portable path and its fill rule.
+///
+/// The same mini-language as before (XAML path markup: `F0`/`F1` fill rule prefix, M/L/H/V/C/S/A/Z
+/// and their relative forms, implicit repeats, "1.5.5" = 1.5, 0.5). Arcs become cubic Béziers here,
+/// so every backend draws the same curves.
+fn parse_path(data: &str) -> Option<(Path, FillRule)> {
+    // XAML default fill rule: EvenOdd; an "F1" prefix selects Nonzero.
+    let mut data = data.trim();
+    let mut fill_rule = FillRule::EvenOdd;
+    if let Some(rest) = data.strip_prefix("F1") {
+        fill_rule = FillRule::NonZero;
+        data = rest.trim_start();
+    } else if let Some(rest) = data.strip_prefix("F0") {
+        data = rest.trim_start();
+    }
 
-        let read_number = |chars: &mut std::iter::Peekable<std::str::Chars>| -> Option<f32> {
-            let mut s = String::new();
-            while let Some(&c) = chars.peek() {
-                if c == ',' || c.is_whitespace() {
-                    chars.next();
-                    if !s.is_empty() {
-                        break;
-                    }
-                } else if c == '-' && !s.is_empty() && !s.ends_with('e') {
-                    break;
-                } else if c.is_ascii_digit() || c == '.' && !s.contains('.') || c == '-' {
-                    // A second '.' starts a new number ("1.5.5" = 1.5, 0.5).
-                    if c == '.' && s.contains('.') {
-                        break;
-                    }
-                    s.push(c);
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            s.parse().ok()
-        };
+    let mut path = Path::new();
+    let mut chars = data.chars().peekable();
+    let mut command = ' ';
+    let mut current = Point::ZERO;
+    let mut start = Point::ZERO;
+    let mut last_c2 = Point::ZERO;
+    let mut in_figure = false;
 
-        loop {
-            // Next command letter, or implicit repeat of the previous one.
-            while let Some(&c) = chars.peek() {
-                if c.is_whitespace() || c == ',' {
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            let Some(&next) = chars.peek() else { break };
-            if next.is_alphabetic() {
-                command = next;
+    let read_number = |chars: &mut std::iter::Peekable<std::str::Chars>| -> Option<f32> {
+        let mut s = String::new();
+        while let Some(&c) = chars.peek() {
+            if c == ',' || c.is_whitespace() {
                 chars.next();
-            } else if command == 'm' {
-                command = 'l'; // SVG: subsequent implicit pairs after m are lineto
-            } else if command == 'M' {
-                command = 'L';
+                if !s.is_empty() {
+                    break;
+                }
+            } else if c == '-' && !s.is_empty() && !s.ends_with('e') {
+                break;
+            } else if c.is_ascii_digit() || c == '.' && !s.contains('.') || c == '-' {
+                // A second '.' starts a new number ("1.5.5" = 1.5, 0.5).
+                if c == '.' && s.contains('.') {
+                    break;
+                }
+                s.push(c);
+                chars.next();
+            } else {
+                break;
             }
+        }
+        s.parse().ok()
+    };
+    // Coordinates are parsed as f32 (as the Direct2D sink took them) and widened, so both backends
+    // start from the very same values.
+    let pt = |x: f32, y: f32| Point::new(x as f64, y as f64);
+    let offset = |base: Point, x: f32, y: f32, rel: bool| {
+        if rel {
+            pt((base.x as f32) + x, (base.y as f32) + y)
+        } else {
+            pt(x, y)
+        }
+    };
 
-            let rel = command.is_lowercase();
-            match command.to_ascii_lowercase() {
-                'm' => {
-                    let x = read_number(&mut chars)?;
-                    let y = read_number(&mut chars)?;
-                    if in_figure {
-                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
-                    }
-                    current = if rel {
-                        windows_numerics::Vector2 { X: current.X + x, Y: current.Y + y }
-                    } else {
-                        windows_numerics::Vector2 { X: x, Y: y }
-                    };
-                    start = current;
-                    sink.BeginFigure(current, D2D1_FIGURE_BEGIN_FILLED);
-                    in_figure = true;
-                }
-                'l' => {
-                    let x = read_number(&mut chars)?;
-                    let y = read_number(&mut chars)?;
-                    current = if rel {
-                        windows_numerics::Vector2 { X: current.X + x, Y: current.Y + y }
-                    } else {
-                        windows_numerics::Vector2 { X: x, Y: y }
-                    };
-                    sink.AddLine(current);
-                }
-                'h' => {
-                    let x = read_number(&mut chars)?;
-                    current.X = if rel { current.X + x } else { x };
-                    sink.AddLine(current);
-                }
-                'v' => {
-                    let y = read_number(&mut chars)?;
-                    current.Y = if rel { current.Y + y } else { y };
-                    sink.AddLine(current);
-                }
-                'c' | 's' => {
-                    let (p1, p2, p3);
-                    if command.eq_ignore_ascii_case(&'c') {
-                        let (x1, y1) = (read_number(&mut chars)?, read_number(&mut chars)?);
-                        let (x2, y2) = (read_number(&mut chars)?, read_number(&mut chars)?);
-                        let (x3, y3) = (read_number(&mut chars)?, read_number(&mut chars)?);
-                        p1 = offset(current, x1, y1, rel);
-                        p2 = offset(current, x2, y2, rel);
-                        p3 = offset(current, x3, y3, rel);
-                    } else {
-                        // Smooth curve: first control = reflection of last c2.
-                        let (x2, y2) = (read_number(&mut chars)?, read_number(&mut chars)?);
-                        let (x3, y3) = (read_number(&mut chars)?, read_number(&mut chars)?);
-                        p1 = windows_numerics::Vector2 {
-                            X: 2.0 * current.X - last_c2.X,
-                            Y: 2.0 * current.Y - last_c2.Y,
-                        };
-                        p2 = offset(current, x2, y2, rel);
-                        p3 = offset(current, x3, y3, rel);
-                    }
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p1, point2: p2, point3: p3 });
-                    last_c2 = p2;
-                    current = p3;
-                    continue; // skip the reset of last_c2 below
-                }
-                'a' => {
-                    // Elliptical arc: rx ry x-rotation large-arc sweep x y.
-                    let rx = read_number(&mut chars)?;
-                    let ry = read_number(&mut chars)?;
-                    let rotation = read_number(&mut chars)?;
-                    let large = read_number(&mut chars)?;
-                    let sweep = read_number(&mut chars)?;
-                    let x = read_number(&mut chars)?;
-                    let y = read_number(&mut chars)?;
-                    let end = offset(current, x, y, rel);
-                    sink.AddArc(&D2D1_ARC_SEGMENT {
-                        point: end,
-                        size: D2D_SIZE_F { width: rx, height: ry },
-                        rotationAngle: rotation,
-                        sweepDirection: if sweep != 0.0 {
-                            D2D1_SWEEP_DIRECTION_CLOCKWISE
-                        } else {
-                            D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
-                        },
-                        arcSize: if large != 0.0 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
-                    });
-                    current = end;
-                }
-                'z' => {
-                    if in_figure {
-                        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-                        in_figure = false;
-                    }
-                    current = start;
-                }
-                _ => {
-                    tracing::warn!("unsupported path command '{command}'");
-                    return None;
-                }
+    loop {
+        // Next command letter, or implicit repeat of the previous one.
+        while let Some(&c) = chars.peek() {
+            if c.is_whitespace() || c == ',' {
+                chars.next();
+            } else {
+                break;
             }
-            last_c2 = current;
         }
-        if in_figure {
-            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        let Some(&next) = chars.peek() else { break };
+        if next.is_alphabetic() {
+            command = next;
+            chars.next();
+        } else if command == 'm' {
+            command = 'l'; // SVG: subsequent implicit pairs after m are lineto
+        } else if command == 'M' {
+            command = 'L';
         }
-        sink.Close().ok()?;
-        Some(geometry)
-    }
-}
 
-fn offset(base: windows_numerics::Vector2, x: f32, y: f32, rel: bool) -> windows_numerics::Vector2 {
-    if rel {
-        windows_numerics::Vector2 { X: base.X + x, Y: base.Y + y }
-    } else {
-        windows_numerics::Vector2 { X: x, Y: y }
+        let rel = command.is_lowercase();
+        match command.to_ascii_lowercase() {
+            'm' => {
+                let x = read_number(&mut chars)?;
+                let y = read_number(&mut chars)?;
+                current = offset(current, x, y, rel);
+                start = current;
+                // A new figure; an open previous one simply ends (Direct2D's FIGURE_END_OPEN).
+                path.push(PathEl::MoveTo(current));
+                in_figure = true;
+            }
+            'l' => {
+                let x = read_number(&mut chars)?;
+                let y = read_number(&mut chars)?;
+                current = offset(current, x, y, rel);
+                path.push(PathEl::LineTo(current));
+            }
+            'h' => {
+                let x = read_number(&mut chars)?;
+                current = pt(if rel { current.x as f32 + x } else { x }, current.y as f32);
+                path.push(PathEl::LineTo(current));
+            }
+            'v' => {
+                let y = read_number(&mut chars)?;
+                current = pt(current.x as f32, if rel { current.y as f32 + y } else { y });
+                path.push(PathEl::LineTo(current));
+            }
+            'c' | 's' => {
+                let (p1, p2, p3);
+                if command.eq_ignore_ascii_case(&'c') {
+                    let (x1, y1) = (read_number(&mut chars)?, read_number(&mut chars)?);
+                    let (x2, y2) = (read_number(&mut chars)?, read_number(&mut chars)?);
+                    let (x3, y3) = (read_number(&mut chars)?, read_number(&mut chars)?);
+                    p1 = offset(current, x1, y1, rel);
+                    p2 = offset(current, x2, y2, rel);
+                    p3 = offset(current, x3, y3, rel);
+                } else {
+                    // Smooth curve: first control = reflection of last c2.
+                    let (x2, y2) = (read_number(&mut chars)?, read_number(&mut chars)?);
+                    let (x3, y3) = (read_number(&mut chars)?, read_number(&mut chars)?);
+                    p1 = pt(
+                        2.0 * current.x as f32 - last_c2.x as f32,
+                        2.0 * current.y as f32 - last_c2.y as f32,
+                    );
+                    p2 = offset(current, x2, y2, rel);
+                    p3 = offset(current, x3, y3, rel);
+                }
+                path.push(PathEl::CurveTo(p1, p2, p3));
+                last_c2 = p2;
+                current = p3;
+                continue; // skip the reset of last_c2 below
+            }
+            'a' => {
+                // Elliptical arc: rx ry x-rotation large-arc sweep x y.
+                let rx = read_number(&mut chars)?;
+                let ry = read_number(&mut chars)?;
+                let rotation = read_number(&mut chars)?;
+                let large = read_number(&mut chars)?;
+                let sweep = read_number(&mut chars)?;
+                let x = read_number(&mut chars)?;
+                let y = read_number(&mut chars)?;
+                let end = offset(current, x, y, rel);
+                let svg_arc = kurbo::SvgArc {
+                    from: current,
+                    to: end,
+                    radii: kurbo::Vec2::new(rx as f64, ry as f64),
+                    x_rotation: (rotation as f64).to_radians(),
+                    large_arc: large != 0.0,
+                    sweep: sweep != 0.0,
+                };
+                match kurbo::Arc::from_svg_arc(&svg_arc) {
+                    Some(arc) => arc.to_cubic_beziers(ARC_TOLERANCE, |p1, p2, p3| {
+                        path.push(PathEl::CurveTo(p1, p2, p3));
+                    }),
+                    // A degenerate arc (zero radius, or start = end) is a straight line, as SVG says.
+                    None => path.push(PathEl::LineTo(end)),
+                }
+                current = end;
+            }
+            'z' => {
+                if in_figure {
+                    path.push(PathEl::ClosePath);
+                    in_figure = false;
+                }
+                current = start;
+            }
+            _ => {
+                tracing::warn!("unsupported path command '{command}'");
+                return None;
+            }
+        }
+        last_c2 = current;
     }
+    Some((path, fill_rule))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
