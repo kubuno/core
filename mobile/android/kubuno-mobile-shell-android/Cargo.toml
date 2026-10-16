@@ -1,6 +1,6 @@
 [package]
 name        = "kubuno-mobile-shell-android"
-description = "The Kubuno Android shell: a pure-Rust NativeActivity (android-activity, no Java/Kotlin) that builds a wgpu surface from the NDK NativeWindow, loads a device font, and drives the portable renderer (kubuno-mobile-render). Packaged as an APK with cargo-apk."
+description = "The Kubuno Android shell: a pure-Rust NativeActivity (android-activity, no Java/Kotlin) that loads a device font and has the portable renderer (kubuno-mobile-render) paint straight into the NDK NativeWindow's buffers (ANativeWindow_lock), repainting only what changed. Packaged as an APK with cargo-apk."
 version.workspace    = true
 edition.workspace    = true
 license.workspace    = true
@@ -26,9 +26,6 @@ kubuno-mobile-account = { workspace = true }
 jni                   = "0.22"
 android-activity      = { workspace = true }
 ndk                  = { workspace = true }
-wgpu                 = { workspace = true }
-raw-window-handle    = { workspace = true }
-pollster             = { workspace = true }
 log                  = { workspace = true }
 android_logger       = { workspace = true }
 

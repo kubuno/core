@@ -524,6 +524,35 @@ pub fn diff_images(a: &[u8], b: &[u8], w: u32, h: u32) -> Diff {
     Diff { pixels, max_channel, ssim }
 }
 
+/// The rows where two images differ, as ranges (`120-121, 2040`).
+fn diff_rows(a: &[u8], b: &[u8], w: usize) -> String {
+    let rows: Vec<usize> = a
+        .chunks(w * 4)
+        .zip(b.chunks(w * 4))
+        .enumerate()
+        .filter(|(_, (ra, rb))| ra != rb)
+        .map(|(y, _)| y)
+        .collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let mut j = i;
+        while j + 1 < rows.len() && rows[j + 1] == rows[j] + 1 {
+            j += 1;
+        }
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        if i == j {
+            let _ = write!(out, "{}", rows[i]);
+        } else {
+            let _ = write!(out, "{}-{}", rows[i], rows[j]);
+        }
+        i = j + 1;
+    }
+    out
+}
+
 /// The mean SSIM of the luma of two RGBA images, over 8x8 windows on a 4-pixel grid (the usual constants
 /// K1 = 0.01, K2 = 0.03, L = 255).
 pub fn ssim_luma(a: &[u8], b: &[u8], w: usize, h: usize) -> f64 {
@@ -573,7 +602,7 @@ pub fn compare_dirs(a: &Path, b: &Path) -> Result<String, String> {
     let mut names: Vec<PathBuf> = std::fs::read_dir(a)
         .map_err(|e| format!("cannot list {}: {e}", a.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "png"))
+        .filter(|p| p.extension().is_some_and(|x| x == "png") && !p.to_string_lossy().ends_with(".diff.png"))
         .collect();
     names.sort();
     let mut out = String::new();
@@ -601,13 +630,21 @@ pub fn compare_dirs(a: &Path, b: &Path) -> Result<String, String> {
             worst = worst.min(d.ssim);
             let _ = writeln!(
                 out,
-                "{:<34} {} pixels differ ({:.4}%), max channel diff {}, SSIM {:.6}",
+                "{:<34} {} pixels differ ({:.4}%), max channel diff {}, SSIM {:.6}, rows {}",
                 name.to_string_lossy(),
                 d.pixels,
                 100.0 * d.pixels as f64 / (ia.width() as f64 * ia.height() as f64),
                 d.max_channel,
-                d.ssim
+                d.ssim,
+                diff_rows(ia.data(), ib.data(), ia.width() as usize)
             );
+            // A picture of where they differ: the differing pixels in red over a faded copy of the first run.
+            let mut map = ia.clone();
+            for (m, (pa, pb)) in map.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(ia.data().as_chunks::<4>().0.iter().zip(ib.data().as_chunks::<4>().0)) {
+                *m = if pa != pb { [255, 0, 0, 255] } else { [m[0] / 4 + 191, m[1] / 4 + 191, m[2] / 4 + 191, 255] };
+            }
+            let diff_name = format!("{}.diff.png", Path::new(name).file_stem().map(|s| s.to_string_lossy()).unwrap_or_default());
+            let _ = map.save_png(b.join(diff_name));
         }
     }
     let _ = writeln!(out, "{same}/{total} identical; lowest SSIM {worst:.6}");

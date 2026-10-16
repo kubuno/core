@@ -127,6 +127,16 @@ number at release time, and CI publishes that section as the GitHub Release note
   scrolling, matching the web/mobile design surface and every other visual editor; the Zoom menu follows.
 
 ### Changed
+- **The mobile apps draw faster, with less memory.** The mobile renderer lays a screen out once per state instead
+  of twice per frame, and keeps that layout while only a map moves or a key is typed; a typed key repaints just the
+  rows of the text fields; nothing is redrawn while nothing changes (the Android app used to repaint four times a
+  second, the iPhone app at every display refresh). On Android the screen is painted straight into the window's own
+  buffers (no GPU device, texture or copy of the frame any more), on iOS it is shown through the view's Core
+  Animation layer, re-uploading only the strips that changed. Scrolling lists are clipped to their rows instead of
+  through a screen-sized mask, drop shadows reuse their buffers and blur several times faster, the photos a screen
+  shows are decoded in parallel (and their cache is capped), and long texts are wrapped and shortened in linear
+  time. On the reference screens: 25 to 50 % faster per screen change, 4 to 10 times faster per typed key, and
+  13 MB less memory on Android.
 - **The desktop control gallery is a sample application of the core.** The gallery that shows every general control of
   the desktop design system (`kubuno-desktop-ui` and its WinForms replicas) in every variant and state, light and
   dark, was an example hidden inside the `kubuno-desktop-ui` crate. It is now its own project,

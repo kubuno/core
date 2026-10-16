@@ -37,12 +37,17 @@ mobile/Cargo.toml                                    the mobile Rust workspace (
   common/kubuno-mobile-render         (Kubuno.Mobile.Render.rsproj)          the portable renderer: parses a
                                       .kbview with the shared view grammar (kubuno-desktop-views-syntax, by path from
                                       ../desktop/common), lays it out with taffy (CSS flexbox, like the web design
-                                      surface), rasterises it on the CPU with tiny-skia and presents it on a wgpu
-                                      surface; no window system
+                                      surface) once per view state, and paints it on the CPU with tiny-skia into the
+                                      frame buffer the shell hands it, repainting only the rows that changed
+                                      (ViewRenderer); no window system, no GPU
+  common/kubuno-mobile-bench          (Kubuno.Mobile.Bench.rsproj)           the renderer's benchmark: frame time, memory
+                                      and pixel output of real screens, on every OS (see its README)
   android/kubuno-mobile-shell-android (Kubuno.Mobile.Shell.Android.rsproj)   the Android shell, a library: a pure-Rust
-                                      NativeActivity (window, GPU surface, font, touch gestures, render loop)
-  ios/kubuno-mobile-shell-ios         (Kubuno.Mobile.Shell.Ios.rsproj)       the iOS shell, a library: winit + wgpu over
-                                      Metal (UIWindow, safe area, font, render loop); built on a Mac
+                                      NativeActivity (window, font, touch gestures, render loop) painting straight into
+                                      the window's buffers (ANativeWindow_lock)
+  ios/kubuno-mobile-shell-ios         (Kubuno.Mobile.Shell.Ios.rsproj)       the iOS shell, a library: winit (UIWindow,
+                                      safe area, font, render loop) showing the frame through the view's Core Animation
+                                      layer; built on a Mac
 ```
 
 **How a module's app plugs in.** Its `common` crate declares an `App { id, label, views, setup }` (the screens, in
