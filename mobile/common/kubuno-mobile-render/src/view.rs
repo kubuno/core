@@ -301,12 +301,13 @@ enum Draw {
     Badge(Option<TextBlock>),
     Button { bg: Rgba, radius: f32, text: Option<TextBlock> },
     /// A control the app supplies ([`crate::HostControl`]).
-    Host { name: String, el: Element },
+    /// `hidden`: the frame rows opaque boxes painted after it cover entirely (see [`occlusion`]).
+    Host { name: String, el: Element, hidden: Vec<(i32, i32)> },
 }
 
 /// A box's look: its elevation shadow, its background (`BackColor` / `Surface`) rounded to `CornerRadius`, an image
 /// (`Image="key"`) and its border.
-struct BoxStyle {
+pub(crate) struct BoxStyle {
     radius: f32,
     bg: Option<Rgba>,
     shadow: Option<f32>,
@@ -409,7 +410,7 @@ impl View {
         // attribution, which must always stay visible).
         for name in &self.hosts {
             if let (Some(control), Some(sub)) = (crate::host::get(name), cv.reborrow()) {
-                let mut canvas = HostCanvas { cv: sub, font, dpr: self.dpr, bottom_inset: self.bottom };
+                let mut canvas = HostCanvas { cv: sub, font, dpr: self.dpr, bottom_inset: self.bottom, hidden_rows: &[] };
                 control.paint_overlay(&mut canvas);
             }
         }
@@ -553,10 +554,10 @@ impl View {
                     t.draw(cv, font);
                 }
             }
-            Draw::Host { name, el } => {
+            Draw::Host { name, el, hidden } => {
                 // A control supplied by the app (see `crate::host`): it paints itself; its overlay is drawn at the end.
                 if let (Some(control), Some(sub)) = (crate::host::get(name), cv.reborrow()) {
-                    let mut canvas = HostCanvas { cv: sub, font, dpr: d, bottom_inset: self.bottom };
+                    let mut canvas = HostCanvas { cv: sub, font, dpr: d, bottom_inset: self.bottom, hidden_rows: hidden };
                     control.paint(&mut canvas, &HostElement(el), HostRect { x, y, w, h });
                 }
             }
@@ -638,7 +639,7 @@ pub(crate) fn lay_out(
     }
     b.compute(root_node, width as f32, safe_h);
     let mut out = Resolved { frame: (width as f32, height as f32), ..Default::default() };
-    let root = b.node(root_node, 0.0, top, &mut out).unwrap_or(Node {
+    let mut root = b.node(root_node, 0.0, top, &mut out).unwrap_or(Node {
         x: 0.0,
         y: top,
         w: 0.0,
@@ -648,6 +649,7 @@ pub(crate) fn lay_out(
         children: Vec::new(),
         ink: Ink::EMPTY,
     });
+    occlusion(&mut root, false, width as f32, &mut Vec::new());
     Some(Layout::View(Box::new(View {
         bg,
         dpr,
@@ -1193,7 +1195,7 @@ impl Builder<'_> {
                     out.hosts.push(name.to_string());
                 }
                 let all = Ink { x0: f32::MIN, y0: f32::MIN, x1: f32::MAX, y1: f32::MAX };
-                (Draw::Host { name: name.to_string(), el: el.clone() }, all)
+                (Draw::Host { name: name.to_string(), el: el.clone(), hidden: Vec::new() }, all)
             }
             _ => {
                 let bx = self.box_style(el, w, h, out);
@@ -1223,6 +1225,37 @@ impl Builder<'_> {
             border: attr_color(el, "BorderBrush").map(|c| (c, attr_f32(el, "BorderThickness").unwrap_or(1.0) * d)),
         })
     }
+}
+
+/// Tell each host control which frame rows the opaque boxes painted after it cover entirely, so it does not draw
+/// what will not show (a map under its sheets). Walks the tree in reverse paint order, gathering the rows of every
+/// full-width opaque box met (outside scroll viewports, which may cut them).
+fn occlusion(n: &mut Node, clipped: bool, frame_w: f32, later: &mut Vec<(i32, i32)>) {
+    let inner = clipped || n.clip.is_some();
+    for c in n.children.iter_mut().rev() {
+        occlusion(c, inner, frame_w, later);
+    }
+    match &mut n.draw {
+        Draw::Host { hidden, .. } => hidden.clone_from(later),
+        Draw::Box(Some(bx)) | Draw::Label(Some(bx), _) if !clipped => {
+            if let Some(rows) = opaque_rows(bx, n.x, n.y, n.w, n.h, frame_w) {
+                later.push(rows);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The rows a box's opaque background covers entirely across the whole frame width: those of its straight sides
+/// (between its corners), when it spans the frame from edge to edge. Every pixel of them is wholly inside the box, so
+/// its fill sets it to the background colour whatever was drawn there before.
+fn opaque_rows(bx: &BoxStyle, x: f32, y: f32, w: f32, h: f32, frame_w: f32) -> Option<(i32, i32)> {
+    let bg = bx.bg?;
+    if bg.3 != 0xff || x.ceil() > 0.0 || (x + w).floor() < frame_w {
+        return None;
+    }
+    let (a, b) = ((y + bx.radius).ceil() as i32, (y + h - bx.radius).floor() as i32);
+    (a < b).then_some((a, b))
 }
 
 /// The ink of a box: its rectangle (plus anti-aliasing and border), widened by its shadow.
@@ -1648,5 +1681,19 @@ mod tests {
         assert_eq!((overlay.red(), overlay.blue()), (0x00, 0xff), "overlay drawn last, on top");
         assert_eq!((bar.red(), bar.green(), bar.blue()), (0xff, 0xff, 0xff), "docked bar over the layer");
         assert_eq!((map.red(), map.green(), map.blue()), (0xff, 0x00, 0x00), "layer fills the rest");
+    }
+}
+
+/// Helpers for the canvas tests.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+
+    pub(crate) fn box_style(bg: Rgba, radius: f32) -> BoxStyle {
+        BoxStyle { radius, bg: Some(bg), shadow: None, image: None, border: None }
+    }
+
+    pub(crate) fn opaque_rows(bx: &BoxStyle, x: f32, y: f32, w: f32, h: f32, frame_w: f32) -> Option<(i32, i32)> {
+        super::opaque_rows(bx, x, y, w, h, frame_w)
     }
 }

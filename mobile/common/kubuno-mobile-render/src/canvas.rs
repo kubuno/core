@@ -132,8 +132,10 @@ const SCRATCH_KEEP: usize = 8 * 1024 * 1024;
 /// shadow. Capped: see [`SCRATCH_KEEP`] and [`Scratch::trim`].
 #[derive(Default)]
 pub(crate) struct Scratch {
-    /// The shadow: its silhouette (RGBA), then its blurred alpha (first quarter), then its composite source (RGBA).
+    /// The shadow: its kept alpha plane (first quarter), blurred, then widened into its composite source (RGBA).
     shadow: Vec<u8>,
+    /// A band of the silhouette's rows (RGBA), rasterised before its kept columns are copied out.
+    band: Vec<u8>,
     /// One row, for the horizontal blur.
     row: Vec<u8>,
     /// The vertical blur's running column sums and its ring of original rows.
@@ -145,7 +147,7 @@ impl Scratch {
     /// Free what exceeds the cap (end of a pass), or everything (`all`, e.g. the app went idle or hidden).
     pub(crate) fn trim(&mut self, all: bool) {
         let keep = if all { 0 } else { SCRATCH_KEEP };
-        let total = self.shadow.capacity() + self.row.capacity() + self.sums.capacity() * 4 + self.ring.capacity();
+        let total = self.shadow.capacity() + self.band.capacity() + self.row.capacity() + self.sums.capacity() * 4 + self.ring.capacity();
         if total > keep {
             *self = Scratch::default();
         }
@@ -394,13 +396,43 @@ impl<'a> Canvas<'a> {
     }
 
     /// Draw `img` translated to (`sx`, `sy`) and uniformly scaled by `scale` (bilinear).
-    pub(crate) fn draw_image_xform(&mut self, img: &sk::Pixmap, sx: f32, sy: f32, scale: f32) {
+    ///
+    /// `hidden` are frame rows (`[start, end)`) an opaque box painted later covers entirely: they are skipped. The rows
+    /// drawn get exactly the pixels a whole draw gives them (the same transformed rectangle, cut at whole rows, the
+    /// same pattern).
+    pub(crate) fn draw_image_xform(&mut self, img: &sk::Pixmap, sx: f32, sy: f32, scale: f32, hidden: &[(i32, i32)]) {
         if scale <= 0.0 || !self.touches(sy, sy + img.height() as f32 * scale) {
             return;
         }
         let paint = sk::PixmapPaint { quality: sk::FilterQuality::Bilinear, ..Default::default() };
         let tf = sk::Transform::from_row(scale, 0.0, 0.0, scale, sx, sy);
-        self.draw_pixmap(0, 0, img.as_ref(), &paint, tf);
+        if hidden.is_empty() {
+            self.draw_pixmap(0, 0, img.as_ref(), &paint, tf);
+            return;
+        }
+        // `draw_pixmap` fills the image's rectangle through `tf` (not anti-aliased) with the image as a pattern placed
+        // by `tf`: fill the same rectangle, cut to the visible rows, with the same pattern.
+        let Some(dev) = sk::Rect::from_xywh(0.0, 0.0, img.width() as f32, img.height() as f32)
+            .map(sk::PathBuilder::from_rect)
+            .and_then(|p| p.transform(tf))
+            .map(|p| p.bounds())
+        else {
+            return;
+        };
+        let pattern = sk::Paint {
+            shader: sk::Pattern::new(img.as_ref(), sk::SpreadMode::Pad, paint.quality, paint.opacity, tf),
+            blend_mode: paint.blend_mode,
+            anti_alias: false,
+            force_hq_pipeline: false,
+        };
+        for (a, b) in visible_rows(dev.top().floor() as i32 - 1, dev.bottom().ceil() as i32 + 1, hidden) {
+            let rect = sk::Rect::from_ltrb(dev.left(), dev.top().max(a as f32), dev.right(), dev.bottom().min(b as f32));
+            if let Some(path) = rect.map(sk::PathBuilder::from_rect) {
+                if self.touches(path.bounds().top(), path.bounds().bottom()) {
+                    self.fill_path(&path, &pattern, sk::FillRule::Winding);
+                }
+            }
+        }
     }
 
     /// Draw an image to cover the box `[x,y,w,h]` (scaled to fill, centre-cropped), clipped to its rounded corners.
@@ -433,9 +465,13 @@ impl<'a> Canvas<'a> {
     /// offset down at an opacity that grows with the elevation. `hidden` is the part of the shadow the caller is
     /// about to cover with an opaque fill (whole pixels); it is not composited.
     ///
-    /// Same pixels as rasterising the silhouette into a fresh pixmap, blurring its alpha and drawing that pixmap: the
-    /// buffers are reused, the vertical passes walk rows (cache-friendly) with the same integer sums, and the division
-    /// is an exact reciprocal multiply.
+    /// Same pixels as rasterising the silhouette into a fresh pixmap, blurring its alpha and drawing that pixmap, for
+    /// a fraction of the work and memory: away from its corners a rounded rectangle's rows are all alike (and its
+    /// columns), and three box-blur passes of radius `r` only mix pixels `3r` apart, so the rows of the long middle
+    /// stretch stay alike after the blur. The silhouette is rasterised and blurred with that stretch cut to `6r + 2`
+    /// rows (and columns) - every kept pixel sees exactly the neighbours it would see in the whole raster - and the
+    /// composite draws each cut stretch from its one representative row (column). The vertical passes walk rows
+    /// (cache-friendly) with the same integer sums, and the division is an exact reciprocal multiply.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_shadow(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, level: f32, dpr: f32, hidden: Option<sk::IntRect>) {
         let sigma = (level * 0.6 * dpr).max(1.0);
@@ -450,35 +486,24 @@ impl<'a> Canvas<'a> {
         if !self.touches(dy as f32, (dy + sh as i32) as f32) {
             return;
         }
+        let r = ((sigma - 0.5).round() as usize).max(1);
+        let opacity = (0.12 + level * 0.009).min(0.26);
         SCRATCH.with(|s| {
             let mut s = s.borrow_mut();
             let s = &mut *s;
-            let n = sw * sh;
-            // Grow to exactly this size (never twice it), dropping the old buffer first rather than copying it.
-            if s.shadow.capacity() < n * 4 {
-                s.shadow = Vec::new();
-                s.shadow.reserve_exact(n * 4);
+            let (mut rows, mut cols) = (Axis::new(sh, pad, h, radius, r), Axis::new(sw, pad, w, radius, r));
+            if !silhouette(s, sw, sh, pad, w, h, radius, rows, cols) {
+                // The stretch was not uniform after all (a degenerate box): blur the whole raster.
+                (rows, cols) = (Axis::whole(sh), Axis::whole(sw));
+                silhouette(s, sw, sh, pad, w, h, radius, rows, cols);
             }
-            s.shadow.clear();
-            s.shadow.resize(n * 4, 0);
-            // The silhouette, as the old fresh pixmap held it.
-            {
-                let Some(mut sp) = sk::PixmapMut::from_bytes(&mut s.shadow, sw as u32, sh as u32) else { return };
-                if let Some(path) = rrect_path(pad, pad, pad + w, pad + h, radius) {
-                    sp.fill_path(&path, &Rgba(0, 0, 0, 0xff).paint(), sk::FillRule::Winding, sk::Transform::identity(), None);
-                    recycle(path);
-                }
-            }
-            // Its alpha, packed into the first quarter of the same buffer (reading ahead of where it writes).
-            for i in 0..n {
-                s.shadow[i] = s.shadow[i * 4 + 3];
-            }
-            let r = ((sigma - 0.5).round() as usize).max(1);
+            let (cw, ch) = (cols.kept(), rows.kept());
+            let n = cw * ch;
             {
                 let (alpha, _) = s.shadow.split_at_mut(n);
                 for _ in 0..3 {
-                    box_blur_h(alpha, sw, sh, r, &mut s.row);
-                    box_blur_v(alpha, sw, sh, r, &mut s.sums, &mut s.ring);
+                    box_blur_h(alpha, cw, ch, r, &mut s.row);
+                    box_blur_v(alpha, cw, ch, r, &mut s.sums, &mut s.ring);
                 }
             }
             // Expand to black premultiplied RGBA in place, from the end (each pixel's 4 bytes sit at or after its alpha).
@@ -486,28 +511,33 @@ impl<'a> Canvas<'a> {
                 let a = s.shadow[i];
                 s.shadow[i * 4..i * 4 + 4].copy_from_slice(&[0, 0, 0, a]);
             }
-            let Some(src) = sk::PixmapRef::from_bytes(&s.shadow, sw as u32, sh as u32) else { return };
-            let opacity = (0.12 + level * 0.009).min(0.26);
-            let paint = sk::PixmapPaint { opacity, ..Default::default() };
-            match hidden {
-                None => self.draw_pixmap(dx, dy, src, &paint, sk::Transform::identity()),
-                // Composite only around the covered part: the same pattern, over up to four rectangles.
-                Some(hide) => {
+            let Some(src) = sk::PixmapRef::from_bytes(&s.shadow[..n * 4], cw as u32, ch as u32) else { return };
+            // The pixels `draw_pixmap` of the whole raster would cover (tiny-skia's rounding), minus the covered part,
+            // cut along the kept / cut stretches; each piece samples the kept raster through its own mapping.
+            let whole = sk::IntRect::from_xywh(dx, dy, sw as u32, sh as u32);
+            let Some(covered) = whole.and_then(|r| round_like_tiny_skia(r.to_rect())) else { return };
+            for (ry0, ry1, ky, ty) in rows.segments(dy) {
+                for (rx0, rx1, kx, tx) in cols.segments(dx) {
+                    let Some(piece) = sk::IntRect::from_ltrb(rx0, ry0, rx1, ry1).and_then(|p| p.intersect(&covered)) else {
+                        continue;
+                    };
                     let pattern = sk::Paint {
                         shader: sk::Pattern::new(
                             src,
                             sk::SpreadMode::Pad,
-                            paint.quality,
-                            paint.opacity,
-                            sk::Transform::from_translate(dx as f32, dy as f32),
+                            sk::FilterQuality::Nearest,
+                            opacity,
+                            sk::Transform::from_row(kx, 0.0, 0.0, ky, tx, ty),
                         ),
-                        blend_mode: paint.blend_mode,
+                        blend_mode: sk::BlendMode::SourceOver,
                         anti_alias: false,
                         force_hq_pipeline: false,
                     };
-                    // The pixels `draw_pixmap` would cover (tiny-skia's rounding), minus the covered part.
-                    let covered = sk::IntRect::from_xywh(dx, dy, sw as u32, sh as u32).and_then(|r| round_like_tiny_skia(r.to_rect()));
-                    for part in covered.map(|c| around(c, hide)).unwrap_or_default().into_iter().flatten() {
+                    let parts = match hidden {
+                        Some(hide) => around(piece, hide),
+                        None => [Some(piece), None, None, None],
+                    };
+                    for part in parts.into_iter().flatten() {
                         if self.touches(part.y() as f32, part.bottom() as f32) {
                             self.fill_pixels(part, &pattern);
                         }
@@ -518,12 +548,146 @@ impl<'a> Canvas<'a> {
     }
 }
 
+/// One axis of a shadow raster of `len` pixels: the pixels `[0, keep0)` and `[keep1, len)` are kept; the cut stretch
+/// `[keep0, keep1)` is, after the blur, a copy of pixel `keep0 - 1`. `run` is the stretch of the silhouette that is
+/// uniform along this axis (inside the straight part of the box's edges).
+#[derive(Clone, Copy, Debug)]
+struct Axis {
+    len: usize,
+    keep0: usize,
+    keep1: usize,
+    run: (usize, usize),
+}
+
+impl Axis {
+    /// The axis of a box of `extent` at `pad` in a `len` raster, corners of `radius`, blurred three times at `r`.
+    fn new(len: usize, pad: f32, extent: f32, radius: f32, r: usize) -> Self {
+        // Whole pixels strictly inside the straight part, one pixel of margin on each side.
+        let a = (pad + radius).ceil() as i64 + 1;
+        let b = (pad + extent - radius).floor() as i64 - 1;
+        // The blur reaches 3r pixels: keep 3r + 1 of the run beyond each kept side.
+        let k = 3 * r as i64 + 1;
+        if a < 0 || b > len as i64 || b - a <= 2 * k + 2 {
+            return Self::whole(len);
+        }
+        Axis { len, keep0: (a + k) as usize, keep1: (b - k) as usize, run: (a as usize, b as usize) }
+    }
+
+    /// Nothing cut.
+    fn whole(len: usize) -> Self {
+        Axis { len, keep0: len, keep1: len, run: (len, len) }
+    }
+
+    fn is_cut(&self) -> bool {
+        self.keep1 > self.keep0
+    }
+
+    /// Pixels kept.
+    fn kept(&self) -> usize {
+        self.keep0 + (self.len - self.keep1)
+    }
+
+    /// The raster's pixel `i` (kept) in the kept raster.
+    fn index(&self, i: usize) -> usize {
+        if i < self.keep0 {
+            i
+        } else {
+            i - (self.keep1 - self.keep0)
+        }
+    }
+
+    /// The frame stretches of this axis for a raster placed at `d` (frame coordinates), with how each samples the kept
+    /// raster: `(start, end, scale, offset)` of the map kept → frame. The last stretch runs on past the raster
+    /// (tiny-skia's rounding may cover one more pixel, which samples the last one, as `SpreadMode::Pad` does).
+    fn segments(&self, d: i32) -> [(i32, i32, f32, f32); 3] {
+        let cut = (self.keep1 - self.keep0) as i32;
+        let (a, b) = (d + self.keep0 as i32, d + self.keep1 as i32);
+        // A cut stretch samples the middle of its representative pixel `keep0 - 1`, whatever its length (a quarter
+        // pixel of margin on each side keeps the float mapping well inside it).
+        let k = 2.0 * cut.max(1) as f32;
+        let c = (self.keep0 as f32 - 1.0) + 0.25;
+        [(i32::MIN / 2, a, 1.0, d as f32), (a, b, k, a as f32 - c * k), (b, i32::MAX / 2, 1.0, (d + cut) as f32)]
+    }
+}
+
+/// Rasterise the silhouette of a shadow raster (`sw`x`sh`, the box at `pad`, `w`x`h`, corners `radius`) into the first
+/// bytes of `s.shadow` as the alpha plane of the kept rows and columns; false when a cut stretch turns out not to be
+/// uniform. The rows are rasterised in two bands of the whole raster's geometry (shifted by whole rows: exact), as the
+/// whole raster would be.
+#[allow(clippy::too_many_arguments)]
+fn silhouette(s: &mut Scratch, sw: usize, sh: usize, pad: f32, w: f32, h: f32, radius: f32, rows: Axis, cols: Axis) -> bool {
+    let (cw, ch) = (cols.kept(), rows.kept());
+    let n = cw * ch;
+    // Exactly the composite source's size (never twice it), dropping the old buffer first rather than copying it.
+    if s.shadow.capacity() < n * 4 {
+        s.shadow = Vec::new();
+        s.shadow.reserve_exact(n * 4);
+    }
+    s.shadow.clear();
+    s.shadow.resize(n * 4, 0);
+    let Some(path) = rrect_path(pad, pad, pad + w, pad + h, radius) else { return true };
+    let mut ok = true;
+    for (top, bottom) in [(0, rows.keep0.min(sh)), (rows.keep1, sh)] {
+        if top >= bottom {
+            continue;
+        }
+        let band_rows = bottom - top;
+        let len = sw * band_rows * 4;
+        if s.band.capacity() < len {
+            s.band = Vec::new();
+            s.band.reserve_exact(len);
+        }
+        s.band.clear();
+        s.band.resize(len, 0);
+        {
+            let Some(mut bp) = sk::PixmapMut::from_bytes(&mut s.band, sw as u32, band_rows as u32) else { break };
+            let ts = if top == 0 { sk::Transform::identity() } else { sk::Transform::from_translate(0.0, -(top as f32)) };
+            bp.fill_path(&path, &Rgba(0, 0, 0, 0xff).paint(), sk::FillRule::Winding, ts, None);
+        }
+        let band = &s.band;
+        let alpha = |row: usize, col: usize| band[((row - top) * sw + col) * 4 + 3];
+        // The cut stretches must be uniform: along the rows (the first and the last row of the run this band keeps) and
+        // along the columns (in every row).
+        if rows.is_cut() {
+            let (p, q) = if top == 0 { (rows.run.0, rows.keep0 - 1) } else { (rows.keep1, rows.run.1 - 1) };
+            ok &= (0..sw).all(|c| alpha(p, c) == alpha(q, c));
+        }
+        if cols.is_cut() {
+            ok &= (top..bottom).all(|row| {
+                let v = alpha(row, cols.run.0);
+                (cols.run.0..cols.run.1).all(|c| alpha(row, c) == v)
+            });
+        }
+        for row in top..bottom {
+            let dst = rows.index(row) * cw;
+            for col in (0..cols.keep0).chain(cols.keep1..sw) {
+                s.shadow[dst + cols.index(col)] = alpha(row, col);
+            }
+        }
+    }
+    recycle(path);
+    ok
+}
+
 /// The whole pixels tiny-skia's non-anti-aliased `fill_rect` covers for `r`: its `Rect::round` takes `floor(v) + 0.5`
 /// truncated toward zero, which is the floor for a positive coordinate but one more than the floor for a negative
 /// one. A band pass reproduces it in frame coordinates so it covers the same pixels as a full-frame pass.
 fn round_like_tiny_skia(r: sk::Rect) -> Option<sk::IntRect> {
     let round = |v: f32| (v.floor() + 0.5) as i32;
     sk::IntRect::from_xywh(round(r.x()), round(r.y()), (round(r.width()) as u32).max(1), (round(r.height()) as u32).max(1))
+}
+
+/// The row stretches of `[top, bottom)` outside every `hidden` stretch, in order.
+fn visible_rows(top: i32, bottom: i32, hidden: &[(i32, i32)]) -> Vec<(i32, i32)> {
+    let mut out = vec![(top, bottom)];
+    for &(h0, h1) in hidden {
+        out = out
+            .into_iter()
+            .flat_map(|(a, b)| [(a, b.min(h0)), (a.max(h1), b)])
+            .filter(|(a, b)| a < b)
+            .collect();
+    }
+    out
 }
 
 /// The parts of `full` outside `hole`: up to four rectangles (above, below, left, right).
@@ -701,6 +865,132 @@ mod tests {
         let mut band = vec![0u8; (w * rows * 4) as usize];
         draw(&mut Canvas::new(&mut band, w, rows, top, w, h).expect("canvas"));
         assert_eq!(band, &full[top as usize * row..(top + rows) as usize * row]);
+    }
+
+    /// The renderer's original horizontal pass (division).
+    fn reference_h(a: &mut [u8], w: usize, h: usize, r: usize) {
+        let div = (2 * r + 1) as u32;
+        let mut row = vec![0u8; w];
+        for y in 0..h {
+            row.copy_from_slice(&a[y * w..(y + 1) * w]);
+            let mut sum: u32 = row[..=r.min(w - 1)].iter().map(|v| *v as u32).sum();
+            for x in 0..w {
+                a[y * w + x] = (sum / div) as u8;
+                if x + r + 1 < w {
+                    sum += row[x + r + 1] as u32;
+                }
+                if x >= r {
+                    sum -= row[x - r] as u32;
+                }
+            }
+        }
+    }
+
+    /// The renderer's original shadow: a fresh silhouette pixmap, its alpha blurred column by column, drawn whole.
+    #[allow(clippy::too_many_arguments)]
+    fn reference_shadow(pm: &mut sk::Pixmap, x: f32, y: f32, w: f32, h: f32, radius: f32, level: f32, dpr: f32) {
+        let sigma = (level * 0.6 * dpr).max(1.0);
+        let off = level * 0.3 * dpr;
+        let pad = (sigma * 2.6).ceil();
+        let sw = (w + 2.0 * pad).ceil() as usize;
+        let sh = (h + 2.0 * pad).ceil() as usize;
+        let mut sp = sk::Pixmap::new(sw as u32, sh as u32).expect("pixmap");
+        let path = rrect_path(pad, pad, pad + w, pad + h, radius).expect("path");
+        sp.fill_path(&path, &Rgba(0, 0, 0, 0xff).paint(), sk::FillRule::Winding, sk::Transform::identity(), None);
+        let mut a: Vec<u8> = sp.data().as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+        let r = ((sigma - 0.5).round() as usize).max(1);
+        for _ in 0..3 {
+            reference_h(&mut a, sw, sh, r);
+            reference_v(&mut a, sw, sh, r);
+        }
+        for (px, av) in sp.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(a) {
+            *px = [0, 0, 0, av];
+        }
+        let opacity = (0.12 + level * 0.009).min(0.26);
+        let paint = sk::PixmapPaint { opacity, ..Default::default() };
+        pm.draw_pixmap((x - pad).round() as i32, (y - pad + off).round() as i32, sp.as_ref(), &paint, sk::Transform::identity(), None);
+    }
+
+    /// The cut, piecewise-composited shadow paints exactly the bytes of the original whole-raster one: alone, and with
+    /// the opaque box it hides drawn over it - on a full frame and in bands.
+    #[test]
+    fn the_cut_shadow_paints_the_same_bytes_as_the_whole_raster() {
+        let (fw, fh) = (1200u32, 1500u32);
+        let cases: &[(f32, f32, f32, f32, f32, f32, f32)] = &[
+            (0.0, 1300.4, 1080.0, 900.0, 44.3, 13.0, 2.769),
+            (60.5, 200.25, 900.3, 380.7, 33.0, 7.0, 2.769),
+            (40.0, 90.0, 100.0, 40.0, 20.0, 3.0, 2.769),
+            (10.3, -7.6, 1100.0, 150.0, 0.0, 7.0, 2.769),
+            (300.0, 300.0, 60.0, 900.0, 12.0, 13.0, 1.0),
+            (-30.0, 500.0, 1300.0, 20.0, 10.0, 3.0, 3.5),
+            (500.0, 700.0, 350.0, 350.0, 175.0, 7.0, 2.0),
+        ];
+        let row = fw as usize * 4;
+        for &(x, y, w, h, radius, level, dpr) in cases {
+            let ground = |pm: &mut sk::Pixmap| pm.fill(sk::Color::from_rgba8(0xe6, 0xea, 0xe3, 0xff));
+            let mut expected = sk::Pixmap::new(fw, fh).expect("pixmap");
+            ground(&mut expected);
+            reference_shadow(&mut expected, x, y, w, h, radius, level, dpr);
+            let radius_px = radius.min(w / 2.0).min(h / 2.0);
+            let hidden = sk::IntRect::from_ltrb(
+                x.ceil() as i32 + 1,
+                (y + radius_px).ceil() as i32 + 1,
+                (x + w).floor() as i32 - 1,
+                (y + h - radius_px).floor() as i32 - 1,
+            );
+            let mut expected_box = expected.clone();
+            let bx = rrect_path(x, y, x + w, y + h, radius_px).expect("box");
+            expected_box.fill_path(&bx, &Rgba::WHITE.paint(), sk::FillRule::Winding, sk::Transform::identity(), None);
+            for (top, rows) in [(0u32, fh), (617, 288), (1290, 210)] {
+                // (A band boundary through the box's corners would cut its outline: compare the box on full frames only.)
+                let variants = if top == 0 { vec![(None, false, &expected), (hidden, true, &expected_box)] } else { vec![(None, false, &expected)] };
+                for (hide, with_box, want) in variants {
+                    let mut got = vec![0u8; row * rows as usize];
+                    let mut cv = Canvas::new(&mut got, fw, rows, top, fw, fh).expect("canvas");
+                    cv.fill_all(Rgba::rgb(0xe6, 0xea, 0xe3));
+                    cv.draw_shadow(x, y, w, h, radius_px, level, dpr, hide);
+                    if with_box {
+                        cv.fill_rrect(x, y, x + w, y + h, radius_px, Rgba::WHITE);
+                    }
+                    let band = &want.data()[top as usize * row..(top + rows) as usize * row];
+                    assert!(got == band, "box {x},{y} {w}x{h} r{radius} level {level} dpr {dpr} box {with_box} hidden {} band {top}+{rows}", hide.is_some());
+                }
+            }
+        }
+    }
+
+    /// Skipping the rows a later full-width opaque box covers changes no pixel of the final frame.
+    #[test]
+    fn an_image_skips_the_rows_an_opaque_box_covers_with_the_same_result() {
+        let (fw, fh) = (300u32, 520u32);
+        let mut img = sk::Pixmap::new(97, 131).expect("image");
+        for (i, px) in img.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *px = [(i * 7 % 256) as u8, (i * 13 % 256) as u8, (i * 29 % 256) as u8, 255];
+        }
+        // A sheet (rounded top corners) and a bar, full width, painted over the image.
+        let boxes = [(0.0f32, 330.6f32, 300.0f32, 190.0f32, 16.4f32), (0.0, 40.25, 300.0, 52.5, 0.0)];
+        let hidden: Vec<(i32, i32)> = boxes
+            .iter()
+            .map(|&(x, y, w, h, r)| {
+                let bx = crate::view::tests_support::box_style(Rgba::WHITE, r);
+                crate::view::tests_support::opaque_rows(&bx, x, y, w, h, fw as f32).expect("opaque rows")
+            })
+            .collect();
+        let paint = |rows: &[(i32, i32)], top: u32, n: u32| {
+            let mut buf = vec![0u8; (fw * n * 4) as usize];
+            let mut cv = Canvas::new(&mut buf, fw, n, top, fw, fh).expect("canvas");
+            cv.fill_all(Rgba::rgb(0xe6, 0xea, 0xe3));
+            cv.draw_image_xform(&img, -13.7, -21.3, 4.137, rows);
+            for &(x, y, w, h, r) in &boxes {
+                cv.fill_rrect(x, y, x + w, y + h, r, Rgba::WHITE);
+            }
+            buf
+        };
+        let (a0, b0) = (paint(&[], 0, fh), paint(&hidden, 0, fh));
+        let diffs: Vec<(usize, usize)> = a0.as_chunks::<4>().0.iter().zip(b0.as_chunks::<4>().0).enumerate().filter(|(_, (p, q))| p != q).map(|(i, _)| (i % fw as usize, i / fw as usize)).collect();
+        assert!(diffs.is_empty(), "hidden {hidden:?}: {} pixels differ, first {:?}, last {:?}", diffs.len(), &diffs[..diffs.len().min(6)], diffs.last());
+        // In a band too (a scaled image is resampled through a shifted transform there, so compare band with band).
+        assert!(paint(&[], 300, 120) == paint(&hidden, 300, 120));
     }
 
     #[test]

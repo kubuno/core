@@ -85,6 +85,8 @@ pub struct HostCanvas<'p, 'f> {
     pub(crate) font: Option<&'f FontHandle>,
     pub(crate) dpr: f32,
     pub(crate) bottom_inset: f32,
+    /// Frame rows an opaque box painted after the control covers entirely: its images skip them.
+    pub(crate) hidden_rows: &'p [(i32, i32)],
 }
 
 impl HostCanvas<'_, '_> {
@@ -131,7 +133,7 @@ impl HostCanvas<'_, '_> {
 
     /// Draw `img` with its top-left corner at `(sx, sy)`, uniformly scaled by `scale` (bilinear).
     pub fn draw_image(&mut self, img: &sk::Pixmap, sx: f32, sy: f32, scale: f32) {
-        self.cv.draw_image_xform(img, sx, sy, scale);
+        self.cv.draw_image_xform(img, sx, sy, scale, self.hidden_rows);
     }
 
     /// Draw the Lucide icon `name` (`size` px) centred in the box `[x,y,w,h]`.
