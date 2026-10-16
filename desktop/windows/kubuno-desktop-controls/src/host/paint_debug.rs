@@ -67,9 +67,14 @@ pub const MESSAGE_NAME: &str = "Kubuno.PaintDebug";
 pub fn message() -> u32 {
     static ID: OnceLock<u32> = OnceLock::new();
     *ID.get_or_init(|| {
-        let wide: Vec<u16> = MESSAGE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
-        // SAFETY: a NUL-terminated wide string.
-        unsafe { windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(windows::core::PCWSTR(wide.as_ptr())) }
+        #[cfg(not(windows))]
+        return 0;
+        #[cfg(windows)]
+        {
+            let wide: Vec<u16> = MESSAGE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
+            // SAFETY: a NUL-terminated wide string.
+            unsafe { windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(windows::core::PCWSTR(wide.as_ptr())) }
+        }
     })
 }
 

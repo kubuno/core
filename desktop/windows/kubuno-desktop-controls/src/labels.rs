@@ -44,7 +44,6 @@
 use kubuno_desktop_gfx::{Color, TextAlign, TextFormat};
 use std::cell::RefCell;
 
-use windows::Win32::Graphics::DirectWrite::{DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED};
 
 use crate::control::{Control, ControlBase, ControlCanvas, ControlState, FontRole};
 use crate::enums::{BorderStyle, ContentAlignment, FlatStyle, Padding, Size};
@@ -196,9 +195,7 @@ fn ui_fonts(c: &dyn Canvas) -> Option<SystemFonts> {
                 return Some(fonts.clone());
             }
         }
-        let dwrite: IDWriteFactory =
-            unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.ok()?;
-        let fonts = SystemFonts::read(&dwrite, dpi).ok()?;
+        let fonts = SystemFonts::current(dpi);
         *slot = Some((key, fonts.clone()));
         Some(fonts)
     })

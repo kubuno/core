@@ -1089,11 +1089,11 @@ const GROUPBOX_CAPTION_BAND: f32 = 16.0;
 /// [`crate::theme::part`] because that module is another file's, and one `const`
 /// in the family that uses it is cheaper than a cross-file edit - the SDK
 /// remains the single source of the number either way.
-const BP_GROUPBOX: i32 = windows::Win32::UI::Controls::BP_GROUPBOX.0;
+const BP_GROUPBOX: i32 = crate::theme::sdk::BP_GROUPBOX.0;
 /// `BP_GROUPBOX` - a live group box.
-const GBS_NORMAL: i32 = windows::Win32::UI::Controls::GBS_NORMAL.0;
+const GBS_NORMAL: i32 = crate::theme::sdk::GBS_NORMAL.0;
 /// `BP_GROUPBOX` - a group box whose control is disabled.
-const GBS_DISABLED: i32 = windows::Win32::UI::Controls::GBS_DISABLED.0;
+const GBS_DISABLED: i32 = crate::theme::sdk::GBS_DISABLED.0;
 
 /// `System.Windows.Forms.GroupBox`: a captioned, square etched frame that groups
 /// controls. Unlike `Panel`, it descends from `Control` directly - it is **not**
@@ -1688,173 +1688,179 @@ mod tests {
         assert_eq!(crate::system::edge_colors(&colors, Border3DStyle::Flat).rings(), 1);
     }
 
-    // ── The themed frame: the pixels, pinned ─────────────────────────────
+    // UxTheme pixels through GDI: Windows only.
+    #[cfg(windows)]
+    mod themed {
+        use super::*;
 
-    /// `#RRGGBB` for a BGRA word, so a failure prints a colour that can be
-    /// compared with the reference sheet by eye rather than a decimal.
-    fn hex(px: u32) -> String {
-        format!("#{:02X}{:02X}{:02X}", (px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF)
-    }
+        // ── The themed frame: the pixels, pinned ─────────────────────────────
 
-    /// The same for a Direct2D colour, so a system colour and a themed pixel
-    /// can be compared in one alphabet.
-    fn hex_of(c: Color) -> String {
-        let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-        format!("#{:02X}{:02X}{:02X}", ch(c.r), ch(c.g), ch(c.b))
-    }
-
-    /// Renders one `BUTTON` part through `uxtheme` into a top-down 32-bit DIB
-    /// and hands back its pixels, so a hex can be asserted with no window, no
-    /// device and no swap chain - the same GDI round trip [`crate::theme`]
-    /// performs, stopping short of the Direct2D upload.
-    ///
-    /// The DIB is pre-filled with `COLOR_BTNFACE` (`#F0F0F0`), which is the
-    /// ground the reference sheet puts behind every group box, so a sampled
-    /// pixel is directly comparable with the sheet.
-    ///
-    /// `None` is a **skip**, not a failure: on a themed-off machine the classic
-    /// path is the correct rendering and there is no themed pixel to assert.
-    fn sample_button_part(part: i32, state: i32, w: i32, h: i32) -> Option<Vec<u32>> {
-        use windows::core::w;
-        use windows::Win32::Foundation::RECT;
-        use windows::Win32::Graphics::Gdi::{
-            CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
-            BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-        };
-        use windows::Win32::UI::Controls::{
-            CloseThemeData, DrawThemeBackground, IsAppThemed, IsThemeActive,
-        };
-        use windows::Win32::UI::HiDpi::OpenThemeDataForDpi;
-
-        if std::env::var_os(theme::CLASSIC_ENV).is_some() {
-            return None;
+        /// `#RRGGBB` for a BGRA word, so a failure prints a colour that can be
+        /// compared with the reference sheet by eye rather than a decimal.
+        fn hex(px: u32) -> String {
+            format!("#{:02X}{:02X}{:02X}", (px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF)
         }
-        unsafe {
-            if !IsThemeActive().as_bool() || !IsAppThemed().as_bool() {
-                return None;
-            }
-            let theme = OpenThemeDataForDpi(None, w!("BUTTON"), 96);
-            if theme.is_invalid() {
-                return None;
-            }
-            let dc = CreateCompatibleDC(None);
-            // `biHeight` NEGATIVE: a top-down DIB, so row 0 is the top row and
-            // an index computed as `y * w + x` means what it reads as.
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w,
-                    biHeight: -h,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
+
+        /// The same for a Direct2D colour, so a system colour and a themed pixel
+        /// can be compared in one alphabet.
+        fn hex_of(c: Color) -> String {
+            let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+            format!("#{:02X}{:02X}{:02X}", ch(c.r), ch(c.g), ch(c.b))
+        }
+
+        /// Renders one `BUTTON` part through `uxtheme` into a top-down 32-bit DIB
+        /// and hands back its pixels, so a hex can be asserted with no window, no
+        /// device and no swap chain - the same GDI round trip [`crate::theme`]
+        /// performs, stopping short of the Direct2D upload.
+        ///
+        /// The DIB is pre-filled with `COLOR_BTNFACE` (`#F0F0F0`), which is the
+        /// ground the reference sheet puts behind every group box, so a sampled
+        /// pixel is directly comparable with the sheet.
+        ///
+        /// `None` is a **skip**, not a failure: on a themed-off machine the classic
+        /// path is the correct rendering and there is no themed pixel to assert.
+        fn sample_button_part(part: i32, state: i32, w: i32, h: i32) -> Option<Vec<u32>> {
+            use windows::core::w;
+            use windows::Win32::Foundation::RECT;
+            use windows::Win32::Graphics::Gdi::{
+                CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+                BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
             };
-            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
-                .expect("the test's own DIB section");
-            let previous = SelectObject(dc, bitmap.into());
-            let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
-            pixels.fill(0xFFF0_F0F0);
-            let rect = RECT { left: 0, top: 0, right: w, bottom: h };
-            let drawn = DrawThemeBackground(theme, dc, part, state, &rect, None).is_ok();
-            // GDI batches per thread: reading the bits without flushing can read
-            // them BEFORE the theme has drawn, intermittently and under load.
-            let _ = GdiFlush();
-            let out = drawn.then(|| pixels.to_vec());
+            use windows::Win32::UI::Controls::{
+                CloseThemeData, DrawThemeBackground, IsAppThemed, IsThemeActive,
+            };
+            use windows::Win32::UI::HiDpi::OpenThemeDataForDpi;
 
-            SelectObject(dc, previous);
-            let _ = DeleteObject(bitmap.into());
-            let _ = DeleteDC(dc);
-            let _ = CloseThemeData(theme);
-            out
+            if std::env::var_os(theme::CLASSIC_ENV).is_some() {
+                return None;
+            }
+            unsafe {
+                if !IsThemeActive().as_bool() || !IsAppThemed().as_bool() {
+                    return None;
+                }
+                let theme = OpenThemeDataForDpi(None, w!("BUTTON"), 96);
+                if theme.is_invalid() {
+                    return None;
+                }
+                let dc = CreateCompatibleDC(None);
+                // `biHeight` NEGATIVE: a top-down DIB, so row 0 is the top row and
+                // an index computed as `y * w + x` means what it reads as.
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w,
+                        biHeight: -h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+                let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+                    .expect("the test's own DIB section");
+                let previous = SelectObject(dc, bitmap.into());
+                let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
+                pixels.fill(0xFFF0_F0F0);
+                let rect = RECT { left: 0, top: 0, right: w, bottom: h };
+                let drawn = DrawThemeBackground(theme, dc, part, state, &rect, None).is_ok();
+                // GDI batches per thread: reading the bits without flushing can read
+                // them BEFORE the theme has drawn, intermittently and under load.
+                let _ = GdiFlush();
+                let out = drawn.then(|| pixels.to_vec());
+
+                SelectObject(dc, previous);
+                let _ = DeleteObject(bitmap.into());
+                let _ = DeleteDC(dc);
+                let _ = CloseThemeData(theme);
+                out
+            }
         }
-    }
 
-    /// **The finding this migration rests on.** The group boxes on
-    /// `04-containers.png` are a single flat `#DCDCDC` line - not the two-ring
-    /// etched groove the classic path paints - and `BP_GROUPBOX` is what
-    /// produces it, byte for byte.
-    ///
-    /// Sampled clear of the corners: the left edge at mid-height, and the row
-    /// just inside it, which the part leaves at the pre-fill because a group box
-    /// draws a frame and no fill.
-    #[test]
-    fn the_themed_groupbox_frame_is_the_reference_line() {
-        let (w, h) = (200usize, 90usize);
-        let Some(px) = sample_button_part(BP_GROUPBOX, GBS_NORMAL, w as i32, h as i32) else {
-            eprintln!("[containers] visual styles unavailable - themed frame not asserted");
-            return;
-        };
-        let mid = h / 2;
-        assert_eq!(hex(px[mid * w]), "#DCDCDC", "the left edge of BP_GROUPBOX");
-        assert_eq!(hex(px[mid * w + 1]), "#F0F0F0", "and it is ONE line, not a groove");
-        assert_eq!(hex(px[w / 2]), "#DCDCDC", "the top edge");
-        assert_eq!(hex(px[mid * w + w - 1]), "#DCDCDC", "the right edge");
-        // The part keeps the last row for itself: the bottom line sits one pixel
-        // inside the rectangle, exactly as the live control does on screen.
-        assert_eq!(hex(px[(h - 2) * w + w / 2]), "#DCDCDC", "the bottom edge, one row in");
-        assert_eq!(hex(px[mid * w + w / 2]), "#F0F0F0", "the interior is the caller's ground");
-    }
+        /// **The finding this migration rests on.** The group boxes on
+        /// `04-containers.png` are a single flat `#DCDCDC` line - not the two-ring
+        /// etched groove the classic path paints - and `BP_GROUPBOX` is what
+        /// produces it, byte for byte.
+        ///
+        /// Sampled clear of the corners: the left edge at mid-height, and the row
+        /// just inside it, which the part leaves at the pre-fill because a group box
+        /// draws a frame and no fill.
+        #[test]
+        fn the_themed_groupbox_frame_is_the_reference_line() {
+            let (w, h) = (200usize, 90usize);
+            let Some(px) = sample_button_part(BP_GROUPBOX, GBS_NORMAL, w as i32, h as i32) else {
+                eprintln!("[containers] visual styles unavailable - themed frame not asserted");
+                return;
+            };
+            let mid = h / 2;
+            assert_eq!(hex(px[mid * w]), "#DCDCDC", "the left edge of BP_GROUPBOX");
+            assert_eq!(hex(px[mid * w + 1]), "#F0F0F0", "and it is ONE line, not a groove");
+            assert_eq!(hex(px[w / 2]), "#DCDCDC", "the top edge");
+            assert_eq!(hex(px[mid * w + w - 1]), "#DCDCDC", "the right edge");
+            // The part keeps the last row for itself: the bottom line sits one pixel
+            // inside the rectangle, exactly as the live control does on screen.
+            assert_eq!(hex(px[(h - 2) * w + w / 2]), "#DCDCDC", "the bottom edge, one row in");
+            assert_eq!(hex(px[mid * w + w / 2]), "#F0F0F0", "the interior is the caller's ground");
+        }
 
-    /// The frame is the SAME line in both states - measured, not assumed, which
-    /// is what lets [`GroupBox::paint`] pass the control's real state without
-    /// the frame moving. The live disabled group box on this machine agrees; it
-    /// is its CAPTION that greys, not its frame.
-    #[test]
-    fn the_themed_groupbox_frame_is_the_same_line_when_disabled() {
-        let (w, h) = (200usize, 90usize);
-        let (Some(normal), Some(disabled)) = (
-            sample_button_part(BP_GROUPBOX, GBS_NORMAL, w as i32, h as i32),
-            sample_button_part(BP_GROUPBOX, GBS_DISABLED, w as i32, h as i32),
-        ) else {
-            eprintln!("[containers] visual styles unavailable - themed states not asserted");
-            return;
-        };
-        let mid = h / 2;
-        assert_eq!(hex(disabled[mid * w]), "#DCDCDC", "GBS_DISABLED frame");
-        assert_eq!(hex(normal[mid * w]), hex(disabled[mid * w]), "the frame is state-invariant");
-    }
+        /// The frame is the SAME line in both states - measured, not assumed, which
+        /// is what lets [`GroupBox::paint`] pass the control's real state without
+        /// the frame moving. The live disabled group box on this machine agrees; it
+        /// is its CAPTION that greys, not its frame.
+        #[test]
+        fn the_themed_groupbox_frame_is_the_same_line_when_disabled() {
+            let (w, h) = (200usize, 90usize);
+            let (Some(normal), Some(disabled)) = (
+                sample_button_part(BP_GROUPBOX, GBS_NORMAL, w as i32, h as i32),
+                sample_button_part(BP_GROUPBOX, GBS_DISABLED, w as i32, h as i32),
+            ) else {
+                eprintln!("[containers] visual styles unavailable - themed states not asserted");
+                return;
+            };
+            let mid = h / 2;
+            assert_eq!(hex(disabled[mid * w]), "#DCDCDC", "GBS_DISABLED frame");
+            assert_eq!(hex(normal[mid * w]), hex(disabled[mid * w]), "the frame is state-invariant");
+        }
 
-    /// The state a group box asks the theme for. `GBS_*` are the part's only two.
-    #[test]
-    fn a_disabled_groupbox_asks_the_theme_for_its_own_state() {
-        assert_eq!(groupbox_state(true), GBS_NORMAL);
-        assert_eq!(groupbox_state(false), GBS_DISABLED);
-        assert_ne!(GBS_NORMAL, GBS_DISABLED, "two states, or the call says nothing");
-    }
+        /// The state a group box asks the theme for. `GBS_*` are the part's only two.
+        #[test]
+        fn a_disabled_groupbox_asks_the_theme_for_its_own_state() {
+            assert_eq!(groupbox_state(true), GBS_NORMAL);
+            assert_eq!(groupbox_state(false), GBS_DISABLED);
+            assert_ne!(GBS_NORMAL, GBS_DISABLED, "two states, or the call says nothing");
+        }
 
-    /// **The other finding: a container's `Fixed3D` is NOT the themed `EDIT`
-    /// frame**, however much it shares the property name with a `TextBox`.
-    ///
-    /// A `Panel` asks for it with `WS_EX_CLIENTEDGE` on a plain window class,
-    /// which `uxtheme` leaves to `DefWindowProc` - so with visual styles ON the
-    /// live control still shows the classic two-ring well. Sampled off both a
-    /// `Form.DrawToBitmap` (how the reference sheets are made) and the real
-    /// screen, a `Panel` with `BorderStyle.Fixed3D` gives `#A0A0A0` over
-    /// `#696969` on the top/left and `#FFFFFF` over `#E3E3E3` on the
-    /// bottom/right - which is precisely what [`paint_border`] already paints.
-    ///
-    /// The assertion is on the COLOURS rather than on the absence of a call,
-    /// because "no themed branch" is only right for as long as those four hexes
-    /// are what the toolkit shows.
-    #[test]
-    fn the_container_fixed3d_frame_is_the_classic_well() {
-        let colors = crate::system::SystemColors::read();
-        let sunken = crate::system::edge_colors(&colors, Border3DStyle::Sunken);
-        let (Some(ol), Some(od), Some(il), Some(id)) =
-            (sunken.outer_light, sunken.outer_dark, sunken.inner_light, sunken.inner_dark)
-        else {
-            panic!("a sunken well is two full rings");
-        };
-        assert_eq!(hex_of(ol), "#A0A0A0", "outer top/left - sampled on a live Panel");
-        assert_eq!(hex_of(od), "#FFFFFF", "outer bottom/right");
-        assert_eq!(hex_of(il), "#696969", "inner top/left");
-        assert_eq!(hex_of(id), "#E3E3E3", "inner bottom/right");
-        // And it is emphatically not the themed EDIT line a TextBox wears.
-        assert_ne!(hex_of(ol), "#ABADB3", "a Panel is not a TextBox");
+        /// **The other finding: a container's `Fixed3D` is NOT the themed `EDIT`
+        /// frame**, however much it shares the property name with a `TextBox`.
+        ///
+        /// A `Panel` asks for it with `WS_EX_CLIENTEDGE` on a plain window class,
+        /// which `uxtheme` leaves to `DefWindowProc` - so with visual styles ON the
+        /// live control still shows the classic two-ring well. Sampled off both a
+        /// `Form.DrawToBitmap` (how the reference sheets are made) and the real
+        /// screen, a `Panel` with `BorderStyle.Fixed3D` gives `#A0A0A0` over
+        /// `#696969` on the top/left and `#FFFFFF` over `#E3E3E3` on the
+        /// bottom/right - which is precisely what [`paint_border`] already paints.
+        ///
+        /// The assertion is on the COLOURS rather than on the absence of a call,
+        /// because "no themed branch" is only right for as long as those four hexes
+        /// are what the toolkit shows.
+        #[test]
+        fn the_container_fixed3d_frame_is_the_classic_well() {
+            let colors = crate::system::SystemColors::read();
+            let sunken = crate::system::edge_colors(&colors, Border3DStyle::Sunken);
+            let (Some(ol), Some(od), Some(il), Some(id)) =
+                (sunken.outer_light, sunken.outer_dark, sunken.inner_light, sunken.inner_dark)
+            else {
+                panic!("a sunken well is two full rings");
+            };
+            assert_eq!(hex_of(ol), "#A0A0A0", "outer top/left - sampled on a live Panel");
+            assert_eq!(hex_of(od), "#FFFFFF", "outer bottom/right");
+            assert_eq!(hex_of(il), "#696969", "inner top/left");
+            assert_eq!(hex_of(id), "#E3E3E3", "inner bottom/right");
+            // And it is emphatically not the themed EDIT line a TextBox wears.
+            assert_ne!(hex_of(ol), "#ABADB3", "a Panel is not a TextBox");
+        }
     }
 
     // ── Display-rect / padding arithmetic, in CLIENT space ───────────────

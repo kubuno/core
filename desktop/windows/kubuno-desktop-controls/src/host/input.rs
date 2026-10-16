@@ -42,7 +42,20 @@ use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 use std::time::Instant;
 
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
+/// A window handle off Windows: the host keeps the same bookkeeping (no window exists yet there,
+/// PORTABLE-DESKTOP.md milestone M4).
+#[cfg(not(windows))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HWND(pub *mut core::ffi::c_void);
+
+#[cfg(not(windows))]
+impl HWND {
+    pub fn is_invalid(&self) -> bool {
+        self.0.is_null()
+    }
+}
 
 /// Virtual-key codes a page matches [`InputEvent::Key::vk`] against.
 ///
@@ -148,6 +161,14 @@ impl Modifiers {
 
     /// Reads the modifiers from the keyboard state of the message being
     /// processed (`GetKeyState`, not the asynchronous state).
+    #[cfg(not(windows))]
+    pub(crate) fn current() -> Self {
+        Self::NONE
+    }
+
+    /// Reads the modifiers from the keyboard state of the message being
+    /// processed (`GetKeyState`, not the asynchronous state).
+    #[cfg(windows)]
     pub(crate) fn current() -> Self {
         use windows::Win32::UI::Input::KeyboardAndMouse::{
             GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
@@ -351,7 +372,7 @@ fn ui_windows() -> std::sync::MutexGuard<'static, Vec<UiWindow>> {
 }
 
 /// The window message a [`UiWaker`] posts to the host window of its thread.
-pub const WM_KUBUNO_WAKE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x4B51;
+pub const WM_KUBUNO_WAKE: u32 = 0x8000 /* WM_APP */ + 0x4B51;
 
 /// A `Send + Sync` handle that wakes the host window of one UI thread from
 /// any thread: the next frame runs soon - even while the window is minimised
@@ -384,8 +405,13 @@ impl UiWaker {
                 })
                 .collect()
         };
+        #[cfg(not(windows))]
+        let _ = targets;
+        #[cfg(windows)]
         use windows::Win32::Foundation::{LPARAM, WPARAM};
+        #[cfg(windows)]
         use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+        #[cfg(windows)]
         for hwnd in targets {
             // SAFETY: posting to a window handle is sound from any thread, even if
             // the window has since been destroyed (the call then simply fails).
@@ -837,8 +863,22 @@ pub fn request_close(reason: CloseReason) {
 /// Milliseconds since the host started, monotonic (never goes back, unlike
 /// the wall clock). What a blink phase or an animation is computed from.
 pub fn now_ms() -> u64 {
+    let fixed = CLOCK_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
+    if fixed != u64::MAX {
+        return fixed;
+    }
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// The fixed time [`now_ms`] answers while set (`u64::MAX`: the real clock).
+static CLOCK_OVERRIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// Makes [`now_ms`] answer `ms` until called again with `None`: offscreen renders set the clock
+/// per frame so animations, carets and spinners are in the same phase on every run, every OS and
+/// every backend.
+pub fn set_clock_override(ms: Option<u64>) {
+    CLOCK_OVERRIDE.store(ms.unwrap_or(u64::MAX), std::sync::atomic::Ordering::Relaxed);
 }
 
 // ── Clipboard (CF_UNICODETEXT) ───────────────────────────────────────────
@@ -847,6 +887,7 @@ pub fn now_ms() -> u64 {
 // crate's `windows` feature set does not include `Win32_System_DataExchange`
 // / `Win32_System_Memory`; the signatures are the documented Win32 ones.
 
+#[cfg(windows)]
 #[link(name = "user32", kind = "raw-dylib")]
 extern "system" {
     fn OpenClipboard(hwnd: isize) -> i32;
@@ -856,6 +897,7 @@ extern "system" {
     fn SetClipboardData(format: u32, mem: isize) -> isize;
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32", kind = "raw-dylib")]
 extern "system" {
     fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
@@ -878,20 +920,28 @@ fn post_close(wparam: usize) {
     if owner == 0 {
         return;
     }
+    #[cfg(not(windows))]
+    let _ = wparam;
+    #[cfg(windows)]
     use windows::Win32::Foundation::{LPARAM, WPARAM};
+    #[cfg(windows)]
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
     // SAFETY: posting to a window handle is sound even if the window has
     // since been destroyed (the call then simply fails).
+    #[cfg(windows)]
     unsafe {
         let _ = PostMessageW(Some(HWND(owner as *mut _)), WM_CLOSE, WPARAM(wparam), LPARAM(0));
     }
 }
 
+#[cfg(windows)]
 const CF_UNICODETEXT: u32 = 13;
+#[cfg(windows)]
 const GMEM_MOVEABLE: u32 = 0x0002;
 
 /// Opens the clipboard for the host window, retrying briefly: another
 /// process (a clipboard manager) may hold it for a few milliseconds.
+#[cfg(windows)]
 fn open_clipboard() -> bool {
     let owner = MAIN_HWND.with(|h| h.get());
     for _ in 0..5 {
@@ -905,6 +955,7 @@ fn open_clipboard() -> bool {
 
 /// The clipboard's text, if it holds any (line breaks as the source wrote
 /// them, usually `\r\n`). `None` when empty, not text, or unavailable.
+#[cfg(windows)]
 pub fn clipboard_text() -> Option<String> {
     if !open_clipboard() {
         return None;
@@ -938,6 +989,7 @@ pub fn clipboard_text() -> Option<String> {
 }
 
 /// Replaces the clipboard's content with `text`. Returns whether it worked.
+#[cfg(windows)]
 pub fn set_clipboard_text(text: &str) -> bool {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     if !open_clipboard() {
@@ -972,11 +1024,32 @@ pub fn set_clipboard_text(text: &str) -> bool {
     ok
 }
 
+// Off Windows (no system clipboard service yet, PORTABLE-DESKTOP.md milestone M5): a clipboard
+// private to the process, so copy and paste between the controls of one application work.
+#[cfg(not(windows))]
+thread_local! {
+    static CLIPBOARD: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The clipboard's text (the process' own clipboard off Windows).
+#[cfg(not(windows))]
+pub fn clipboard_text() -> Option<String> {
+    CLIPBOARD.with(|c| c.borrow().clone())
+}
+
+/// Replaces the clipboard's content with `text` (the process' own clipboard off Windows).
+#[cfg(not(windows))]
+pub fn set_clipboard_text(text: &str) -> bool {
+    CLIPBOARD.with(|c| *c.borrow_mut() = Some(text.to_string()));
+    true
+}
+
 // ── IME composition (imm32) ──────────────────────────────────────────────
 //
 // Declared directly for the same reason as the clipboard: the crate's
 // `windows` feature set does not include `Win32_UI_Input_Ime`.
 
+#[cfg(windows)]
 #[link(name = "imm32", kind = "raw-dylib")]
 extern "system" {
     fn ImmGetContext(hwnd: isize) -> isize;
@@ -996,6 +1069,7 @@ const GCS_CURSORPOS: u32 = 0x0080;
 /// Reads the window's current IME composition string and cursor (the cursor
 /// converted from UTF-16 units to `char`s). `None` if the input context
 /// cannot be read.
+#[cfg(windows)]
 pub(crate) fn read_composition(hwnd: HWND) -> Option<(String, usize)> {
     unsafe {
         let himc = ImmGetContext(hwnd.0 as isize);

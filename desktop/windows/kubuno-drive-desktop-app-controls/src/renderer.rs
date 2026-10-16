@@ -31,6 +31,36 @@ use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use crate::text_formats::{Images, TextFormats};
 use crate::themed_icon::IconLayer;
 
+/// Whether every UI family (Segoe UI and its Variable sizes, the WinForms message fonts...) is set in
+/// the bundled UI font, as the portable backend sets it: 0 = not decided yet (`KUBUNO_UI_FONT=bundled`
+/// decides), 1 = system fonts, 2 = bundled.
+static BUNDLED_UI_FONTS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Sets every UI family in the bundled UI font (owner decision D1) - what the parity tests compare the
+/// portable backend against - or back in the system's own fonts. Process-wide; affects formats
+/// created afterwards.
+pub fn set_bundled_ui_fonts(on: bool) {
+    BUNDLED_UI_FONTS.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_bundled_ui_fonts`].
+pub fn bundled_ui_fonts() -> bool {
+    match BUNDLED_UI_FONTS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => {
+            let on = std::env::var("KUBUNO_UI_FONT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("bundled"));
+            set_bundled_ui_fonts(on);
+            on
+        }
+        v => v == 2,
+    }
+}
+
+/// Whether `family` is set in the bundled UI font by Direct2D: the bundled family itself, and every
+/// UI family when [`bundled_ui_fonts`] is on.
+pub fn uses_bundled_font(family: &str) -> bool {
+    family == kubuno_desktop_fonts::UI_FAMILY || (bundled_ui_fonts() && kubuno_desktop_fonts::is_ui_family(family))
+}
+
 /// Which device the renderer draws with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Device {
@@ -278,7 +308,7 @@ impl Renderer {
     }
 
     fn create_dwrite_format(&self, format: &TextFormat) -> Result<IDWriteTextFormat> {
-        let (family, weight, collection) = if &*format.family == kubuno_desktop_fonts::UI_FAMILY {
+        let (family, weight, collection) = if uses_bundled_font(&format.family) {
             // Pick the face as the portable backend does (`ui_face_for_weight`: a medium takes the
             // Semibold face), then ask DirectWrite for exactly its weight. DirectWrite's font set
             // groups the five files under one WWS family "Selawik" (it parses "Semibold"/"Light"
@@ -446,6 +476,12 @@ impl Renderer {
 
     /// Loads a user image file (AppThemeBackgroundImageSource) through WIC, as a portable image.
     pub fn load_image_file(&self, path: &str) -> Result<Image> {
+        Self::decode_image_file(path)
+    }
+
+    /// Decodes an image file with WIC (any format it reads), its resolution kept - no device needed
+    /// (what the portable canvas draws a `Graphics` image file with on Windows).
+    pub fn decode_image_file(path: &str) -> Result<Image> {
         unsafe {
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let decoder = wic.CreateDecoderFromFilename(

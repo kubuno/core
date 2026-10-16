@@ -1,3 +1,4 @@
+#![cfg_attr(not(windows), allow(unused_imports, dead_code))]
 //! Icons drawn from image files, and any icon rasterized off screen.
 //!
 //! A control's icon is painted through `Canvas::vector_icon(name, rect, size, colour)`; `name` is
@@ -31,14 +32,20 @@ use std::time::{Duration, Instant, SystemTime};
 
 use kubuno_drive_desktop_app_controls::icon_source::{self, IconScaling, IconSpec};
 use kubuno_drive_desktop_app_controls::Theme;
+#[cfg(windows)]
 use windows::core::{w, Interface};
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U};
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1DeviceContext5, ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_SVG_ASPECT_ALIGN_NONE, D2D1_SVG_ASPECT_SCALING_MEET, D2D1_SVG_ATTRIBUTE_POD_TYPE_COLOR, D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, D2D1_SVG_ATTRIBUTE_POD_TYPE_PRESERVE_ASPECT_RATIO, D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX, D2D1_SVG_LENGTH, D2D1_SVG_LENGTH_UNITS_NUMBER, D2D1_SVG_LENGTH_UNITS_PERCENTAGE, D2D1_SVG_PRESERVE_ASPECT_RATIO, D2D1_SVG_VIEWBOX, ID2D1SvgElement};
+#[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+#[cfg(windows)]
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapCacheOnLoad,
     WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
+#[cfg(windows)]
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 
 /// An icon in memory: `width` × `height` pixels, premultiplied BGRA, top-down rows.
@@ -97,18 +104,21 @@ pub fn tint_color(text: &str, theme: Option<&Theme>) -> Option<Color> {
 
 /// An image file read once: the SVG text, or the raster frames converted to premultiplied BGRA
 /// (every frame of an `.ico`, the first of anything else), largest last.
+#[cfg(windows)]
 enum Source {
     Svg(Vec<u8>),
     Raster(Vec<Frame>),
 }
 
 /// A decoded frame: premultiplied BGRA rows.
+#[cfg(windows)]
 struct Frame {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
 }
 
+#[cfg(windows)]
 struct Cached {
     source: Option<Rc<Source>>,
     modified: Option<SystemTime>,
@@ -116,13 +126,16 @@ struct Cached {
 }
 
 /// How often a file already read is checked for a change (the designer shows an edited image).
+#[cfg(windows)]
 const RECHECK: Duration = Duration::from_secs(2);
 
 /// (device, icon value, pixel width, pixel height, colour as RGBA).
+#[cfg(windows)]
 type BitmapKey = (usize, usize, u32, u32, u32);
 /// Resolves a resource image (`kbres:…`) to its bytes.
 type ResourceLoader = fn(&str) -> Option<Vec<u8>>;
 
+#[cfg(windows)]
 thread_local! {
     static SOURCES: RefCell<HashMap<String, Cached>> = RefCell::new(HashMap::new());
     /// Device bitmaps: (device, icon value, pixel size, colour) → the rendered icon.
@@ -136,9 +149,12 @@ thread_local! {
 /// so both grow without bound over a long session. Past the cap the cache starts over
 /// (the `color::raster` pattern); a still-drawing caller keeps its own clone of the
 /// returned bitmap, so the reset only costs a later re-render.
+#[cfg(windows)]
 const SOURCES_MAX: usize = 256;
+#[cfg(windows)]
 const BITMAPS_MAX: usize = 512;
 
+#[cfg(windows)]
 struct Offscreen {
     factory: ID2D1Factory1,
     wic: IWICImagingFactory,
@@ -148,6 +164,7 @@ struct Offscreen {
     stroke: Option<windows::Win32::Graphics::Direct2D::ID2D1StrokeStyle>,
 }
 
+#[cfg(windows)]
 fn with_offscreen<R>(f: impl FnOnce(&mut Offscreen) -> Option<R>) -> Option<R> {
     OFFSCREEN.with(|slot| {
         let mut slot = slot.try_borrow_mut().ok()?;
@@ -171,6 +188,7 @@ fn with_offscreen<R>(f: impl FnOnce(&mut Offscreen) -> Option<R>) -> Option<R> {
     })
 }
 
+#[cfg(windows)]
 fn modified(path: &str) -> Option<SystemTime> {
     if icon_source::is_resource(path) {
         return None;
@@ -189,6 +207,7 @@ pub fn set_resource_loader(loader: ResourceLoader) {
 
 /// The decoded image at `path` - a file, or a resource (`kbres:…`) - cached; a file is read again
 /// when it changed on disk.
+#[cfg(windows)]
 fn source(path: &str, wic: &IWICImagingFactory) -> Option<Rc<Source>> {
     let now = Instant::now();
     let fresh = SOURCES.with(|m| {
@@ -242,6 +261,7 @@ pub fn is_svg(bytes: &[u8]) -> bool {
 /// COM calls, and from the UI thread those pump window messages in the middle of a paint - a
 /// `WM_SIZE` then resizes the swap chain while it is being drawn on (`DXGI_ERROR_INVALID_CALL`).
 /// A plain thread join does not pump.
+#[cfg(windows)]
 fn decode_bytes(bytes: &[u8], _wic: &IWICImagingFactory) -> windows::core::Result<Source> {
     if is_svg(bytes) {
         return Ok(Source::Svg(bytes.to_vec()));
@@ -254,6 +274,7 @@ fn decode_bytes(bytes: &[u8], _wic: &IWICImagingFactory) -> windows::core::Resul
 }
 
 /// [`decode_bytes`]' worker: the frames, smallest first.
+#[cfg(windows)]
 fn decode_raster(bytes: &[u8]) -> windows::core::Result<Vec<Frame>> {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
     // SAFETY: COM for this worker thread only, released before it ends; plain WIC calls on objects
@@ -292,6 +313,7 @@ fn decode_raster(bytes: &[u8]) -> windows::core::Result<Vec<Frame>> {
 /// An SVG document held in memory as an image at its intrinsic size (its
 /// `viewBox`, else `width`/`height`) - what an image property (`Image`, `BackgroundImage`) shows
 /// for an SVG resource. `currentColor` is the theme's text colour.
+#[cfg(windows)]
 pub fn decode_svg_bytes(renderer: &kubuno_drive_desktop_app_controls::Renderer, bytes: &[u8]) -> windows::core::Result<Image> {
     let fail = || windows::core::Error::new(windows::core::HRESULT(0x8007_000D_u32 as i32), "not an SVG document Direct2D can render");
     let (w, h) = svg_intrinsic_size(bytes).ok_or_else(fail)?;
@@ -303,12 +325,14 @@ pub fn decode_svg_bytes(renderer: &kubuno_drive_desktop_app_controls::Renderer, 
 }
 
 /// The frame to draw in a box of `want` pixels: the smallest at least that large, else the largest.
+#[cfg(windows)]
 fn best_frame(frames: &[Frame], want: u32) -> Option<&Frame> {
     frames.iter().find(|f| f.width.max(f.height) >= want).or_else(|| frames.last())
 }
 
 /// The intrinsic size of image file `path`, in pixels (an SVG's `viewBox` or `width`/`height`);
 /// `None` when it cannot be read.
+#[cfg(windows)]
 pub fn image_size(path: &str) -> Option<(f32, f32)> {
     with_offscreen(|o| match &*source(path, &o.wic)? {
         Source::Svg(bytes) => svg_intrinsic_size(bytes),
@@ -318,6 +342,7 @@ pub fn image_size(path: &str) -> Option<(f32, f32)> {
 
 /// Whether image `path` is an icon file with several sizes (an `.ico`, by its content: a resource has
 /// no extension).
+#[cfg(windows)]
 pub fn has_several_sizes(path: &str) -> bool {
     with_offscreen(|o| match &*source(path, &o.wic)? {
         Source::Raster(frames) => Some(frames.len() > 1),
@@ -368,6 +393,7 @@ pub fn svg_intrinsic_size(bytes: &[u8]) -> Option<(f32, f32)> {
 /// pixels: its `scaling` places a non-square image, `color` is a glyph's colour and an SVG's
 /// `currentColor`, a `tint` option recolours every pixel (resolved in `theme`), `mirror` flips it.
 /// `None` when the source cannot be read or the system cannot render it.
+#[cfg(windows)]
 pub fn rasterize(value: &str, width: u32, height: u32, color: Color, theme: Option<&Theme>) -> Option<Raster> {
     let spec = icon_source::parse(value);
     let (width, height) = (width.clamp(1, 1024), height.clamp(1, 1024));
@@ -381,12 +407,14 @@ pub fn rasterize(value: &str, width: u32, height: u32, color: Color, theme: Opti
     Some(raster)
 }
 
+#[cfg(windows)]
 fn render(o: &mut Offscreen, spec: &IconSpec<'_>, width: u32, height: u32, color: Color, theme: Option<&Theme>) -> Option<Raster> {
     let source = if spec.is_image() { Some(source(spec.source, &o.wic)?) } else { None };
     render_source(o, source.as_deref(), spec, width, height, color, theme)
 }
 
 /// Renders `source` (a decoded image; `None` for the glyph `spec` names) into `width` × `height` pixels.
+#[cfg(windows)]
 fn render_source(o: &mut Offscreen, source: Option<&Source>, spec: &IconSpec<'_>, width: u32, height: u32, color: Color, theme: Option<&Theme>) -> Option<Raster> {
     // SAFETY: plain Direct2D/WIC calls on objects created here; the render target draws into
     // `bitmap`, whose pixels are copied out after `EndDraw`.
@@ -421,6 +449,7 @@ fn render_source(o: &mut Offscreen, source: Option<&Source>, spec: &IconSpec<'_>
 }
 
 /// A glyph of the embedded set, as large as fits in the box.
+#[cfg(windows)]
 unsafe fn draw_glyph(o: &mut Offscreen, ctx: &ID2D1DeviceContext, spec: &IconSpec<'_>, w: f32, h: f32, color: Color, theme: Option<&Theme>) -> bool {
     let Some(name) = kubuno_drive_desktop_app_controls::icon_name(spec.source) else { return false };
     let Ok(factory) = o.factory.cast::<ID2D1Factory>() else { return false };
@@ -461,6 +490,7 @@ unsafe fn draw_glyph(o: &mut Offscreen, ctx: &ID2D1DeviceContext, spec: &IconSpe
 }
 
 /// An SVG document, rendered as vectors at the box's size: `currentColor` is `color`.
+#[cfg(windows)]
 unsafe fn draw_svg(ctx: &ID2D1DeviceContext, bytes: &[u8], scaling: IconScaling, w: f32, h: f32, color: Color) -> bool {
     let Ok(ctx5) = ctx.cast::<ID2D1DeviceContext5>() else {
         tracing::warn!("SVG icons need Windows 10 1703 or later");
@@ -505,6 +535,7 @@ unsafe fn draw_svg(ctx: &ID2D1DeviceContext, bytes: &[u8], scaling: IconScaling,
 }
 
 /// A raster image (its best frame), resampled into the box with a high-quality filter.
+#[cfg(windows)]
 unsafe fn draw_raster(ctx: &ID2D1DeviceContext, frames: &[Frame], scaling: IconScaling, w: f32, h: f32) -> bool {
     let Some(frame) = best_frame(frames, w.max(h).ceil() as u32) else { return false };
     let (fw, fh) = (&frame.width, &frame.height);
@@ -544,6 +575,7 @@ pub fn mirror(raster: &mut Raster) {
 /// square - or its own `size` option - centred in `rect` on device context `ctx` at DPI `scale`,
 /// in `color` (the context's transform places it). Returns the DIP rectangle drawn, `None`
 /// when nothing could be (the file is missing or unreadable).
+#[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     ctx: &ID2D1DeviceContext,
@@ -594,11 +626,13 @@ pub fn draw(
 }
 
 /// `raster` as a bitmap of device context `ctx`.
+#[cfg(windows)]
 fn upload(ctx: &ID2D1DeviceContext, raster: &Raster) -> Option<ID2D1Bitmap1> {
     upload_pixels(ctx, raster.width, raster.height, &raster.pixels)
 }
 
 /// Premultiplied BGRA rows of `width` x `height` pixels as a bitmap of device context `ctx`.
+#[cfg(windows)]
 fn upload_pixels(ctx: &ID2D1DeviceContext, width: u32, height: u32, pixels: &[u8]) -> Option<ID2D1Bitmap1> {
     if pixels.len() < width as usize * height as usize * 4 {
         return None;
@@ -616,6 +650,7 @@ fn upload_pixels(ctx: &ID2D1DeviceContext, width: u32, height: u32, pixels: &[u8
 
 /// Releases this thread's decoded icon images and their device bitmaps (the host does it when its
 /// window loop ends, while the device and COM are still there).
+#[cfg(windows)]
 pub fn release() {
     BITMAPS.with(|m| m.borrow_mut().clear());
     SOURCES.with(|m| m.borrow_mut().clear());
@@ -625,6 +660,28 @@ pub fn release() {
         }
     });
 }
+
+// ── Off Windows ───────────────────────────────────────────────────────────────────────────────
+// No image decoders off Windows yet (they come with the portable image services, milestone M5):
+// an icon drawn from a file draws nothing there.
+
+#[cfg(not(windows))]
+pub fn image_size(_path: &str) -> Option<(f32, f32)> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn has_several_sizes(_path: &str) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn rasterize(_value: &str, _width: u32, _height: u32, _color: Color, _theme: Option<&Theme>) -> Option<Raster> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn release() {}
 
 #[cfg(test)]
 mod tests {

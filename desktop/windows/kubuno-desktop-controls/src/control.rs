@@ -344,6 +344,7 @@ pub trait ControlCanvas: Canvas {
     /// one - for an app that paints part of its window with its own raw
     /// DirectWrite code (a word processor's pages) in the same `BeginDraw` as
     /// the controls. `None` for a surface with no renderer to share.
+    #[cfg(windows)]
     fn renderer(&self) -> Option<&kubuno_drive_desktop_app_controls::Renderer> {
         None
     }

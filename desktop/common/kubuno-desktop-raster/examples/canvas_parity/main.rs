@@ -11,10 +11,7 @@
 //!     A labelled side-by-side montage for the owner's review (labels drawn by the portable canvas).
 //! ```
 
-// The Direct2D comparison (Windows only) uses the whole module.
-#[cfg_attr(not(windows), allow(dead_code))]
-#[path = "../common/metrics.rs"]
-mod metrics;
+use kubuno_desktop_raster::compare as metrics;
 #[path = "../common/sheet.rs"]
 mod sheet;
 

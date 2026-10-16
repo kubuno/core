@@ -822,6 +822,73 @@ repositories untouched): the apps' own painters onto Canvas v2 and the removal o
 `graphics_renderer()`/`renderer()` escape hatches; calendar, chat and maps build unchanged, office needs an import
 swap in 6 files plus its Documents painter's `Canvas` impl, drive's own painter needs the same port.
 
+**M2 status (2026-10-16, branch `wip/portable-s1`).** The CPU renderer `kubuno-desktop-raster` (tiny-skia 0.12,
+parley 0.12, skrifa 0.44, kurbo) implements the whole `Canvas` (v1 and v2) and paints any framework screen
+instead of Direct2D:
+
+- *Geometry*: rects, rounded rects (D2D radius clamping), inward focus outline (`paint_field_outline`:
+  `inflate(2)`, radius + 2, width 3), lines and pens (dash arrays in stroke-width units, odd arrays doubled, dash cap
+  = end cap), paths with exact SVG arcs (`kurbo::SvgArc`), linear and radial gradients (ellipse squeeze, pad).
+- *Clips*: rect, rounded and path clips as a stack of device boxes; a coverage mask is built lazily, bounded to the
+  clip box, and only when a primitive crosses an edge; pixel-aligned rect clips never build one.
+- *Layers and transforms*: `push_transform` composes (offsets observed by the host for scrolling); `push_layer`
+  with opacity 1 is a clip, otherwise a pooled pixmap that is cleared and composited only over its drawn box.
+- *Text*: `TextFormat`/`TextLayout` (ranged runs: family, size, weight, style, colour, underline, strikethrough,
+  gradient brush), alignment, wrapping, trimming with an ellipsis, DirectWrite line boxes (line gap above the first
+  line, `USE_TYPO_METRICS`), UI families mapped to the bundled Selawik, document families (Arial, Georgia, Times,
+  Consolas...) taken from the OS font directories through `SystemFontIndex`, per-OS symbol fallback for characters
+  Selawik lacks (`KUBUNO_FONT_FALLBACK=none` disables it), glyph masks cached per subpixel phase and, for rotated or
+  sheared text, per quantised matrix.
+- *Images and icons*: vector icons from their SVG source, Fluent glyph icons, bitmap images (pattern shader,
+  source rect in image DIP like D2D, nearest sampling at 1:1), image cache released with the context, shadows.
+- *Hosts*: `KUBUNO_RENDERER=raster` paints a live window (Windows) through the raster backend and presents the
+  pixmap; `KUBUNO_OFFSCREEN=<png>` (+ `_SIZE`, `_SCALE`, `_BACKEND=raster|d2d|d2d-gpu`, `_FRAMES`) renders the
+  main window of any app offscreen, with a frozen clock, and writes the PNG plus a frame-time file;
+  `kubuno-desktop-gallery --render-to-png DIR` / `--compare DIR` do the same for every gallery page and produce
+  SSIM, edge-agreement and heat-map reports. `KUBUNO_UI_FONT=bundled` makes Direct2D use Selawik too, for parity.
+- *Portability*: `kubuno-desktop-controls`, `-ui` and the gallery compile, pass clippy and render offscreen on
+  Linux and macOS (`windows` crates under `cfg(windows)`, the Win32 host in `host/win32.rs`, a frozen Windows 11
+  visuals table off Windows, UxTheme ids through a portable shim). WinForms-replica themed parts are still drawn
+  from UxTheme pixels on Windows only; elsewhere their classic recipe is used (gallery pages do not use them).
+
+Acceptance (Selawik in both backends, D2D on WARP, 1280 x 800 DIP; reports and diff images in
+`C:\kubuno-build\ui\m2\{gallery,gallery2,documents}`): every gallery page (20 pages x light/dark x 1.0/2.0) and
+Kubuno Documents (rich fixture and three-page envelope, light/dark, 1.0/2.0) is at or above SSIM 0.99. Lowest:
+gallery 0.9933 at 1.0 (`fields-dark`), 0.9913 at 2.0 (`dialogs-dark`); Documents 0.9939 (`rich-light-1.0`).
+Geometry: 98.4-100 % of edge pixels of either render lie within 1 px of an edge of the other, 99.8-100 % within
+2 px; the rest is text wrapped at a different break (DirectWrite and parley line-break rules differ for emergency
+breaks in long tokens) and antialiasing of glyph stems (no hinting, no ClearType in the raster).
+
+Cross-OS (raster, the 80 gallery renders): Windows x86_64, Linux x86_64 (Ubuntu GNOME) and macOS aarch64 produce
+**byte-identical PNGs for 72/80 with `KUBUNO_FONT_FALLBACK=none`**; the 8 others (`editors` and `richtext`) show the
+OS's installed font list or a document monospace font, which differ by OS (decision D2: bundle those fonts). With
+the default symbol fallback the OS fonts differ (Segoe UI Symbol / Apple Symbols / DejaVu), so pages with arrows
+and symbols differ (12/40 identical at 1.0). Documents does not build off Windows yet (office crates, M6).
+
+Frame times at 2560 x 1600 (scale 2, median, steady frames, full repaint, single thread):
+
+| Screen | Raster Windows | Raster Linux (.100) | Raster macOS (.23, M-series) | D2D WARP | D2D GPU |
+|---|---:|---:|---:|---:|---:|
+| gallery `buttons` | 7.2 ms | 7.5 ms | 5.7 ms | 6.9 ms | 6.5 ms |
+| gallery `composition` | 11.6 ms | 13.3 ms | 8.0 ms | 4.9 ms | 4.4 ms |
+| gallery `lists` | 13.0 ms | 15.2 ms | 12.5 ms | 5.6 ms | 4.9 ms |
+| Documents rich fixture | 27.3 ms | - | - | 11.2 ms | 8.3 ms |
+| Documents three pages | 17.8 ms | - | - | 5.5 ms | 4.6 ms |
+
+Notes for M7 (tiles and damage): a full repaint costs 2-3x Direct2D, so the switch needs damage tracking.
+Profile of a Documents frame (`KUBUNO_RASTER_PROFILE=1`): path fills ~9 ms (page backgrounds and watermark go
+through the generic path filler: route axis-aligned rect and rounded-rect paths to the fast fills), text ~5.7 ms,
+image scaling ~4 ms (cache the scaled bitmap per zoom), the presenter's RGBA to BGRA copy ~16 MB per frame (present
+damaged tiles only). Proposed model: 256 px device tiles, a per-tile hash of the display-list commands that touch it,
+repaint only tiles whose hash changed, clip masks built per tile instead of per clip box, layers bounded to the
+tile, and parallel tiles (the canvas is `!Send` today; a per-thread `RasterContext` is needed).
+
+Remaining for M3/M4: frozen recipes for the UxTheme themed parts; image decoders off Windows (only PNG is decoded there; SVG,
+JPEG and ICO still go through WIC/Direct2D); fonts to bundle for fallback and monospace (D7) so all pages are identical; DirectWrite line-break parity
+for emergency breaks; the window/presenter layer of each platform (the raster presenter exists only on Win32);
+office Documents' painter port onto `&dyn Canvas` (prepared in a scratch copy, not committed in the module
+repository) and its crate moves.
+
 ### 5.4 Effort (person-weeks, indicative)
 
 | Item | Size | Person-weeks |

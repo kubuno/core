@@ -116,21 +116,21 @@ use crate::{Canvas, Rect};
 // it without measuring it.
 
 /// `COMBOBOX` - the frame of an **editable** combo (`DropDown`, `Simple`).
-const CP_BORDER: i32 = windows::Win32::UI::Controls::CP_BORDER.0;
+const CP_BORDER: i32 = crate::theme::sdk::CP_BORDER.0;
 /// `COMBOBOX` - the whole face of a **`DropDownList`**, which is a button, not a
 /// field: the theme draws it with a push button's edges rather than a frame.
-const CP_READONLY: i32 = windows::Win32::UI::Controls::CP_READONLY.0;
+const CP_READONLY: i32 = crate::theme::sdk::CP_READONLY.0;
 /// `COMBOBOX` - the drop-down button at the trailing edge. **A chevron and
 /// nothing else**: sampled, the part paints no face and no bevel, which is why
 /// the themed branch does not fill the button rectangle first.
-const CP_DROPDOWNBUTTONRIGHT: i32 = windows::Win32::UI::Controls::CP_DROPDOWNBUTTONRIGHT.0;
+const CP_DROPDOWNBUTTONRIGHT: i32 = crate::theme::sdk::CP_DROPDOWNBUTTONRIGHT.0;
 /// `BUTTON` - the check well of a `CheckedListBox` row. The same part
 /// `CheckBox` draws with, at the same 13 DIP size.
-const CP_CHECKBOX: i32 = windows::Win32::UI::Controls::BP_CHECKBOX.0;
+const CP_CHECKBOX: i32 = crate::theme::sdk::BP_CHECKBOX.0;
 
 /// The state ids that go with the four parts above.
 mod state {
-    use windows::Win32::UI::Controls as sdk;
+    use crate::theme::sdk;
 
     /// `CP_BORDER` - at rest. A grey `#8D8D8D` frame; **not** what the sheet
     /// shows, which is why [`super::ComboBox::paint`] paints focused.
@@ -1990,7 +1990,7 @@ mod tests {
     /// is the mapping the reference sheet forced; it is not the obvious one.
     #[test]
     fn an_indeterminate_row_asks_for_the_greyed_tick() {
-        use windows::Win32::UI::Controls as sdk;
+        use crate::theme::sdk;
         assert_eq!(check_glyph_state(CheckState::Unchecked, true), sdk::CBS_UNCHECKEDNORMAL.0);
         assert_eq!(check_glyph_state(CheckState::Checked, true), sdk::CBS_CHECKEDNORMAL.0);
         assert_eq!(check_glyph_state(CheckState::Indeterminate, true), sdk::CBS_CHECKEDDISABLED.0);
@@ -2028,280 +2028,286 @@ mod tests {
         assert_eq!(combo_button_state(hot, false), state::CBXSR_DISABLED);
     }
 
-    // ── The themed parts, pinned against the reference sheet ─────────────
-    //
-    // Every hex below was read out of
-    // `C:\kubuno-build\winforms-ref\shots\03-listcontrol.png` first and matched
-    // by a part second - the order the `theme` module insists on, because the
-    // wrong part does not fail, it draws something plausible. Pinning them here
-    // turns a Windows update that moves a part into a failing test rather than a
-    // slow drift away from the toolkit.
-    //
-    // The sheet was captured at 200 %, so its GEOMETRY is twice these samples';
-    // its colours are not, because a theme's palette does not scale.
+    // UxTheme pixels through GDI: Windows only.
+    #[cfg(windows)]
+    mod themed {
+        use super::*;
 
-    use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
-        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-    };
-    use windows::Win32::UI::Controls as sdk;
-    use windows::Win32::UI::Controls::{
-        CloseThemeData, DrawThemeBackground, IsAppThemed, IsThemeActive, HTHEME,
-    };
-    use windows::Win32::UI::HiDpi::OpenThemeDataForDpi;
+        // ── The themed parts, pinned against the reference sheet ─────────────
+        //
+        // Every hex below was read out of
+        // `C:\kubuno-build\winforms-ref\shots\03-listcontrol.png` first and matched
+        // by a part second - the order the `theme` module insists on, because the
+        // wrong part does not fail, it draws something plausible. Pinning them here
+        // turns a Windows update that moves a part into a failing test rather than a
+        // slow drift away from the toolkit.
+        //
+        // The sheet was captured at 200 %, so its GEOMETRY is twice these samples';
+        // its colours are not, because a theme's palette does not scale.
 
-    /// The `#F0F0F0` form ground the sheet was captured on, as a BGRA word - so a
-    /// sampled pixel is comparable with the sheet directly.
-    const FORM: u32 = 0xFFF0_F0F0;
-    /// The `#FFFFFF` a list, a field and an editable combo put behind their own
-    /// chrome.
-    const FIELD: u32 = 0xFFFF_FFFF;
-
-    /// Renders one themed part at 96 DPI over `bg` and hands back its pixels.
-    ///
-    /// The same GDI round trip `theme::render_part` performs, stopping short of
-    /// the Direct2D upload so the assertions need no device, no window and no
-    /// swap chain.
-    ///
-    /// `None` is a **skip**, not a failure: with visual styles off - including
-    /// under [`theme::CLASSIC_ENV`], which is how the classic branch is
-    /// exercised - the classic painting is the correct one and there is no
-    /// themed pixel to assert.
-    fn sample(class: PCWSTR, part: i32, state: i32, w: i32, h: i32, bg: u32) -> Option<Vec<u32>> {
-        if std::env::var_os(theme::CLASSIC_ENV).is_some() {
-            return None;
-        }
-        if !unsafe { IsThemeActive().as_bool() && IsAppThemed().as_bool() } {
-            return None;
-        }
-        let handle = unsafe { OpenThemeDataForDpi(None, class, 96) };
-        if handle.is_invalid() {
-            return None;
-        }
-        let pixels = unsafe { render(handle, part, state, w, h, bg) };
-        let _ = unsafe { CloseThemeData(handle) };
-        pixels
-    }
-
-    /// Pre-fill, draw, flush, read back - see [`sample`].
-    ///
-    /// # Safety
-    ///
-    /// `handle` must be a live `HTHEME` and `w`/`h` positive. Every GDI object
-    /// created here is released on every path.
-    unsafe fn render(
-        handle: HTHEME,
-        part: i32,
-        state: i32,
-        w: i32,
-        h: i32,
-        bg: u32,
-    ) -> Option<Vec<u32>> {
-        let dc = CreateCompatibleDC(None);
-        if dc.is_invalid() {
-            return None;
-        }
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                // Negative: TOP-DOWN. A bottom-up DIB stores its first row last,
-                // so every row index below would be mirrored - invisible on a
-                // symmetric part, and silently wrong on the `CP_READONLY` face,
-                // whose whole tell is that its bottom edge is the darker one.
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Gdi::{
+            CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+            BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
         };
-        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-        let bitmap = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
-            Ok(b) if !b.is_invalid() && !bits.is_null() => b,
-            _ => {
-                let _ = DeleteDC(dc);
+        use windows::Win32::UI::Controls as sdk;
+        use windows::Win32::UI::Controls::{
+            CloseThemeData, DrawThemeBackground, IsAppThemed, IsThemeActive, HTHEME,
+        };
+        use windows::Win32::UI::HiDpi::OpenThemeDataForDpi;
+
+        /// The `#F0F0F0` form ground the sheet was captured on, as a BGRA word - so a
+        /// sampled pixel is comparable with the sheet directly.
+        const FORM: u32 = 0xFFF0_F0F0;
+        /// The `#FFFFFF` a list, a field and an editable combo put behind their own
+        /// chrome.
+        const FIELD: u32 = 0xFFFF_FFFF;
+
+        /// Renders one themed part at 96 DPI over `bg` and hands back its pixels.
+        ///
+        /// The same GDI round trip `theme::render_part` performs, stopping short of
+        /// the Direct2D upload so the assertions need no device, no window and no
+        /// swap chain.
+        ///
+        /// `None` is a **skip**, not a failure: with visual styles off - including
+        /// under [`theme::CLASSIC_ENV`], which is how the classic branch is
+        /// exercised - the classic painting is the correct one and there is no
+        /// themed pixel to assert.
+        fn sample(class: PCWSTR, part: i32, state: i32, w: i32, h: i32, bg: u32) -> Option<Vec<u32>> {
+            if std::env::var_os(theme::CLASSIC_ENV).is_some() {
                 return None;
             }
-        };
-        let previous = SelectObject(dc, bitmap.into());
-        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w as usize) * (h as usize));
-        pixels.fill(bg);
-        let rect = RECT { left: 0, top: 0, right: w, bottom: h };
-        let drawn = DrawThemeBackground(handle, dc, part, state, &rect, None).is_ok();
-        // GDI batches per thread: reading the bits without this can read them
-        // BEFORE the theme has drawn - intermittently, and under load only.
-        let _ = GdiFlush();
-        let out = drawn.then(|| pixels.to_vec());
-        SelectObject(dc, previous);
-        let _ = DeleteObject(bitmap.into());
-        let _ = DeleteDC(dc);
-        out
-    }
+            if !unsafe { IsThemeActive().as_bool() && IsAppThemed().as_bool() } {
+                return None;
+            }
+            let handle = unsafe { OpenThemeDataForDpi(None, class, 96) };
+            if handle.is_invalid() {
+                return None;
+            }
+            let pixels = unsafe { render(handle, part, state, w, h, bg) };
+            let _ = unsafe { CloseThemeData(handle) };
+            pixels
+        }
 
-    /// `#RRGGBB` for a BGRA word, so a failure prints the colour a human can
-    /// compare with the sheet rather than a decimal.
-    fn hex(px: u32) -> String {
-        format!("#{:02X}{:02X}{:02X}", (px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF)
-    }
+        /// Pre-fill, draw, flush, read back - see [`sample`].
+        ///
+        /// # Safety
+        ///
+        /// `handle` must be a live `HTHEME` and `w`/`h` positive. Every GDI object
+        /// created here is released on every path.
+        unsafe fn render(
+            handle: HTHEME,
+            part: i32,
+            state: i32,
+            w: i32,
+            h: i32,
+            bg: u32,
+        ) -> Option<Vec<u32>> {
+            let dc = CreateCompatibleDC(None);
+            if dc.is_invalid() {
+                return None;
+            }
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    // Negative: TOP-DOWN. A bottom-up DIB stores its first row last,
+                    // so every row index below would be mirrored - invisible on a
+                    // symmetric part, and silently wrong on the `CP_READONLY` face,
+                    // whose whole tell is that its bottom edge is the darker one.
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            let bitmap = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+                Ok(b) if !b.is_invalid() && !bits.is_null() => b,
+                _ => {
+                    let _ = DeleteDC(dc);
+                    return None;
+                }
+            };
+            let previous = SelectObject(dc, bitmap.into());
+            let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w as usize) * (h as usize));
+            pixels.fill(bg);
+            let rect = RECT { left: 0, top: 0, right: w, bottom: h };
+            let drawn = DrawThemeBackground(handle, dc, part, state, &rect, None).is_ok();
+            // GDI batches per thread: reading the bits without this can read them
+            // BEFORE the theme has drawn - intermittently, and under load only.
+            let _ = GdiFlush();
+            let out = drawn.then(|| pixels.to_vec());
+            SelectObject(dc, previous);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+            out
+        }
 
-    /// Sheet: the `ListBox` and `CheckedListBox` frames are `#ABADB3`, with one
-    /// pixel of the list's own ground inside them (x=362 and x=363 on the sheet)
-    /// before the first row begins - which is why [`fixed3d_frame`] reports its
-    /// interior two device pixels in.
-    #[test]
-    fn the_list_frame_is_the_sheets_border() {
-        let (w, h) = (121usize, 15usize);
-        let Some(px) = sample(w!("EDIT"), EP_EDITTEXT, ETS_NORMAL, w as i32, h as i32, FIELD) else {
-            eprintln!("[lists] visual styles unavailable - themed list frame not asserted");
-            return;
-        };
-        let mid = h / 2;
-        assert_eq!(hex(px[mid * w]), "#ABADB3", "the list frame");
-        assert_eq!(hex(px[mid * w + 1]), "#FFFFFF", "the pad inside it");
-        assert_eq!(hex(px[w / 2]), "#ABADB3", "and the same line along the top");
-    }
+        /// `#RRGGBB` for a BGRA word, so a failure prints the colour a human can
+        /// compare with the sheet rather than a decimal.
+        fn hex(px: u32) -> String {
+            format!("#{:02X}{:02X}{:02X}", (px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF)
+        }
 
-    /// Sheet: both editable combos are framed in the accent `#0078D4` over
-    /// `#FFFFFF` - `CBB_FOCUSED`, which is why [`ComboBox::paint`] paints
-    /// focused. `CBB_NORMAL` is a different, greyer frame, which is the proof
-    /// that the state id reaches the theme rather than being ignored.
-    #[test]
-    fn the_editable_combo_frame_is_the_sheets_accent() {
-        let (w, h) = (240usize, 23usize);
-        let at = |state| sample(w!("COMBOBOX"), CP_BORDER, state, w as i32, h as i32, FORM);
-        let (Some(focused), Some(normal), Some(disabled)) =
-            (at(state::CBB_FOCUSED), at(state::CBB_NORMAL), at(state::CBB_DISABLED))
-        else {
-            eprintln!("[lists] visual styles unavailable - themed combo frame not asserted");
-            return;
-        };
-        let mid = h / 2;
-        assert_eq!(hex(focused[mid * w]), "#0078D4", "the focused frame");
-        assert_eq!(hex(focused[mid * w + 1]), "#FFFFFF", "the field behind it");
-        assert_eq!(hex(normal[mid * w]), "#8D8D8D", "the resting frame");
-        assert_eq!(hex(disabled[mid * w]), "#C8C8C8", "the dead frame");
-    }
+        /// Sheet: the `ListBox` and `CheckedListBox` frames are `#ABADB3`, with one
+        /// pixel of the list's own ground inside them (x=362 and x=363 on the sheet)
+        /// before the first row begins - which is why [`fixed3d_frame`] reports its
+        /// interior two device pixels in.
+        #[test]
+        fn the_list_frame_is_the_sheets_border() {
+            let (w, h) = (121usize, 15usize);
+            let Some(px) = sample(w!("EDIT"), EP_EDITTEXT, ETS_NORMAL, w as i32, h as i32, FIELD) else {
+                eprintln!("[lists] visual styles unavailable - themed list frame not asserted");
+                return;
+            };
+            let mid = h / 2;
+            assert_eq!(hex(px[mid * w]), "#ABADB3", "the list frame");
+            assert_eq!(hex(px[mid * w + 1]), "#FFFFFF", "the pad inside it");
+            assert_eq!(hex(px[w / 2]), "#ABADB3", "and the same line along the top");
+        }
 
-    /// Sheet: the `DropDownList` is not a field at all - it is a button face,
-    /// `#FDFDFD` under a `#D2D2D2` top edge and over a `#BCBCBC` bottom one. The
-    /// asymmetry is the tell, and it is why the top-down DIB in [`render`]
-    /// matters: mirrored, this part still looks like a button.
-    #[test]
-    fn the_dropdownlist_face_is_the_sheets_button_face() {
-        let (w, h) = (240usize, 23usize);
-        let Some(px) =
-            sample(w!("COMBOBOX"), CP_READONLY, state::CBRO_NORMAL, w as i32, h as i32, FORM)
-        else {
-            eprintln!("[lists] visual styles unavailable - themed readonly face not asserted");
-            return;
-        };
-        assert_eq!(hex(px[(h / 2) * w + w / 2]), "#FDFDFD", "the face");
-        assert_eq!(hex(px[w / 2]), "#D2D2D2", "the top edge");
-        assert_eq!(hex(px[(h - 1) * w + w / 2]), "#BCBCBC", "the bottom edge, darker");
-    }
+        /// Sheet: both editable combos are framed in the accent `#0078D4` over
+        /// `#FFFFFF` - `CBB_FOCUSED`, which is why [`ComboBox::paint`] paints
+        /// focused. `CBB_NORMAL` is a different, greyer frame, which is the proof
+        /// that the state id reaches the theme rather than being ignored.
+        #[test]
+        fn the_editable_combo_frame_is_the_sheets_accent() {
+            let (w, h) = (240usize, 23usize);
+            let at = |state| sample(w!("COMBOBOX"), CP_BORDER, state, w as i32, h as i32, FORM);
+            let (Some(focused), Some(normal), Some(disabled)) =
+                (at(state::CBB_FOCUSED), at(state::CBB_NORMAL), at(state::CBB_DISABLED))
+            else {
+                eprintln!("[lists] visual styles unavailable - themed combo frame not asserted");
+                return;
+            };
+            let mid = h / 2;
+            assert_eq!(hex(focused[mid * w]), "#0078D4", "the focused frame");
+            assert_eq!(hex(focused[mid * w + 1]), "#FFFFFF", "the field behind it");
+            assert_eq!(hex(normal[mid * w]), "#8D8D8D", "the resting frame");
+            assert_eq!(hex(disabled[mid * w]), "#C8C8C8", "the dead frame");
+        }
 
-    /// Sheet: the drop-down button is a **chevron on the field's own ground** -
-    /// no face, no bevel, no separator. The corners prove it: they still hold the
-    /// pre-fill the part was handed, so anything painted under the part would
-    /// show through, which is why the themed branch fills nothing first.
-    #[test]
-    fn the_drop_down_button_is_a_chevron_and_nothing_else() {
-        let (w, h) = (17usize, 21usize);
-        let Some(px) = sample(
-            w!("COMBOBOX"),
-            CP_DROPDOWNBUTTONRIGHT,
-            state::CBXSR_NORMAL,
-            w as i32,
-            h as i32,
-            FORM,
-        ) else {
-            eprintln!("[lists] visual styles unavailable - themed chevron not asserted");
-            return;
-        };
-        assert_eq!(hex(px[0]), "#F0F0F0", "the part paints no face: the corner is the pre-fill");
-        assert_eq!(hex(px[w - 1]), "#F0F0F0", "nor at the other corner");
-        assert_eq!(hex(px[(h - 1) * w]), "#F0F0F0", "nor along the bottom");
-        // The two arms of the chevron cross the middle row, in the same dark
-        // grey the sheet shows at 200 %.
-        // The two arms of the chevron cross the middle row and nothing else does:
-        // ink, its antialiasing, then the pre-fill again, symmetric about the
-        // centre. The sheet shows the same grey arms at 200 %, wider and softer.
-        let mid = h / 2;
-        assert_eq!(hex(px[mid * w + 5]), "#6B6B6B", "the left arm's ink");
-        assert_eq!(hex(px[mid * w + w - 7]), "#6B6B6B", "the right arm's, symmetric");
-        assert_eq!(hex(px[mid * w + 6]), "#C2C2C2", "antialiased into the ground, not onto a face");
-        assert_eq!(hex(px[mid * w + w / 2]), "#F0F0F0", "and the gap between them is the pre-fill");
-    }
+        /// Sheet: the `DropDownList` is not a field at all - it is a button face,
+        /// `#FDFDFD` under a `#D2D2D2` top edge and over a `#BCBCBC` bottom one. The
+        /// asymmetry is the tell, and it is why the top-down DIB in [`render`]
+        /// matters: mirrored, this part still looks like a button.
+        #[test]
+        fn the_dropdownlist_face_is_the_sheets_button_face() {
+            let (w, h) = (240usize, 23usize);
+            let Some(px) =
+                sample(w!("COMBOBOX"), CP_READONLY, state::CBRO_NORMAL, w as i32, h as i32, FORM)
+            else {
+                eprintln!("[lists] visual styles unavailable - themed readonly face not asserted");
+                return;
+            };
+            assert_eq!(hex(px[(h / 2) * w + w / 2]), "#FDFDFD", "the face");
+            assert_eq!(hex(px[w / 2]), "#D2D2D2", "the top edge");
+            assert_eq!(hex(px[(h - 1) * w + w / 2]), "#BCBCBC", "the bottom edge, darker");
+        }
 
-    /// Sheet: an empty well is `#626262` over `#F3F3F3`, a ticked one is the
-    /// solid accent `#005FB8`, and an indeterminate one is the SAME tick in
-    /// `#C3C3C3` grey - not the theme's mixed glyph, which is one wide light bar
-    /// where the sheet has two separated strokes.
-    #[test]
-    fn the_check_wells_are_the_sheets_glyphs() {
-        let (w, h) = (13usize, 13usize);
-        let at = |state| sample(w!("BUTTON"), CP_CHECKBOX, state, w as i32, h as i32, FIELD);
-        let (Some(empty), Some(ticked), Some(greyed), Some(mixed)) = (
-            at(state::CBS_UNCHECKEDNORMAL),
-            at(state::CBS_CHECKEDNORMAL),
-            at(check_glyph_state(CheckState::Indeterminate, true)),
-            at(sdk::CBS_MIXEDDISABLED.0),
-        ) else {
-            eprintln!("[lists] visual styles unavailable - themed check wells not asserted");
-            return;
-        };
-        let mid = h / 2;
-        assert_eq!(hex(empty[mid * w]), "#626262", "the empty well's frame");
-        assert_eq!(hex(empty[mid * w + w / 2]), "#F3F3F3", "and its field");
-        assert_eq!(hex(ticked[mid * w + 1]), "#005FB8", "the ticked well is a solid accent");
-        assert_eq!(hex(greyed[mid * w + 1]), "#C3C3C3", "the indeterminate well is grey");
+        /// Sheet: the drop-down button is a **chevron on the field's own ground** -
+        /// no face, no bevel, no separator. The corners prove it: they still hold the
+        /// pre-fill the part was handed, so anything painted under the part would
+        /// show through, which is why the themed branch fills nothing first.
+        #[test]
+        fn the_drop_down_button_is_a_chevron_and_nothing_else() {
+            let (w, h) = (17usize, 21usize);
+            let Some(px) = sample(
+                w!("COMBOBOX"),
+                CP_DROPDOWNBUTTONRIGHT,
+                state::CBXSR_NORMAL,
+                w as i32,
+                h as i32,
+                FORM,
+            ) else {
+                eprintln!("[lists] visual styles unavailable - themed chevron not asserted");
+                return;
+            };
+            assert_eq!(hex(px[0]), "#F0F0F0", "the part paints no face: the corner is the pre-fill");
+            assert_eq!(hex(px[w - 1]), "#F0F0F0", "nor at the other corner");
+            assert_eq!(hex(px[(h - 1) * w]), "#F0F0F0", "nor along the bottom");
+            // The two arms of the chevron cross the middle row, in the same dark
+            // grey the sheet shows at 200 %.
+            // The two arms of the chevron cross the middle row and nothing else does:
+            // ink, its antialiasing, then the pre-fill again, symmetric about the
+            // centre. The sheet shows the same grey arms at 200 %, wider and softer.
+            let mid = h / 2;
+            assert_eq!(hex(px[mid * w + 5]), "#6B6B6B", "the left arm's ink");
+            assert_eq!(hex(px[mid * w + w - 7]), "#6B6B6B", "the right arm's, symmetric");
+            assert_eq!(hex(px[mid * w + 6]), "#C2C2C2", "antialiased into the ground, not onto a face");
+            assert_eq!(hex(px[mid * w + w / 2]), "#F0F0F0", "and the gap between them is the pre-fill");
+        }
 
-        // The refusal, pinned: at the centre of its middle row the mixed glyph
-        // is its light BAR, where the greyed tick - the sheet's `Delta` well -
-        // is still fill. Two different pictures, and only one is on the sheet.
-        assert_eq!(hex(greyed[mid * w + w / 2]), "#C3C3C3", "the tick leaves the centre filled");
-        assert_eq!(hex(mixed[mid * w + w / 2]), "#F0F0F0", "the mixed glyph bars it");
-    }
+        /// Sheet: an empty well is `#626262` over `#F3F3F3`, a ticked one is the
+        /// solid accent `#005FB8`, and an indeterminate one is the SAME tick in
+        /// `#C3C3C3` grey - not the theme's mixed glyph, which is one wide light bar
+        /// where the sheet has two separated strokes.
+        #[test]
+        fn the_check_wells_are_the_sheets_glyphs() {
+            let (w, h) = (13usize, 13usize);
+            let at = |state| sample(w!("BUTTON"), CP_CHECKBOX, state, w as i32, h as i32, FIELD);
+            let (Some(empty), Some(ticked), Some(greyed), Some(mixed)) = (
+                at(state::CBS_UNCHECKEDNORMAL),
+                at(state::CBS_CHECKEDNORMAL),
+                at(check_glyph_state(CheckState::Indeterminate, true)),
+                at(sdk::CBS_MIXEDDISABLED.0),
+            ) else {
+                eprintln!("[lists] visual styles unavailable - themed check wells not asserted");
+                return;
+            };
+            let mid = h / 2;
+            assert_eq!(hex(empty[mid * w]), "#626262", "the empty well's frame");
+            assert_eq!(hex(empty[mid * w + w / 2]), "#F3F3F3", "and its field");
+            assert_eq!(hex(ticked[mid * w + 1]), "#005FB8", "the ticked well is a solid accent");
+            assert_eq!(hex(greyed[mid * w + 1]), "#C3C3C3", "the indeterminate well is grey");
 
-    /// The part that was measured and **refused** - see the module docs.
-    ///
-    /// `LVP_LISTITEM` is the obvious choice for a selected row, and it carries no
-    /// selection colour at all: opened the way [`crate::theme`] opens a class,
-    /// all six `LISS_*` states render one identical hollow rectangle and the
-    /// centre of the row is still the pre-fill. `LISS_SELECTED` and
-    /// `LISS_SELECTEDNOTFOCUS` being byte-for-byte equal is the whole finding -
-    /// there is no blue band and no grey one to be had here.
-    ///
-    /// If a future Windows starts defining them, this fails and the row goes back
-    /// on the measuring bench instead of quietly keeping the system fill.
-    #[test]
-    fn the_listview_row_part_carries_no_selection_colour() {
-        let (w, h) = (121usize, 15usize);
-        let at =
-            |state| sample(w!("LISTVIEW"), sdk::LVP_LISTITEM.0, state, w as i32, h as i32, FIELD);
-        let Some(normal) = at(sdk::LISS_NORMAL.0) else {
-            eprintln!("[lists] visual styles unavailable - the row refusal is not asserted");
-            return;
-        };
-        let mid = h / 2;
-        assert_eq!(
-            hex(normal[mid * w + w / 2]),
-            "#FFFFFF",
-            "LVP_LISTITEM paints no fill: the centre is still the pre-fill"
-        );
-        for state in [
-            sdk::LISS_HOT.0,
-            sdk::LISS_SELECTED.0,
-            sdk::LISS_DISABLED.0,
-            sdk::LISS_SELECTEDNOTFOCUS.0,
-            sdk::LISS_HOTSELECTED.0,
-        ] {
-            let Some(other) = at(state) else { return };
-            assert_eq!(other, normal, "LISS state {state} differs from LISS_NORMAL - re-measure");
+            // The refusal, pinned: at the centre of its middle row the mixed glyph
+            // is its light BAR, where the greyed tick - the sheet's `Delta` well -
+            // is still fill. Two different pictures, and only one is on the sheet.
+            assert_eq!(hex(greyed[mid * w + w / 2]), "#C3C3C3", "the tick leaves the centre filled");
+            assert_eq!(hex(mixed[mid * w + w / 2]), "#F0F0F0", "the mixed glyph bars it");
+        }
+
+        /// The part that was measured and **refused** - see the module docs.
+        ///
+        /// `LVP_LISTITEM` is the obvious choice for a selected row, and it carries no
+        /// selection colour at all: opened the way [`crate::theme`] opens a class,
+        /// all six `LISS_*` states render one identical hollow rectangle and the
+        /// centre of the row is still the pre-fill. `LISS_SELECTED` and
+        /// `LISS_SELECTEDNOTFOCUS` being byte-for-byte equal is the whole finding -
+        /// there is no blue band and no grey one to be had here.
+        ///
+        /// If a future Windows starts defining them, this fails and the row goes back
+        /// on the measuring bench instead of quietly keeping the system fill.
+        #[test]
+        fn the_listview_row_part_carries_no_selection_colour() {
+            let (w, h) = (121usize, 15usize);
+            let at =
+                |state| sample(w!("LISTVIEW"), sdk::LVP_LISTITEM.0, state, w as i32, h as i32, FIELD);
+            let Some(normal) = at(sdk::LISS_NORMAL.0) else {
+                eprintln!("[lists] visual styles unavailable - the row refusal is not asserted");
+                return;
+            };
+            let mid = h / 2;
+            assert_eq!(
+                hex(normal[mid * w + w / 2]),
+                "#FFFFFF",
+                "LVP_LISTITEM paints no fill: the centre is still the pre-fill"
+            );
+            for state in [
+                sdk::LISS_HOT.0,
+                sdk::LISS_SELECTED.0,
+                sdk::LISS_DISABLED.0,
+                sdk::LISS_SELECTEDNOTFOCUS.0,
+                sdk::LISS_HOTSELECTED.0,
+            ] {
+                let Some(other) = at(state) else { return };
+                assert_eq!(other, normal, "LISS state {state} differs from LISS_NORMAL - re-measure");
+            }
         }
     }
 }

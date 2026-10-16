@@ -611,9 +611,13 @@ pub fn system_font_families() -> &'static [String] {
     // apartment (an app declaring its UI before the host starts) fails, and
     // caching that failure would leave every font list empty for the life of
     // the process.
+    #[cfg(windows)]
     let found = kubuno_drive_desktop_app_controls::Renderer::new_detached(1, 1, 96.0, None)
         .map(|r| r.system_font_families())
         .unwrap_or_default();
+    // Off Windows: the bundled interface family (the system font list comes with M5).
+    #[cfg(not(windows))]
+    let found = vec![kubuno_desktop_fonts::UI_FAMILY.to_string()];
     if found.is_empty() {
         return &[];
     }

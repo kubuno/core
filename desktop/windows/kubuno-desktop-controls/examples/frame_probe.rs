@@ -9,9 +9,17 @@
 //!
 //!   cargo run -p kubuno-desktop-controls --example frame_probe
 
+#![cfg_attr(not(windows), allow(unused_imports))]
+
 use kubuno_drive_desktop_app_controls::Theme;
 use kubuno_desktop_controls::host::{self, Frame};
 
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("frame_probe opens a window through the Win32 host: Windows only for now");
+}
+
+#[cfg(windows)]
 fn main() -> windows::core::Result<()> {
     let mut printed = 0u32;
     host::run("frame probe", 1500, 1000, Theme::light(), move |c, f: &Frame| {

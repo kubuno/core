@@ -257,10 +257,12 @@ impl Matrix {
     }
 
     /// The Direct2D matrix.
+    #[cfg(windows)]
     pub fn to_d2d(&self) -> windows_numerics::Matrix3x2 {
         windows_numerics::Matrix3x2 { M11: self.m11, M12: self.m12, M21: self.m21, M22: self.m22, M31: self.dx, M32: self.dy }
     }
 
+    #[cfg(windows)]
     pub fn from_d2d(m: &windows_numerics::Matrix3x2) -> Self {
         Self { m11: m.M11, m12: m.M12, m21: m.M21, m22: m.M22, dx: m.M31, dy: m.M32 }
     }

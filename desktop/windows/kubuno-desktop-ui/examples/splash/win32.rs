@@ -1,10 +1,4 @@
-//! The splash screens of the Kubuno desktop apps.
-//!
-//! * `cargo run -p kubuno-desktop-ui --example splash -- drive` shows Drive's splash over a simulated
-//!   start-up, then a stand-in main window it fades into (`kubuno`, `drive`, `chat`,
-//!   `documents`); `--exit-after <ms>` closes the stand-in window by itself.
-//! * `cargo run -p kubuno-desktop-ui --example splash -- --still <dir>` renders every artwork at 100, 125,
-//!   150, 175 and 200 % into `<dir>\<artwork>-<percent>.bmp`, over a neutral desktop.
+//! The Win32 window of the splash example.
 
 use std::time::{Duration, Instant};
 
@@ -18,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, CW_USEDEFAULT, IDC_ARROW, MSG, SW_SHOWNORMAL, WM_DESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
 };
 
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = args.iter().position(|a| a == "--still") {
         let dir = args.get(i + 1).map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));

@@ -97,6 +97,7 @@ pub mod dock; // DockArea: dockable / floating panels, guide diamond, persistenc
 pub mod workspace; // WorkspaceShell, MenuBar, WorkspaceTheme
 
 // The startup window of every Kubuno desktop app, with its procedural artwork.
+#[cfg(windows)]
 pub mod splash; // SplashScreen, Splash, Artwork
 
 pub use focus::{FocusCause, FocusChange, FocusId, FocusOpts, FocusRing, FocusState};

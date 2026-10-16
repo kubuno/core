@@ -90,9 +90,49 @@ pub fn ui_face_for_weight(weight: u16) -> &'static Face {
     found.unwrap_or(&UI_FACES[2])
 }
 
+/// Whether `family` names the INTERFACE font rather than a document font: the Windows UI families
+/// the framework names today (Segoe UI and its Variable optical sizes, the WinForms message fonts),
+/// the bundled family itself and the generic UI names. The portable backend sets every such family
+/// in the bundled UI font (decision D1); any other family is a document font, taken from the system
+/// of each OS (decision D2). The icon and symbol fonts of the Segoe family are not UI text.
+pub fn is_ui_family(family: &str) -> bool {
+    let f = family.trim();
+    if f.is_empty() {
+        return true;
+    }
+    let lower = f.to_ascii_lowercase();
+    if lower.starts_with("segoe ui") {
+        return !matches!(lower.as_str(), "segoe ui symbol" | "segoe ui emoji" | "segoe ui historic");
+    }
+    matches!(
+        lower.as_str(),
+        "selawik"
+            | "selawik light"
+            | "selawik semilight"
+            | "selawik semibold"
+            | "microsoft sans serif"
+            | "ms shell dlg"
+            | "ms shell dlg 2"
+            | "tahoma"
+            | "system-ui"
+            | "ui-sans-serif"
+            | "sans-serif"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_families_are_told_apart_from_document_fonts() {
+        for f in ["Segoe UI", "Segoe UI Variable Text", "segoe ui variable display", "Selawik", "", "MS Shell Dlg 2", "Tahoma"] {
+            assert!(is_ui_family(f), "{f}");
+        }
+        for f in ["Arial", "Times New Roman", "Segoe Fluent Icons", "Segoe UI Emoji", "Calibri", "Consolas"] {
+            assert!(!is_ui_family(f), "{f}");
+        }
+    }
 
     #[test]
     fn every_face_is_a_truetype_file() {

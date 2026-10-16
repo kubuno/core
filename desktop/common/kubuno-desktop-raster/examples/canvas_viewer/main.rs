@@ -3,7 +3,10 @@
 //!
 //! ```text
 //! canvas-viewer [--seconds N] [--demo] [--dark] [--capture FRAME.png] [--log STATS.txt]
+//! canvas-viewer --image RENDER.png [--title TITLE] [--seconds N] [--capture FRAME.png]
 //! ```
+//! `--image` shows a PNG (an offscreen render of a framework screen) 1:1 in the window instead of
+//! the sheet - how a render made on Linux or macOS is shown in that OS's own session.
 //! `--demo` moves a synthetic pointer over the sheet (hover states change by themselves while
 //! nobody touches the mouse); `T` toggles light/dark; `Esc` closes. `--capture` saves the frame
 //! the viewer presents (its own pixels, no OS screenshot tool) after 3 s; `--log` writes the frame
@@ -36,6 +39,9 @@ struct Options {
     dark: bool,
     capture: Option<PathBuf>,
     log: Option<PathBuf>,
+    /// A PNG shown 1:1 instead of the sheet (straight RGBA), and the window title.
+    image: Option<kubuno_desktop_raster::compare::Rgba>,
+    title: Option<String>,
 }
 
 struct App {
@@ -64,6 +70,17 @@ fn main() {
         dark: args.iter().any(|a| a == "--dark"),
         capture: value("--capture").map(PathBuf::from),
         log: value("--log").map(PathBuf::from),
+        image: match value("--image") {
+            Some(p) => match kubuno_desktop_raster::compare::load_png(std::path::Path::new(&p)) {
+                Ok(img) => Some(img),
+                Err(e) => {
+                    eprintln!("canvas-viewer: {e}");
+                    std::process::exit(1);
+                }
+            },
+            None => None,
+        },
+        title: value("--title"),
     };
     let event_loop = match EventLoop::new() {
         Ok(l) => l,
@@ -142,6 +159,26 @@ impl App {
         surface
             .resize(NonZeroU32::new(w).ok_or("width")?, NonZeroU32::new(h).ok_or("height")?)
             .map_err(|e| e.to_string())?;
+        if let Some(img) = &self.options.image {
+            // A render shown 1:1 (cropped to the window, the rest left grey).
+            let mut buffer = surface.buffer_mut().map_err(|e| e.to_string())?;
+            for y in 0..h {
+                for x in 0..w {
+                    let i = (y * w + x) as usize;
+                    buffer[i] = if x < img.width && y < img.height {
+                        let p = img.px(x, y);
+                        (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32
+                    } else {
+                        0x00C0_C0C0
+                    };
+                }
+            }
+            buffer.present().map_err(|e| e.to_string())?;
+            if !self.captured && self.start.elapsed() > Duration::from_secs(3) {
+                self.captured = true;
+            }
+            return Ok(());
+        }
         if self.pixmap.as_ref().is_none_or(|p| p.width() != w || p.height() != h) {
             self.pixmap = Some(Pixmap::new(w, h).ok_or("pixmap")?);
         }
@@ -211,9 +248,13 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes()
-            .with_title("Kubuno - canvas parity (portable renderer: tiny-skia + parley, Selawik)")
-            .with_inner_size(LogicalSize::new(sheet::WIDTH as f64, sheet::HEIGHT as f64));
+        let title = self.options.title.clone().unwrap_or_else(|| "Kubuno - canvas parity (portable renderer: tiny-skia + parley, Selawik)".to_string());
+        let attrs = match &self.options.image {
+            Some(img) => Window::default_attributes()
+                .with_title(title)
+                .with_inner_size(winit::dpi::PhysicalSize::new(img.width, img.height)),
+            None => Window::default_attributes().with_title(title).with_inner_size(LogicalSize::new(sheet::WIDTH as f64, sheet::HEIGHT as f64)),
+        };
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Rc::new(w),
             Err(e) => {

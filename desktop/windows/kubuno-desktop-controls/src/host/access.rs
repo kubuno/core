@@ -1,3 +1,4 @@
+#![cfg_attr(not(windows), allow(unused_imports, dead_code))]
 //! The window's accessibility tree, exposed to UI Automation (Narrator, NVDA, Accessibility
 //! Insights) through AccessKit - `vskubuno/docs/EVENTS.md` §16, `AccessibleName`/`Description`/
 //! `Role`.
@@ -288,14 +289,17 @@ pub fn tree_update(tree: &AccessTree) -> TreeUpdate {
 }
 
 /// The window's AccessKit adapter and the last tree, owned by the host.
+#[cfg(windows)]
 pub(crate) struct Access {
     adapter: accesskit_windows::Adapter,
     last: Arc<Mutex<Option<TreeUpdate>>>,
 }
 
 /// Answers AccessKit's lazy activation with the last tree.
+#[cfg(windows)]
 struct Activation(Arc<Mutex<Option<TreeUpdate>>>);
 
+#[cfg(windows)]
 impl ActivationHandler for Activation {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
         self.0.lock().ok().and_then(|t| t.clone())
@@ -303,8 +307,10 @@ impl ActivationHandler for Activation {
 }
 
 /// Queues what assistive technology asks for and wakes the window.
+#[cfg(windows)]
 struct Actions(crate::host::UiWaker, isize);
 
+#[cfg(windows)]
 impl ActionHandler for Actions {
     fn do_action(&mut self, request: ActionRequest) {
         let action = match request.action {
@@ -321,6 +327,7 @@ impl ActionHandler for Actions {
     }
 }
 
+#[cfg(windows)]
 impl Access {
     /// The adapter of the window `hwnd` (not while handling `WM_GETOBJECT`).
     pub(crate) fn new(hwnd: windows::Win32::Foundation::HWND, focused: bool) -> Self {

@@ -437,6 +437,7 @@ pub(crate) fn internal() -> Option<Rc<DataObject>> {
 
 /// The OLE objects: the window's drop target, a drag's data object and drop source, and the
 /// reading of a foreign data object.
+#[cfg(windows)]
 pub(crate) mod ole {
     use std::path::PathBuf;
 
@@ -835,6 +836,7 @@ mod tests {
         assert!(DataObject::default().is_empty());
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_data_object_round_trips_through_ole() {
         // COM on this thread for the shell's format enumerator.

@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+#[cfg(windows)]
 use kubuno_drive_desktop_app_controls::Renderer;
 
 use super::types::SizeF;
@@ -69,6 +70,7 @@ impl Image {
     }
 
     /// The bitmap for `renderer`'s device, decoding the file on first use.
+    #[cfg(windows)]
     pub fn bitmap(&self, renderer: &Renderer) -> Option<gfx::Image> {
         match &self.source {
             Source::Bitmap(b) => Some(b.clone()),
@@ -91,7 +93,43 @@ impl Image {
         }
     }
 
+    /// The bitmap without a device (Canvas v2 surfaces draw it themselves): a file is decoded once
+    /// per thread - with WIC on Windows (the pixels the Direct2D surface draws), as PNG elsewhere.
+    pub fn bitmap_portable(&self) -> Option<gfx::Image> {
+        match &self.source {
+            Source::Bitmap(b) => Some(b.clone()),
+            Source::File(path) => {
+                let key = (0usize, path.clone());
+                if let Some(found) = DECODED.with(|m| m.borrow().get(&key).cloned()) {
+                    return found;
+                }
+                #[cfg(windows)]
+                let decoded = kubuno_drive_desktop_app_controls::Renderer::decode_image_file(path).map_err(|e| e.to_string());
+                #[cfg(not(windows))]
+                let decoded = std::fs::read(&**path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| kubuno_drive_desktop_app_controls::text_formats::decode_png(&bytes).ok_or_else(|| "not a PNG file".to_string()));
+                let bitmap = match decoded {
+                    Ok(b) => Some(b),
+                    Err(error) => {
+                        tracing::warn!("image {path} could not be loaded: {error}");
+                        None
+                    }
+                };
+                DECODED.with(|m| m.borrow_mut().insert(key, bitmap.clone()));
+                bitmap
+            }
+        }
+    }
+
+    /// The size in DIP without a device (see [`Image::bitmap_portable`]).
+    pub fn size_portable(&self) -> Option<SizeF> {
+        let (w, h) = self.bitmap_portable()?.size_dip();
+        Some(SizeF::new(w, h))
+    }
+
     /// The size in DIP, once decoded for `renderer` (`Image.Size`).
+    #[cfg(windows)]
     pub fn size(&self, renderer: &Renderer) -> Option<SizeF> {
         let (w, h) = self.bitmap(renderer)?.size_dip();
         Some(SizeF::new(w, h))

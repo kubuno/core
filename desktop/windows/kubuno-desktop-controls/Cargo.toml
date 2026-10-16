@@ -13,20 +13,25 @@ repository.workspace = true
 kubuno-drive-desktop-app-controls = { path = "../kubuno-drive-desktop-app-controls" }
 # The portable paint vocabulary (Color, TextFormat, Image, ...) every paint signature speaks.
 kubuno-desktop-gfx = { workspace = true }
-# Matrix/vector types the Direct2D bindings take by value.
-windows-numerics = "0.3"
-# The diagnostics sink of a GUI application (`host::diagnostics`): a `tracing` subscriber and a
+# The portable CPU renderer (`raster::RasterPainter`, offscreen renders, `KUBUNO_RENDERER=raster`).
+kubuno-desktop-raster = { workspace = true }# The diagnostics sink of a GUI application (`host::diagnostics`): a `tracing` subscriber and a
 # `log` logger routed to the debugger's output or a log file.
 tracing = { workspace = true }
 log = "0.4"
 # UI Automation: the accessibility tree a page publishes (`host::access`) is exposed to screen
 # readers (Narrator, NVDA) through AccessKit's Windows adapter, which answers `WM_GETOBJECT`.
 accesskit = "0.25"
+
+# Windows only: the Win32 host, Direct2D, UxTheme. Off Windows the crate builds without them (the
+# portable raster canvas, offscreen renders; PORTABLE-DESKTOP.md milestone M2).
+[target.'cfg(windows)'.dependencies]
+# Matrix/vector types the Direct2D bindings take by value.
+windows-numerics = "0.3"
 # `#[implement]` (the OLE drag-and-drop objects of `host::dnd`) expands to `::windows_core` paths.
 windows-core = { workspace = true }
 accesskit_windows = "0.35"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
     "Win32_Foundation",

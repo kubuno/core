@@ -49,7 +49,12 @@ const CACHE_MAX: usize = 24;
 /// Draws `raster` filling `rect` (DIP). Returns `false` when the canvas has
 /// no Direct2D device, so the caller can fall back to its own painting.
 pub fn draw(c: &dyn Canvas, rect: Rect, raster: Raster) -> bool {
-    let Some(renderer) = c.graphics_renderer() else { return false };
+    // A surface that draws images: Direct2D (its device keys the cache) or Canvas v2.
+    #[cfg(windows)]
+    let device = c.graphics_renderer().map(|r| windows::core::Interface::as_raw(&r.d2d_context) as usize);
+    #[cfg(not(windows))]
+    let device: Option<usize> = None;
+    let Some(device) = device.or(c.has_canvas_v2().then_some(0)) else { return false };
     let scale = c.scale().max(0.1);
     let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
     if w <= 0.0 || h <= 0.0 {
@@ -62,7 +67,6 @@ pub fn draw(c: &dyn Canvas, rect: Rect, raster: Raster) -> bool {
     let (fx, fy) = (lx - x0, ty - y0);
     let wpx = (w * scale + fx).ceil().max(1.0) as u32;
     let hpx = (h * scale + fy).ceil().max(1.0) as u32;
-    let device = windows::core::Interface::as_raw(&renderer.d2d_context) as usize;
     let (kind, a, b) = match raster {
         Raster::Ring { ring } => (0u8, ring.to_bits() as u64, 0u32),
         Raster::Sv { h, shape, radius } => (1 + shape as u8, h.to_bits(), radius.to_bits()),
@@ -74,7 +78,7 @@ pub fn draw(c: &dyn Canvas, rect: Rect, raster: Raster) -> bool {
         Some(b) => b,
         None => {
             let pixels = rasterise(raster, w, h, scale, fx, fy, wpx, hpx);
-            let Some(b) = make_bitmap(renderer, &pixels, wpx, hpx, scale) else { return false };
+            let Some(b) = make_bitmap(&pixels, wpx, hpx, scale) else { return false };
             CACHE.with(|m| {
                 let mut m = m.borrow_mut();
                 if m.len() >= CACHE_MAX {
@@ -90,7 +94,7 @@ pub fn draw(c: &dyn Canvas, rect: Rect, raster: Raster) -> bool {
     true
 }
 
-fn make_bitmap(_renderer: &kubuno_drive_desktop_app_controls::Renderer, pixels: &[u8], w: u32, h: u32, scale: f32) -> Option<gfx::Image> {
+fn make_bitmap(pixels: &[u8], w: u32, h: u32, scale: f32) -> Option<gfx::Image> {
     // Premultiplied BGRA rows → a portable image at the surface's resolution (one pixel = one device
     // pixel), which the backend uploads once (it caches by image id).
     let rgba: Vec<u8> = pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();

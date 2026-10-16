@@ -300,11 +300,13 @@ pub fn text_layout(renderer: &Renderer, layout: &TextLayout) -> Option<IDWriteTe
             }
             let range = DWRITE_TEXT_RANGE { startPosition: start, length: end - start };
             if let Some(family) = &run.family {
-                let _ = l.SetFontFamilyName(&HSTRING::from(&**family), range);
-                if &**family == kubuno_desktop_fonts::UI_FAMILY {
+                if crate::renderer::uses_bundled_font(family) {
+                    let _ = l.SetFontFamilyName(&HSTRING::from(kubuno_desktop_fonts::UI_FAMILY), range);
                     if let Some(collection) = renderer.bundled_font_collection() {
                         let _ = l.SetFontCollection(&collection, range);
                     }
+                } else {
+                    let _ = l.SetFontFamilyName(&HSTRING::from(&**family), range);
                 }
             }
             if let Some(size) = run.size {
@@ -364,6 +366,17 @@ pub fn draw_text_layout(
             .map(|_| Rect::new(origin.x + m.left, origin.y + m.top, origin.x + m.left + m.width, origin.y + m.top + m.height));
         ctx.DrawTextLayout(v2(origin), &l, &default, D2D1_DRAW_TEXT_OPTIONS_NONE);
         drawn
+    }
+}
+
+/// The extent of `layout` in its box: (width, width including trailing whitespace, height).
+pub fn measure_text_layout(renderer: &Renderer, layout: &TextLayout) -> (f32, f32, f32) {
+    let Some(l) = text_layout(renderer, layout) else { return (0.0, 0.0, 0.0) };
+    let mut m = DWRITE_TEXT_METRICS::default();
+    // SAFETY: a getter on the layout created above.
+    match unsafe { l.GetMetrics(&mut m) } {
+        Ok(()) => (m.width, m.widthIncludingTrailingWhitespace, m.height),
+        Err(_) => (0.0, 0.0, 0.0),
     }
 }
 

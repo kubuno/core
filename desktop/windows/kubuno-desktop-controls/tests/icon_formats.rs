@@ -2,6 +2,9 @@
 //! (`kubuno_desktop_controls::icon_image`): the fixtures are a red disc (PNG, JPEG, BMP, GIF, TIFF, WebP),
 //! an icon file with three sizes (16 and 32 red, 48 blue), an SVG drawn in `currentColor` and a
 //! 2:1 green SVG.
+//!
+//! The decoders are WIC's (Windows only for now).
+#![cfg(windows)]
 
 use kubuno_desktop_gfx::Color;
 use kubuno_desktop_controls::icon_image::{rasterize, Raster};

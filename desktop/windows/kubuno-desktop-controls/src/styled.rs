@@ -17,7 +17,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use kubuno_drive_desktop_app_controls::{create_text_formats_styled, Canvas, Rect, Renderer, TextFormats, TextStyle, Theme};
+use kubuno_drive_desktop_app_controls::{create_text_formats_styled, Canvas, Rect, TextFormats, TextStyle, Theme};
+#[cfg(windows)]
+use kubuno_drive_desktop_app_controls::Renderer;
 /// The colour type every drawing call takes (portable), re-exported for the crates above.
 pub use kubuno_desktop_gfx::Color;
 /// A decoded image (see [`load_image`]), portable.
@@ -271,6 +273,15 @@ impl<C: ?Sized + Canvas> Canvas for StyledCanvas<'_, C> {
         self.inner.measure_text(text, format)
     }
 
+    fn measure_text_layout(&self, layout: &kubuno_desktop_gfx::TextLayout) -> (f32, f32, f32) {
+        self.inner.measure_text_layout(layout)
+    }
+
+    fn has_canvas_v2(&self) -> bool {
+        self.inner.has_canvas_v2()
+    }
+
+    #[cfg(windows)]
     fn graphics_renderer(&self) -> Option<&Renderer> {
         self.inner.graphics_renderer()
     }
@@ -285,6 +296,7 @@ impl<C: ?Sized + ControlCanvas> ControlCanvas for StyledCanvas<'_, C> {
         self.inner.visuals()
     }
 
+    #[cfg(windows)]
     fn renderer(&self) -> Option<&Renderer> {
         self.inner.renderer()
     }
@@ -393,13 +405,51 @@ pub const SYSTEM_COLORS: &[(&str, i32)] = &[
 /// The current value of the system colour `name` (a [`SYSTEM_COLORS`] name, any case).
 pub fn system_color(name: &str) -> Option<Color> {
     let (_, index) = SYSTEM_COLORS.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))?;
+    #[cfg(not(windows))]
+    return frozen_system_color(*index);
     // SAFETY: `GetSysColor` takes any index and returns 0 for an unknown one.
-    let colorref = unsafe { windows::Win32::Graphics::Gdi::GetSysColor(windows::Win32::Graphics::Gdi::SYS_COLOR_INDEX(*index)) };
-    Some(crate::system::colorref_to_d2d(colorref))
+    #[cfg(windows)]
+    Some(crate::system::colorref_to_d2d(unsafe { windows::Win32::Graphics::Gdi::GetSysColor(windows::Win32::Graphics::Gdi::SYS_COLOR_INDEX(*index)) }))
 }
 
 /// Whether Windows' high-contrast mode is on - theme tokens then resolve to the system colours,
 /// like every Windows application's.
+#[cfg(not(windows))]
+pub fn high_contrast() -> bool {
+    false
+}
+
+/// The frozen Windows 11 value of system colour `index` (`COLOR_*`), off Windows.
+#[cfg(not(windows))]
+fn frozen_system_color(index: i32) -> Option<Color> {
+    let c = crate::system::SystemColors::read();
+    Some(match index {
+        15 => c.control,
+        18 => c.control_text,
+        16 => c.control_dark,
+        21 => c.control_dark_dark,
+        22 => c.control_light,
+        20 => c.control_light_light,
+        5 => c.window,
+        8 => c.window_text,
+        6 => c.window_frame,
+        13 => c.highlight,
+        14 => c.highlight_text,
+        17 => c.gray_text,
+        11 => c.inactive_border,
+        12 => c.app_workspace,
+        24 => c.info_background,
+        23 => c.info_text,
+        30 => c.menu_bar,
+        7 => c.menu_text,
+        26 => c.hot_track,
+        _ => return None,
+    })
+}
+
+/// Whether Windows' high-contrast mode is on - theme tokens then resolve to the system colours,
+/// like every Windows application's.
+#[cfg(windows)]
 pub fn high_contrast() -> bool {
     use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
     use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
@@ -507,7 +557,25 @@ fn load_resource_image(c: &dyn ControlCanvas, uri: &str) -> Option<Image> {
 }
 
 /// An SVG held in memory, rendered once per `key` at its intrinsic size for the surface's device.
+/// The key of the surface's images: its Direct2D device, or 0 for a surface without one (the
+/// portable renderer, whose images are plain pixels).
+fn device_key(c: &dyn ControlCanvas) -> usize {
+    #[cfg(windows)]
+    if let Some(renderer) = c.renderer() {
+        return windows::core::Interface::as_raw(&renderer.d2d_context) as usize;
+    }
+    let _ = c;
+    0
+}
+
+#[cfg(not(windows))]
+fn load_svg_bytes(_c: &dyn ControlCanvas, _key: u64, _bytes: &[u8]) -> Option<Image> {
+    None
+}
+
+#[cfg(windows)]
 fn load_svg_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option<Image> {
+    // An SVG is rendered by Direct2D's own SVG renderer: only a surface with a device draws one.
     let renderer = c.renderer()?;
     let device = windows::core::Interface::as_raw(&renderer.d2d_context) as usize;
     let cache_key = (device, format!("svg:{key:x}"));
@@ -531,13 +599,17 @@ pub fn load_image(c: &dyn ControlCanvas, path: &str) -> Option<Image> {
     if path.starts_with("kbres:") {
         return load_resource_image(c, path);
     }
-    let renderer = c.renderer()?;
-    let device = windows::core::Interface::as_raw(&renderer.d2d_context) as usize;
-    let key = (device, path.to_string());
+    let key = (device_key(c), path.to_string());
     if let Some(found) = IMAGES.with(|m| m.borrow_mut().get(&key)) {
         return found;
     }
-    let bitmap = match renderer.load_image_file(path) {
+    #[cfg(windows)]
+    let decoded = Renderer::decode_image_file(path).map_err(|e| e.to_string());
+    #[cfg(not(windows))]
+    let decoded = std::fs::read(path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| kubuno_drive_desktop_app_controls::text_formats::decode_png(&b).ok_or_else(|| "not a PNG file".to_string()));
+    let bitmap = match decoded {
         Ok(b) => Some(b),
         Err(error) => {
             tracing::warn!("image {path} could not be loaded: {error}");
@@ -552,13 +624,15 @@ pub fn load_image(c: &dyn ControlCanvas, path: &str) -> Option<Image> {
 /// `key` for the surface's device - `key` names the content (a hash, a stamp): the same key never
 /// decodes twice. `None` when the surface has no device or the bytes are not an image (logged once).
 pub fn load_image_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option<Image> {
-    let renderer = c.renderer()?;
-    let device = windows::core::Interface::as_raw(&renderer.d2d_context) as usize;
-    let cache_key = (device, format!("mem:{key:x}"));
+    let cache_key = (device_key(c), format!("mem:{key:x}"));
     if let Some(found) = IMAGES.with(|m| m.borrow_mut().get(&cache_key)) {
         return found;
     }
-    let bitmap = match decode_bytes(renderer, bytes) {
+    #[cfg(windows)]
+    let decoded = decode_bytes(bytes).map_err(|e| e.to_string());
+    #[cfg(not(windows))]
+    let decoded = kubuno_drive_desktop_app_controls::text_formats::decode_png(bytes).ok_or_else(|| "not a PNG image".to_string());
+    let bitmap = match decoded {
         Ok(b) => Some(b),
         Err(error) => {
             tracing::warn!("an image of {} bytes could not be decoded: {error}", bytes.len());
@@ -569,7 +643,8 @@ pub fn load_image_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option
     bitmap
 }
 
-fn decode_bytes(renderer: &Renderer, bytes: &[u8]) -> windows::core::Result<Image> {
+#[cfg(windows)]
+fn decode_bytes(bytes: &[u8]) -> windows::core::Result<Image> {
     use windows::Win32::Graphics::Imaging::*;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     // SAFETY: plain WIC calls on objects created here; `bytes` outlives the stream, which is only
@@ -580,7 +655,6 @@ fn decode_bytes(renderer: &Renderer, bytes: &[u8]) -> windows::core::Result<Imag
         stream.InitializeFromMemory(bytes)?;
         let decoder = wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
         let frame = decoder.GetFrame(0)?;
-        let _ = renderer;
         kubuno_drive_desktop_app_controls::renderer::image_from_wic(&wic, &frame)
     }
 }

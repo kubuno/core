@@ -1,3 +1,4 @@
+#![cfg_attr(not(windows), allow(unused_imports, dead_code))]
 //! Diagnostics of a GUI application: where its logs, its `println!`s and its panics go when
 //! there is no console - the Windows Forms model (`OutputType=WinExe`: no console window, even
 //! in Debug; `Debug.WriteLine`/trace output in Visual Studio's Output window).
@@ -372,7 +373,10 @@ fn report_and_exit(report: super::crash::CrashReport) -> ! {
     // The UI thread stops pumping messages while the crash window is up: keep its window as it
     // is (Kubuno caption included) instead of Windows' "not responding" ghost.
     // SAFETY: no arguments, no preconditions.
-    unsafe { DisableProcessWindowsGhosting() };
+    #[cfg(windows)]
+    unsafe {
+        DisableProcessWindowsGhosting()
+    };
     let (display, message, location) = (report.app.clone(), report.message.clone(), report.location.clone());
     let log = report.log.clone();
     if !super::crash::show(report) {
@@ -420,6 +424,7 @@ pub(crate) fn run_frame<R>(frame: impl FnOnce() -> R) -> R {
 /// Stops in the debugger when one is attached (`DebugBreak`), like .NET's `Debugger.Break()`; does
 /// nothing otherwise, so it can stay in shipped code.
 pub fn debug_break() {
+    #[cfg(windows)]
     if debugger_present() {
         // SAFETY: no arguments; only raises a breakpoint exception the attached debugger handles.
         unsafe { DebugBreak() };
@@ -435,16 +440,19 @@ pub fn is_debugger_attached() -> bool {
 /// what the Threads window and Parallel Stacks show); threads Rust started with a name already
 /// carry it, and a host running on another thread leaves that thread's name alone.
 pub(crate) fn name_ui_thread() {
-    if std::thread::current().name() != Some("main") {
-        return;
-    }
-    let name = wide("Kubuno UI thread");
     // SAFETY: the pseudo-handle of the current thread and a NUL-terminated UTF-16 buffer that
     // outlives the call; failure (older Windows) is harmless.
-    unsafe { SetThreadDescription(GetCurrentThread(), name.as_ptr()) };
+    #[cfg(windows)]
+    if std::thread::current().name() == Some("main") {
+        unsafe {
+            let name = wide("Kubuno UI thread");
+            SetThreadDescription(GetCurrentThread(), name.as_ptr())
+        };
+    }
 }
 
 /// The fallback when the crash window cannot open (no Direct2D device...): a system message box.
+#[cfg(windows)]
 fn show_panic_dialog(app: &str, message: &str, location: &str, log: Option<&str>) {
     let french = is_french_ui();
     let title = if french { format!("{app} - erreur") } else { format!("{app} - error") };
@@ -473,6 +481,7 @@ fn show_panic_dialog(app: &str, message: &str, location: &str, log: Option<&str>
 
 /// When the process has no standard output or error (a GUI exe started by Explorer or the
 /// debugger), points both at a pipe whose lines a background thread forwards to [`write_line`].
+#[cfg(windows)]
 fn redirect_std_handles() {
     // SAFETY: plain Win32 calls on handles owned by this process; the pipe's handles are kept
     // for the process's lifetime (the write end becomes stdout/stderr, the read end is owned by
@@ -509,14 +518,22 @@ fn redirect_std_handles() {
 // Declared directly (raw-dylib), like `input.rs`' clipboard, so the crate's `windows` feature
 // set - and with it the `windows` crate every Kubuno program compiles - is unchanged.
 
+#[cfg(windows)]
 const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+#[cfg(windows)]
 const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+#[cfg(windows)]
 const INVALID_HANDLE_VALUE: isize = -1;
+#[cfg(windows)]
 const MB_OK: u32 = 0x0000_0000;
+#[cfg(windows)]
 const MB_ICONERROR: u32 = 0x0000_0010;
+#[cfg(windows)]
 const MB_TASKMODAL: u32 = 0x0000_2000;
+#[cfg(windows)]
 const MB_SETFOREGROUND: u32 = 0x0001_0000;
 
+#[cfg(windows)]
 #[repr(C)]
 struct SystemTime {
     year: u16,
@@ -529,6 +546,7 @@ struct SystemTime {
     milliseconds: u16,
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32", kind = "raw-dylib")]
 extern "system" {
     fn IsDebuggerPresent() -> i32;
@@ -543,28 +561,33 @@ extern "system" {
     fn GetUserDefaultUILanguage() -> u16;
 }
 
+#[cfg(windows)]
 #[link(name = "user32", kind = "raw-dylib")]
 extern "system" {
     fn MessageBoxW(owner: isize, text: *const u16, caption: *const u16, kind: u32) -> i32;
     fn DisableProcessWindowsGhosting();
 }
 
+#[cfg(windows)]
 fn debugger_present() -> bool {
     // SAFETY: no arguments, no preconditions.
     unsafe { IsDebuggerPresent() != 0 }
 }
 
+#[cfg(windows)]
 fn output_debug_string(line: &str) {
     let text = wide(line);
     // SAFETY: `text` is a NUL-terminated UTF-16 buffer alive for the call.
     unsafe { OutputDebugStringW(text.as_ptr()) };
 }
 
+#[cfg(windows)]
 pub(crate) fn is_french_ui() -> bool {
     // SAFETY: no arguments, no preconditions. The primary language is the low 10 bits.
     (unsafe { GetUserDefaultUILanguage() } & 0x3ff) == 0x0c
 }
 
+#[cfg(windows)]
 fn timestamp() -> String {
     let mut t = SystemTime { year: 0, month: 0, day_of_week: 0, day: 0, hour: 0, minute: 0, second: 0, milliseconds: 0 };
     // SAFETY: `t` is a valid, writable SYSTEMTIME-layout struct.
@@ -572,8 +595,53 @@ fn timestamp() -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}", t.year, t.month, t.day, t.hour, t.minute, t.second, t.milliseconds)
 }
 
+#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// ── Off Windows ─────────────────────────────────────────────────────────────
+
+#[cfg(not(windows))]
+fn show_panic_dialog(app: &str, message: &str, location: &str, log: Option<&str>) {
+    eprintln!("{app}: {message} ({location}){}", log.map(|l| format!(" - {l}")).unwrap_or_default());
+}
+
+#[cfg(not(windows))]
+fn redirect_std_handles() {}
+
+#[cfg(not(windows))]
+fn debugger_present() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn output_debug_string(line: &str) {
+    eprint!("{line}");
+}
+
+#[cfg(not(windows))]
+pub(crate) fn is_french_ui() -> bool {
+    std::env::var("LANG").is_ok_and(|l| l.starts_with("fr"))
+}
+
+/// UTC (no time zone database off Windows yet).
+#[cfg(not(windows))]
+fn timestamp() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let (secs, ms) = (now.as_secs(), now.subsec_millis());
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}.{ms:03}", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
 #[cfg(test)]

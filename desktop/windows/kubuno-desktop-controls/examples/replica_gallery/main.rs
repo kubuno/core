@@ -19,6 +19,8 @@
 //! from inside this binary is therefore not possible with today's API - screen
 //! captures are taken from outside instead.
 
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
+
 mod pages;
 mod sheet;
 
@@ -49,11 +51,18 @@ const COINIT_APARTMENTTHREADED: u32 = 0x2;
 //
 // Declared by hand because this crate does not enable the `windows` crate's
 // `Win32_System_Com` feature, and the demo may not change its manifest.
+#[cfg(windows)]
 #[link(name = "ole32")]
 extern "system" {
     fn CoInitializeEx(reserved: *mut core::ffi::c_void, co_init: u32) -> i32;
 }
 
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("replica_gallery opens a window through the Win32 host: Windows only for now");
+}
+
+#[cfg(windows)]
 fn main() {
     let Some(opts) = parse_args() else { return };
 

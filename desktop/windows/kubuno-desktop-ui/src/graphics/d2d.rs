@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use kubuno_drive_desktop_app_controls::{Canvas, Rect, Renderer};
-use windows::core::{Interface, HSTRING};
+use windows::core::Interface;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, 
     D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP,
     D2D_RECT_F, D2D_SIZE_F,
@@ -23,13 +23,13 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_TEXT_ANTIALIAS_MODE_ALIASED, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
+    IDWriteTextFormat, IDWriteTextLayout,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_FAR, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_TRIMMING_GRANULARITY_NONE, DWRITE_TRIMMING_GRANULARITY_WORD, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
 
-use super::display::{CanvasCall, ClipItem, ClipShape, Op, OpState, Shape};
+use super::display::{ClipItem, ClipShape, Op, OpState, Shape};
 use super::paint::{Brush, GradientStop, LineCap, LineJoin, Pen, PenAlignment, WrapMode};
 use super::path::{FillMode, GraphicsPath, Segment};
 use super::text::{CompositingMode, Font, FontStyle, InterpolationMode, StringAlignment, StringFormat, StringFormatFlags, StringTrimming, TextRenderingHint};
@@ -74,7 +74,7 @@ pub fn execute(renderer: &Renderer, canvas: &dyn Canvas, cache: &RefCell<Cache>,
     let ctx = &renderer.d2d_context;
     let Some(state) = op.state() else {
         if let Op::Canvas(call) = op {
-            canvas_call(canvas, call);
+            super::run_canvas_call(canvas, call);
         }
         return;
     };
@@ -228,36 +228,6 @@ unsafe fn draw(renderer: &Renderer, canvas: &dyn Canvas, cache: &RefCell<Cache>,
     }
 }
 
-/// A raw canvas primitive, recorded through the `Graphics`' `Canvas` implementation.
-pub fn canvas_call(c: &dyn Canvas, call: &CanvasCall) {
-    match call {
-        CanvasCall::FillRounded(r, rad, col) => c.fill_rounded(r, *rad, &col.to_d2d()),
-        CanvasCall::FillTopRounded(r, rad, col) => c.fill_top_rounded(r, *rad, &col.to_d2d()),
-        CanvasCall::FillTriangle(a, b, cc, col) => c.fill_triangle(*a, *b, *cc, &col.to_d2d()),
-        CanvasCall::StrokeArc(centre, radius, start, sweep, width, col) => c.stroke_arc(*centre, *radius, *start, *sweep, *width, &col.to_d2d()),
-        CanvasCall::StrokeRounded(r, rad, col) => c.stroke_rounded(r, *rad, &col.to_d2d()),
-        CanvasCall::StrokeRoundedW(r, rad, col, w) => c.stroke_rounded_w(r, *rad, &col.to_d2d(), *w),
-        CanvasCall::Text(t, r, f, col, centered) => c.text(t, r, f, &col.to_d2d(), *centered),
-        CanvasCall::TextAligned(t, r, f, col, a) => c.text_aligned(t, r, f, &col.to_d2d(), *a),
-        CanvasCall::TextEllipsis(t, r, f, col) => c.text_ellipsis(t, r, f, &col.to_d2d()),
-        CanvasCall::TextEllipsisCenter(t, r, f, col) => c.text_ellipsis_center(t, r, f, &col.to_d2d()),
-        CanvasCall::Image(b, r, size, alpha) => c.image_alpha(b, r, *size, *alpha),
-        CanvasCall::VectorIcon(n, r, size, col) => c.vector_icon(n, r, *size, &col.to_d2d()),
-        CanvasCall::VectorIconLayered(n, r, size, fg, acc) => c.vector_icon_layered(n, r, *size, &fg.to_d2d(), &acc.to_d2d()),
-        CanvasCall::CardShadow(r, rad) => c.draw_card_shadow(r, *rad),
-        CanvasCall::Shadow(r, rad, layers, colour) => c.draw_shadow(r, *rad, layers, *colour),
-        CanvasCall::EraseRounded(r, rad) => c.erase_rounded(r, *rad),
-        CanvasCall::PushClip(r) => c.push_clip(r),
-        CanvasCall::PushClipRounded(r, rad) => c.push_clip_rounded(r, *rad),
-        CanvasCall::PopClipRounded => c.pop_clip_rounded(),
-        CanvasCall::PopClip => c.pop_clip(),
-        CanvasCall::PushOffset(dx, dy) => c.push_offset(*dx, *dy),
-        CanvasCall::PopOffset => c.pop_offset(),
-        CanvasCall::PushBg(col) => c.push_bg(col.to_d2d()),
-        CanvasCall::PopBg => c.pop_bg(),
-    }
-}
-
 fn ellipse(r: &Rect) -> D2D1_ELLIPSE {
     let c = r.center();
     D2D1_ELLIPSE { point: pt(c), radiusX: r.width() / 2.0, radiusY: r.height() / 2.0 }
@@ -402,40 +372,10 @@ fn text_mode(h: TextRenderingHint) -> Option<windows::Win32::Graphics::Direct2D:
     }
 }
 
-/// The DirectWrite format of `font`: the theme's own format for a plain role, else one built (and
-/// kept) for its family, size and weight.
+/// The DirectWrite format of `font`: the theme's own format for a plain role, else one for its family,
+/// size and weight (`portable::font_format`, resolved and cached by the renderer).
 fn text_format(renderer: &Renderer, canvas: &dyn Canvas, font: &Font) -> Option<IDWriteTextFormat> {
-    let role = super::role_format(canvas.formats(), font.role);
-    if font.is_plain_role() {
-        return renderer.dwrite_format(role);
-    }
-    let (role_family, role_size, role_weight) = (role.family.to_string(), role.size, DWRITE_FONT_WEIGHT(role.weight as i32));
-    let family = font.family.clone().unwrap_or(role_family);
-    let size = font.size.unwrap_or(role_size);
-    let bold = font.style.contains(FontStyle::BOLD) || role_weight.0 >= DWRITE_FONT_WEIGHT_BOLD.0 && font.family.is_none();
-    let italic = font.style.contains(FontStyle::ITALIC);
-    let key = (family.clone(), size.to_bits(), bold, italic);
-    if let Some(found) = FORMATS.with(|m| m.borrow().get(&key).cloned()) {
-        return Some(found);
-    }
-    let weight = if bold { DWRITE_FONT_WEIGHT_BOLD } else if font.family.is_none() { role_weight } else { DWRITE_FONT_WEIGHT(400) };
-    // SAFETY: creating a text format from owned strings.
-    let format = unsafe {
-        renderer
-            .dwrite
-            .CreateTextFormat(
-                &HSTRING::from(family.as_str()),
-                None,
-                weight,
-                if italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL },
-                DWRITE_FONT_STRETCH_NORMAL,
-                size.max(0.1),
-                &HSTRING::from(""),
-            )
-            .ok()?
-    };
-    FORMATS.with(|m| m.borrow_mut().insert(key, format.clone()));
-    Some(format)
+    renderer.dwrite_format(&super::portable::font_format(canvas, font))
 }
 
 /// A laid-out text: alignment, wrapping, trimming, direction and decorations of `format`/`font`.

@@ -17,6 +17,27 @@ number at release time, and CI publishes that section as the GitHub Release note
   tiny-skia, text shaped by parley/harfrust from the bundled font only, glyph and shadow caches). Its `canvas-parity`
   example renders every Files control in every state to PNG and compares it with Direct2D; `canvas-viewer` shows the
   sheet live with hover.
+- **The portable renderer draws every framework screen (milestone M2).** The CPU canvas (`kubuno-desktop-raster`)
+  now implements the whole `Canvas` - transforms, opacity and path-clipped layers, paths with gradients and dashed
+  pens, transformed images, multi-run text layouts with underline and strike-through, text measurement - with the
+  same geometry as Direct2D. `kubuno_desktop_controls::raster::RasterPainter` makes it a `ControlCanvas` (system
+  visuals, and on Windows the real themed parts), and `Graphics` draws through it in full (no more middle-colour
+  gradients or missing paths). Document fonts (Arial, Times New Roman...) come from the fonts installed on each OS;
+  characters the interface font lacks (arrows, symbols) fall back to the system's symbol fonts
+  (`KUBUNO_FONT_FALLBACK=none` turns that off).
+- **Any window can be painted by the portable renderer: `KUBUNO_RENDERER=raster`.** The frame is drawn on the CPU and
+  shown through the window's swap chain; menus, tooltips and popovers too.
+- **Offscreen renders of any window: `KUBUNO_OFFSCREEN=<file.png>`.** Instead of opening its main window, an
+  application paints it offscreen (`KUBUNO_OFFSCREEN_SIZE`, `_SCALE`, `_BACKEND` = `raster`, `d2d` or `d2d-gpu`,
+  `_FRAMES`) at a fixed clock, so the same screen gives the same pixels on every run; the frame times are written next
+  to the PNG. `host::offscreen` offers the same to code.
+- **The gallery renders and compares offscreen:** `--render-to-png DIR` (pages, themes, scales, backends, timing) and
+  `--compare DIR` (SSIM, edge agreement and a heat map of the differences per page).
+- **The gallery builds and renders on Linux and macOS** (offscreen only until the window layer exists): the control
+  library, the design system and the gallery compile without the `windows` crate; off Windows the controls use a
+  frozen table of the Windows 11 system colours, metrics and message font.
+- `KUBUNO_UI_FONT=bundled`: Direct2D sets every interface family in the bundled Selawik too, as the portable renderer
+  does (what the parity comparisons use).
 
 ### Changed
 - **`kubuno-drive-desktop-app-controls` builds on Windows, Linux and macOS.** The `Canvas` trait, `Theme`,
@@ -38,6 +59,13 @@ number at release time, and CI publishes that section as the GitHub Release note
   `kubuno_drive_desktop_app_controls::compat` (and `kubuno_desktop_controls::styled`) provide `D2D1_COLOR_F`,
   `IDWriteTextFormat`, `ID2D1Bitmap1` and `DWRITE_TEXT_ALIGNMENT_*` as temporary aliases of the portable types.
   `RectExt`, `PointF` and `SizeF` now live in `kubuno-desktop-gfx` and are re-exported where they were.
+- `Canvas` has two more provided methods: `measure_text_layout` (the extent of a laid-out paragraph) and
+  `has_canvas_v2`; existing canvases keep compiling. `Visuals::current(dpi)` and `SystemFonts::current(dpi)` read the
+  system visuals without a DirectWrite factory. Images decoded for a surface (`styled::load_image`, `Graphics` image
+  files) no longer need its Direct2D device.
+- The Win32 window host (`host::run`, `run_with_options`, `open_window`...), `ControlCanvas::renderer` and
+  `Canvas::graphics_renderer` exist on Windows only, as do the examples that open Win32 windows and the tests that
+  sample UxTheme pixels; elsewhere the library is used offscreen (`host::offscreen`).
 - **The bundled UI font (portable backend): a medium weight is set in Selawik Semibold, and italics are a synthesised
   14° oblique** - Selawik has neither a medium face nor italics (owner decision).
 

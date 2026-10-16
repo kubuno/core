@@ -105,7 +105,7 @@ use crate::{Canvas, Rect};
 /// the three the reference sheet actually contains are pinned to the sheet's own
 /// bytes.
 mod glyph_theme {
-    use windows::Win32::UI::Controls as sdk;
+    use crate::theme::sdk;
 
     /// `BUTTON` - the check box glyph, tick and all. The theme draws the box,
     /// its fill AND its mark, so the whole classic glyph is the fallback.
@@ -2243,275 +2243,281 @@ mod tests {
         assert!(glyph_is_themed(FlatStyle::Standard));
     }
 
-    // ── The pixels, pinned against the reference sheet. ─────────────────────
+    // UxTheme pixels through GDI: Windows only.
+    #[cfg(windows)]
+    mod themed {
+        use super::*;
 
-    /// Renders one `BUTTON` part into a DIB and returns its pixels - the same GDI
-    /// path `theme::render_part` uses, stopping short of the Direct2D upload so
-    /// the assertions need no device, no window and no swap chain.
-    ///
-    /// `None` when theming is unavailable, which is a **skip**, not a failure: on
-    /// a themed-off machine (or under [`theme::CLASSIC_ENV`]) the classic path is
-    /// the correct rendering and there is no themed pixel to assert.
-    ///
-    /// Rendered at **96 DPI** into a 13×13 box - the classic [`GLYPH`] size, and
-    /// the one the theme draws its glyph at 1:1. The reference sheet was captured
-    /// at 144 DPI, where the same part is 20×20; the flat regions asserted below
-    /// are byte-identical at both, which is what makes a 96-DPI test comparable
-    /// with a 144-DPI sheet at all.
-    fn sample_glyph(part: i32, state: i32) -> Option<Vec<u32>> {
-        sample_part(part, state, GLYPH as i32, GLYPH as i32)
-    }
+        // ── The pixels, pinned against the reference sheet. ─────────────────────
 
-    /// `#RRGGBB` for a BGRA word, so a failure prints the colour a human can
-    /// compare with the reference sheet rather than a decimal.
-    fn hex(px: u32) -> String {
-        format!("#{:02X}{:02X}{:02X}", (px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF)
-    }
+        /// Renders one `BUTTON` part into a DIB and returns its pixels - the same GDI
+        /// path `theme::render_part` uses, stopping short of the Direct2D upload so
+        /// the assertions need no device, no window and no swap chain.
+        ///
+        /// `None` when theming is unavailable, which is a **skip**, not a failure: on
+        /// a themed-off machine (or under [`theme::CLASSIC_ENV`]) the classic path is
+        /// the correct rendering and there is no themed pixel to assert.
+        ///
+        /// Rendered at **96 DPI** into a 13×13 box - the classic [`GLYPH`] size, and
+        /// the one the theme draws its glyph at 1:1. The reference sheet was captured
+        /// at 144 DPI, where the same part is 20×20; the flat regions asserted below
+        /// are byte-identical at both, which is what makes a 96-DPI test comparable
+        /// with a 144-DPI sheet at all.
+        fn sample_glyph(part: i32, state: i32) -> Option<Vec<u32>> {
+            sample_part(part, state, GLYPH as i32, GLYPH as i32)
+        }
 
-    /// The middle row's left EDGE and its CENTRE, for a 13×13 glyph. The edge is
-    /// sampled halfway down rather than at a corner, where a rounded or
-    /// antialiased part blends into the ground.
-    fn edge_and_centre(px: &[u32]) -> (String, String) {
-        let n = GLYPH as usize;
-        let m = n / 2;
-        (hex(px[m * n]), hex(px[m * n + m]))
-    }
+        /// `#RRGGBB` for a BGRA word, so a failure prints the colour a human can
+        /// compare with the reference sheet rather than a decimal.
+        fn hex(px: u32) -> String {
+            format!("#{:02X}{:02X}{:02X}", (px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF)
+        }
 
-    /// The three `BP_CHECKBOX` states the reference sheet actually contains, to
-    /// the byte.
-    ///
-    /// The sheet's check boxes are `FlatStyle::Standard` at 144 DPI:
-    ///
-    /// * « Unchecked » - a `#626262` frame around a `#F3F3F3` field;
-    /// * « Checked » - a solid accent `#005FB8` box;
-    /// * « Indeterminate » - the same `#005FB8` box with a paler `#7FAFDB` bar.
-    ///
-    /// None of those three is a `GetSysColor` index, which is the whole reason
-    /// this family had to stop drawing the glyph itself.
-    #[test]
-    fn the_check_box_glyph_is_the_reference_sheet() {
-        let Some(unchecked) = sample_glyph(BP_CHECKBOX, CBS_UNCHECKEDNORMAL) else {
-            eprintln!("[buttons] visual styles unavailable - themed glyph not asserted");
-            return;
-        };
-        let (edge, centre) = edge_and_centre(&unchecked);
-        assert_eq!(edge, "#626262", "CBS_UNCHECKEDNORMAL frame");
-        assert_eq!(centre, "#F3F3F3", "CBS_UNCHECKEDNORMAL field");
+        /// The middle row's left EDGE and its CENTRE, for a 13×13 glyph. The edge is
+        /// sampled halfway down rather than at a corner, where a rounded or
+        /// antialiased part blends into the ground.
+        fn edge_and_centre(px: &[u32]) -> (String, String) {
+            let n = GLYPH as usize;
+            let m = n / 2;
+            (hex(px[m * n]), hex(px[m * n + m]))
+        }
 
-        let checked = sample_glyph(BP_CHECKBOX, CBS_CHECKEDNORMAL).expect("checked");
-        let (edge, centre) = edge_and_centre(&checked);
-        assert_eq!(edge, "#005FB8", "CBS_CHECKEDNORMAL frame");
-        assert_eq!(centre, "#005FB8", "CBS_CHECKEDNORMAL is a SOLID accent box");
-        // The tick itself, one row below centre and two columns left of it -
-        // white laid over the accent, so its blend is the proof the theme drew a
-        // mark and not just a filled square.
-        let n = GLYPH as usize;
-        let m = n / 2;
-        assert_eq!(hex(checked[(m + 1) * n + m - 2]), "#9FC3E4", "the tick");
-
-        let mixed = sample_glyph(BP_CHECKBOX, CBS_MIXEDNORMAL).expect("mixed");
-        let (edge, centre) = edge_and_centre(&mixed);
-        assert_eq!(edge, "#005FB8", "CBS_MIXEDNORMAL frame");
-        // The sheet's indeterminate bar is `#7FAFDB` at 144 DPI; at 96 the same
-        // half-covered bar lands on `#BFD7ED`. What matters is that it is a BAR:
-        // the centre of a mixed box is not the accent a checked one shows there.
-        assert_eq!(centre, "#BFD7ED", "CBS_MIXEDNORMAL bar");
-        assert_ne!(centre, "#005FB8", "a mixed box is not a checked one");
-    }
-
-    /// The three `BP_RADIOBUTTON` states the sheet contains - « Option A »
-    /// selected, « Option B » clear, and the disabled one.
-    ///
-    /// The unselected radio's frame is the SAME `#626262` as the check box's,
-    /// which is why the sheet cannot tell the two parts apart on colour alone:
-    /// only the round outline does, and only a real part draws it.
-    #[test]
-    fn the_radio_glyph_is_the_reference_sheet() {
-        let Some(clear) = sample_glyph(BP_RADIOBUTTON, RBS_UNCHECKEDNORMAL) else {
-            eprintln!("[buttons] visual styles unavailable - themed glyph not asserted");
-            return;
-        };
-        let (edge, centre) = edge_and_centre(&clear);
-        assert_eq!(edge, "#626262", "RBS_UNCHECKEDNORMAL ring");
-        assert_eq!(centre, "#F3F3F3", "RBS_UNCHECKEDNORMAL field");
-
-        let selected = sample_glyph(BP_RADIOBUTTON, RBS_CHECKEDNORMAL).expect("checked");
-        let (edge, centre) = edge_and_centre(&selected);
-        assert_eq!(edge, "#005FB8", "RBS_CHECKEDNORMAL ring");
-        assert_eq!(centre, "#FFFFFF", "the dot's own white core");
-
-        // The sheet's disabled radio: `#C3C3C3` around `#F9F9F9`. It is a
-        // distinct RENDERING, not a greyed copy - which is what makes passing
-        // the control's real `enabled` through worth doing.
-        let dead = sample_glyph(BP_RADIOBUTTON, RBS_UNCHECKEDDISABLED).expect("disabled");
-        let (edge, centre) = edge_and_centre(&dead);
-        assert_eq!(edge, "#C3C3C3", "RBS_UNCHECKEDDISABLED ring");
-        assert_eq!(centre, "#F9F9F9", "RBS_UNCHECKEDDISABLED field");
-    }
-
-    /// Every state id must reach the theme and come back with its OWN pixels.
-    ///
-    /// The states the sheet cannot show - nothing on it is hot or pressed - are
-    /// pinned here instead: hot, pressed and disabled each render differently
-    /// from normal and from each other, so an id mapped to the wrong slot fails
-    /// rather than drawing a plausible neighbour.
-    #[test]
-    fn each_glyph_state_id_renders_differently() {
-        let states: [(&str, i32, i32); 8] = [
-            ("check normal", BP_CHECKBOX, CBS_UNCHECKEDNORMAL),
-            ("check hot", BP_CHECKBOX, CBS_UNCHECKEDHOT),
-            ("check pressed", BP_CHECKBOX, CBS_UNCHECKEDPRESSED),
-            ("check disabled", BP_CHECKBOX, CBS_UNCHECKEDDISABLED),
-            ("radio normal", BP_RADIOBUTTON, RBS_UNCHECKEDNORMAL),
-            ("radio hot", BP_RADIOBUTTON, RBS_UNCHECKEDHOT),
-            ("radio pressed", BP_RADIOBUTTON, RBS_UNCHECKEDPRESSED),
-            ("radio disabled", BP_RADIOBUTTON, RBS_UNCHECKEDDISABLED),
-        ];
-        let mut seen: Vec<(&str, String, String)> = vec![];
-        for (name, part, state) in states {
-            let Some(px) = sample_glyph(part, state) else {
-                eprintln!("[buttons] visual styles unavailable - themed states not asserted");
+        /// The three `BP_CHECKBOX` states the reference sheet actually contains, to
+        /// the byte.
+        ///
+        /// The sheet's check boxes are `FlatStyle::Standard` at 144 DPI:
+        ///
+        /// * « Unchecked » - a `#626262` frame around a `#F3F3F3` field;
+        /// * « Checked » - a solid accent `#005FB8` box;
+        /// * « Indeterminate » - the same `#005FB8` box with a paler `#7FAFDB` bar.
+        ///
+        /// None of those three is a `GetSysColor` index, which is the whole reason
+        /// this family had to stop drawing the glyph itself.
+        #[test]
+        fn the_check_box_glyph_is_the_reference_sheet() {
+            let Some(unchecked) = sample_glyph(BP_CHECKBOX, CBS_UNCHECKEDNORMAL) else {
+                eprintln!("[buttons] visual styles unavailable - themed glyph not asserted");
                 return;
             };
-            let (edge, centre) = edge_and_centre(&px);
-            seen.push((name, edge, centre));
+            let (edge, centre) = edge_and_centre(&unchecked);
+            assert_eq!(edge, "#626262", "CBS_UNCHECKEDNORMAL frame");
+            assert_eq!(centre, "#F3F3F3", "CBS_UNCHECKEDNORMAL field");
+
+            let checked = sample_glyph(BP_CHECKBOX, CBS_CHECKEDNORMAL).expect("checked");
+            let (edge, centre) = edge_and_centre(&checked);
+            assert_eq!(edge, "#005FB8", "CBS_CHECKEDNORMAL frame");
+            assert_eq!(centre, "#005FB8", "CBS_CHECKEDNORMAL is a SOLID accent box");
+            // The tick itself, one row below centre and two columns left of it -
+            // white laid over the accent, so its blend is the proof the theme drew a
+            // mark and not just a filled square.
+            let n = GLYPH as usize;
+            let m = n / 2;
+            assert_eq!(hex(checked[(m + 1) * n + m - 2]), "#9FC3E4", "the tick");
+
+            let mixed = sample_glyph(BP_CHECKBOX, CBS_MIXEDNORMAL).expect("mixed");
+            let (edge, centre) = edge_and_centre(&mixed);
+            assert_eq!(edge, "#005FB8", "CBS_MIXEDNORMAL frame");
+            // The sheet's indeterminate bar is `#7FAFDB` at 144 DPI; at 96 the same
+            // half-covered bar lands on `#BFD7ED`. What matters is that it is a BAR:
+            // the centre of a mixed box is not the accent a checked one shows there.
+            assert_eq!(centre, "#BFD7ED", "CBS_MIXEDNORMAL bar");
+            assert_ne!(centre, "#005FB8", "a mixed box is not a checked one");
         }
-        // Within one part, the four interaction states are four renderings.
-        for group in seen.chunks(4) {
-            for (i, a) in group.iter().enumerate() {
-                for b in &group[i + 1..] {
-                    assert_ne!(
-                        (&a.1, &a.2),
-                        (&b.1, &b.2),
-                        "{} and {} render identically - one of the two ids is wrong",
-                        a.0,
-                        b.0
-                    );
+
+        /// The three `BP_RADIOBUTTON` states the sheet contains - « Option A »
+        /// selected, « Option B » clear, and the disabled one.
+        ///
+        /// The unselected radio's frame is the SAME `#626262` as the check box's,
+        /// which is why the sheet cannot tell the two parts apart on colour alone:
+        /// only the round outline does, and only a real part draws it.
+        #[test]
+        fn the_radio_glyph_is_the_reference_sheet() {
+            let Some(clear) = sample_glyph(BP_RADIOBUTTON, RBS_UNCHECKEDNORMAL) else {
+                eprintln!("[buttons] visual styles unavailable - themed glyph not asserted");
+                return;
+            };
+            let (edge, centre) = edge_and_centre(&clear);
+            assert_eq!(edge, "#626262", "RBS_UNCHECKEDNORMAL ring");
+            assert_eq!(centre, "#F3F3F3", "RBS_UNCHECKEDNORMAL field");
+
+            let selected = sample_glyph(BP_RADIOBUTTON, RBS_CHECKEDNORMAL).expect("checked");
+            let (edge, centre) = edge_and_centre(&selected);
+            assert_eq!(edge, "#005FB8", "RBS_CHECKEDNORMAL ring");
+            assert_eq!(centre, "#FFFFFF", "the dot's own white core");
+
+            // The sheet's disabled radio: `#C3C3C3` around `#F9F9F9`. It is a
+            // distinct RENDERING, not a greyed copy - which is what makes passing
+            // the control's real `enabled` through worth doing.
+            let dead = sample_glyph(BP_RADIOBUTTON, RBS_UNCHECKEDDISABLED).expect("disabled");
+            let (edge, centre) = edge_and_centre(&dead);
+            assert_eq!(edge, "#C3C3C3", "RBS_UNCHECKEDDISABLED ring");
+            assert_eq!(centre, "#F9F9F9", "RBS_UNCHECKEDDISABLED field");
+        }
+
+        /// Every state id must reach the theme and come back with its OWN pixels.
+        ///
+        /// The states the sheet cannot show - nothing on it is hot or pressed - are
+        /// pinned here instead: hot, pressed and disabled each render differently
+        /// from normal and from each other, so an id mapped to the wrong slot fails
+        /// rather than drawing a plausible neighbour.
+        #[test]
+        fn each_glyph_state_id_renders_differently() {
+            let states: [(&str, i32, i32); 8] = [
+                ("check normal", BP_CHECKBOX, CBS_UNCHECKEDNORMAL),
+                ("check hot", BP_CHECKBOX, CBS_UNCHECKEDHOT),
+                ("check pressed", BP_CHECKBOX, CBS_UNCHECKEDPRESSED),
+                ("check disabled", BP_CHECKBOX, CBS_UNCHECKEDDISABLED),
+                ("radio normal", BP_RADIOBUTTON, RBS_UNCHECKEDNORMAL),
+                ("radio hot", BP_RADIOBUTTON, RBS_UNCHECKEDHOT),
+                ("radio pressed", BP_RADIOBUTTON, RBS_UNCHECKEDPRESSED),
+                ("radio disabled", BP_RADIOBUTTON, RBS_UNCHECKEDDISABLED),
+            ];
+            let mut seen: Vec<(&str, String, String)> = vec![];
+            for (name, part, state) in states {
+                let Some(px) = sample_glyph(part, state) else {
+                    eprintln!("[buttons] visual styles unavailable - themed states not asserted");
+                    return;
+                };
+                let (edge, centre) = edge_and_centre(&px);
+                seen.push((name, edge, centre));
+            }
+            // Within one part, the four interaction states are four renderings.
+            for group in seen.chunks(4) {
+                for (i, a) in group.iter().enumerate() {
+                    for b in &group[i + 1..] {
+                        assert_ne!(
+                            (&a.1, &a.2),
+                            (&b.1, &b.2),
+                            "{} and {} render identically - one of the two ids is wrong",
+                            a.0,
+                            b.0
+                        );
+                    }
                 }
             }
+            // The measured values, so a Windows update that moves them is a failing
+            // test rather than a slow drift.
+            assert_eq!((seen[1].1.as_str(), seen[1].2.as_str()), ("#626262", "#EAEAEA"), "check hot");
+            assert_eq!(
+                (seen[2].1.as_str(), seen[2].2.as_str()),
+                ("#C3C3C3", "#E2E2E2"),
+                "check pressed"
+            );
+            assert_eq!(
+                (seen[3].1.as_str(), seen[3].2.as_str()),
+                ("#C3C3C3", "#F9F9F9"),
+                "check disabled"
+            );
+            assert_eq!((seen[5].1.as_str(), seen[5].2.as_str()), ("#626262", "#EAEAEA"), "radio hot");
+            assert_eq!(seen[6].1.as_str(), "#C3C3C3", "radio pressed ring");
         }
-        // The measured values, so a Windows update that moves them is a failing
-        // test rather than a slow drift.
-        assert_eq!((seen[1].1.as_str(), seen[1].2.as_str()), ("#626262", "#EAEAEA"), "check hot");
-        assert_eq!(
-            (seen[2].1.as_str(), seen[2].2.as_str()),
-            ("#C3C3C3", "#E2E2E2"),
-            "check pressed"
-        );
-        assert_eq!(
-            (seen[3].1.as_str(), seen[3].2.as_str()),
-            ("#C3C3C3", "#F9F9F9"),
-            "check disabled"
-        );
-        assert_eq!((seen[5].1.as_str(), seen[5].2.as_str()), ("#626262", "#EAEAEA"), "radio hot");
-        assert_eq!(seen[6].1.as_str(), "#C3C3C3", "radio pressed ring");
-    }
 
-    /// `BP_PUSHBUTTON` reserves a **one-pixel transparent margin**: index 0 of the
-    /// middle row is still the pre-fill, and the frame only starts at index 1.
-    ///
-    /// That is the measurement `paint_face` insets its themed interior by TWO
-    /// device pixels for, and it is what the sheet shows too - the `System`
-    /// button's `#D0D0D0` frame sits one pixel INSIDE its bounds, where a classic
-    /// bevel would sit on them. Pinned here as well as in `theme.rs` because it
-    /// is this file that depends on it.
-    #[test]
-    fn the_themed_push_button_keeps_its_one_pixel_margin() {
-        let (w, h) = (60usize, 26usize);
-        let Some(px) = sample_push_button(PBS_NORMAL, w as i32, h as i32) else {
-            eprintln!("[buttons] visual styles unavailable - themed margin not asserted");
-            return;
-        };
-        let mid = h / 2;
-        assert_eq!(hex(px[mid * w]), "#F0F0F0", "index 0 is the part's own margin");
-        assert_eq!(hex(px[mid * w + 1]), "#D0D0D0", "the frame starts one pixel in");
-        assert_eq!(hex(px[mid * w + w / 2]), "#FDFDFD", "the face");
-
-        // The two states the sheet distinguishes from `PBS_NORMAL`, both on
-        // `FlatStyle::Standard` buttons: the focused one wears the accent frame,
-        // the disabled one an entirely different face.
-        let defaulted = sample_push_button(PBS_DEFAULTED, w as i32, h as i32).expect("defaulted");
-        assert_eq!(hex(defaulted[mid * w + 1]), "#0078D4", "the sheet's focused Standard button");
-        let disabled = sample_push_button(PBS_DISABLED, w as i32, h as i32).expect("disabled");
-        assert_eq!(hex(disabled[mid * w + 1]), "#E9E9E9", "the sheet's disabled Standard button");
-        assert_eq!(hex(disabled[mid * w + w / 2]), "#F9F9F9", "…and its own face");
-    }
-
-    /// [`sample_glyph`] for a rectangle that is not a 13×13 glyph.
-    fn sample_push_button(state: i32, w: i32, h: i32) -> Option<Vec<u32>> {
-        sample_part(BP_PUSHBUTTON, state, w, h)
-    }
-
-    /// Renders one `BUTTON` part into a DIB and hands back its pixels - see
-    /// [`sample_glyph`] for what the answer means and when it is `None`.
-    fn sample_part(part: i32, state: i32, w: i32, h: i32) -> Option<Vec<u32>> {
-        use windows::core::w as wide;
-        use windows::Win32::Foundation::RECT;
-        use windows::Win32::Graphics::Gdi::{
-            CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
-            BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-        };
-        use windows::Win32::UI::Controls::{
-            CloseThemeData, DrawThemeBackground, IsAppThemed, IsThemeActive,
-        };
-        use windows::Win32::UI::HiDpi::OpenThemeDataForDpi;
-
-        if std::env::var_os(theme::CLASSIC_ENV).is_some() {
-            return None;
-        }
-        // SAFETY: as `sample_glyph` - every handle is released on every path.
-        unsafe {
-            if !IsThemeActive().as_bool() || !IsAppThemed().as_bool() {
-                return None;
-            }
-            let theme = OpenThemeDataForDpi(None, wide!("BUTTON"), 96);
-            if theme.is_invalid() {
-                return None;
-            }
-            let dc = CreateCompatibleDC(None);
-            if dc.is_invalid() {
-                let _ = CloseThemeData(theme);
-                return None;
-            }
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w,
-                    // Negative: top-down, so row 0 is the TOP row. A bottom-up
-                    // DIB would mirror the part and quietly move its edges.
-                    biHeight: -h,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
+        /// `BP_PUSHBUTTON` reserves a **one-pixel transparent margin**: index 0 of the
+        /// middle row is still the pre-fill, and the frame only starts at index 1.
+        ///
+        /// That is the measurement `paint_face` insets its themed interior by TWO
+        /// device pixels for, and it is what the sheet shows too - the `System`
+        /// button's `#D0D0D0` frame sits one pixel INSIDE its bounds, where a classic
+        /// bevel would sit on them. Pinned here as well as in `theme.rs` because it
+        /// is this file that depends on it.
+        #[test]
+        fn the_themed_push_button_keeps_its_one_pixel_margin() {
+            let (w, h) = (60usize, 26usize);
+            let Some(px) = sample_push_button(PBS_NORMAL, w as i32, h as i32) else {
+                eprintln!("[buttons] visual styles unavailable - themed margin not asserted");
+                return;
             };
-            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            let bitmap = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
-            {
-                Ok(b) if !b.is_invalid() && !bits.is_null() => b,
-                _ => {
-                    let _ = DeleteDC(dc);
+            let mid = h / 2;
+            assert_eq!(hex(px[mid * w]), "#F0F0F0", "index 0 is the part's own margin");
+            assert_eq!(hex(px[mid * w + 1]), "#D0D0D0", "the frame starts one pixel in");
+            assert_eq!(hex(px[mid * w + w / 2]), "#FDFDFD", "the face");
+
+            // The two states the sheet distinguishes from `PBS_NORMAL`, both on
+            // `FlatStyle::Standard` buttons: the focused one wears the accent frame,
+            // the disabled one an entirely different face.
+            let defaulted = sample_push_button(PBS_DEFAULTED, w as i32, h as i32).expect("defaulted");
+            assert_eq!(hex(defaulted[mid * w + 1]), "#0078D4", "the sheet's focused Standard button");
+            let disabled = sample_push_button(PBS_DISABLED, w as i32, h as i32).expect("disabled");
+            assert_eq!(hex(disabled[mid * w + 1]), "#E9E9E9", "the sheet's disabled Standard button");
+            assert_eq!(hex(disabled[mid * w + w / 2]), "#F9F9F9", "…and its own face");
+        }
+
+        /// [`sample_glyph`] for a rectangle that is not a 13×13 glyph.
+        fn sample_push_button(state: i32, w: i32, h: i32) -> Option<Vec<u32>> {
+            sample_part(BP_PUSHBUTTON, state, w, h)
+        }
+
+        /// Renders one `BUTTON` part into a DIB and hands back its pixels - see
+        /// [`sample_glyph`] for what the answer means and when it is `None`.
+        fn sample_part(part: i32, state: i32, w: i32, h: i32) -> Option<Vec<u32>> {
+            use windows::core::w as wide;
+            use windows::Win32::Foundation::RECT;
+            use windows::Win32::Graphics::Gdi::{
+                CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+                BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+            };
+            use windows::Win32::UI::Controls::{
+                CloseThemeData, DrawThemeBackground, IsAppThemed, IsThemeActive,
+            };
+            use windows::Win32::UI::HiDpi::OpenThemeDataForDpi;
+
+            if std::env::var_os(theme::CLASSIC_ENV).is_some() {
+                return None;
+            }
+            // SAFETY: as `sample_glyph` - every handle is released on every path.
+            unsafe {
+                if !IsThemeActive().as_bool() || !IsAppThemed().as_bool() {
+                    return None;
+                }
+                let theme = OpenThemeDataForDpi(None, wide!("BUTTON"), 96);
+                if theme.is_invalid() {
+                    return None;
+                }
+                let dc = CreateCompatibleDC(None);
+                if dc.is_invalid() {
                     let _ = CloseThemeData(theme);
                     return None;
                 }
-            };
-            let previous = SelectObject(dc, bitmap.into());
-            let px = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
-            // The sheet was captured on `COLOR_BTNFACE` (#F0F0F0), which is the
-            // ground a form puts behind all three of these parts - so a pixel
-            // sampled here is directly comparable with one sampled from it.
-            px.fill(0xFFF0_F0F0);
-            let rect = RECT { left: 0, top: 0, right: w, bottom: h };
-            let drawn = DrawThemeBackground(theme, dc, part, state, &rect, None).is_ok();
-            let _ = GdiFlush();
-            let out = drawn.then(|| px.to_vec());
-            SelectObject(dc, previous);
-            let _ = DeleteObject(bitmap.into());
-            let _ = DeleteDC(dc);
-            let _ = CloseThemeData(theme);
-            out
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w,
+                        // Negative: top-down, so row 0 is the TOP row. A bottom-up
+                        // DIB would mirror the part and quietly move its edges.
+                        biHeight: -h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+                let bitmap = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+                {
+                    Ok(b) if !b.is_invalid() && !bits.is_null() => b,
+                    _ => {
+                        let _ = DeleteDC(dc);
+                        let _ = CloseThemeData(theme);
+                        return None;
+                    }
+                };
+                let previous = SelectObject(dc, bitmap.into());
+                let px = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
+                // The sheet was captured on `COLOR_BTNFACE` (#F0F0F0), which is the
+                // ground a form puts behind all three of these parts - so a pixel
+                // sampled here is directly comparable with one sampled from it.
+                px.fill(0xFFF0_F0F0);
+                let rect = RECT { left: 0, top: 0, right: w, bottom: h };
+                let drawn = DrawThemeBackground(theme, dc, part, state, &rect, None).is_ok();
+                let _ = GdiFlush();
+                let out = drawn.then(|| px.to_vec());
+                SelectObject(dc, previous);
+                let _ = DeleteObject(bitmap.into());
+                let _ = DeleteDC(dc);
+                let _ = CloseThemeData(theme);
+                out
+            }
         }
     }
 }

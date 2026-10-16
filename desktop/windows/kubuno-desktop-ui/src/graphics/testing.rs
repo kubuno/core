@@ -7,7 +7,6 @@ use std::cell::RefCell;
 
 use kubuno_drive_desktop_app_controls::{create_text_formats_styled, Canvas, Rect, TextFormats, TextStyle, Theme};
 use kubuno_desktop_controls::{ControlCanvas, Visuals};
-use windows::Win32::Graphics::DirectWrite::{DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED};
 
 struct Headless {
     theme: Theme,
@@ -16,11 +15,8 @@ struct Headless {
 }
 
 fn build() -> Headless {
-    // SAFETY: creating the shared DirectWrite factory has no precondition.
-    let dwrite: Option<IDWriteFactory> = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok() };
-    let dwrite = dwrite.expect("DirectWrite is part of every supported Windows");
     let formats = create_text_formats_styled(None, &TextStyle::default());
-    let visuals = Visuals::read(&dwrite, 96.0).ok();
+    let visuals = Some(Visuals::current(96.0));
     Headless { theme: Theme::light(), formats, visuals }
 }
 

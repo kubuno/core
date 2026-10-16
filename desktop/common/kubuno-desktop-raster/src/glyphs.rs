@@ -44,9 +44,23 @@ pub struct GlyphMask {
     pub coverage: Vec<u8>,
 }
 
+/// A glyph under any linear transform (rotated, sheared, unequally scaled text): its 2x2 matrix in
+/// 1/4096 steps and its subpixel phase in both directions.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct TransformedKey {
+    font: u64,
+    index: u32,
+    glyph: u32,
+    size: u32,
+    skew: u32,
+    matrix: [i32; 4],
+    phase: (u8, u8),
+}
+
 #[derive(Default)]
 pub struct GlyphCache {
     masks: HashMap<GlyphKey, Option<GlyphMask>>,
+    transformed: HashMap<TransformedKey, Option<GlyphMask>>,
     /// Statistics for the parity report.
     pub hits: u64,
     pub misses: u64,
@@ -80,6 +94,56 @@ impl GlyphCache {
             self.masks.insert(key, mask);
         }
         self.masks.get(&key).and_then(Option::as_ref)
+    }
+}
+
+impl GlyphCache {
+    /// The mask of `glyph` at `size` units per em under the linear map `matrix` (device pixels per
+    /// unit: sx, ky, kx, sy), with its origin at the subpixel `phase` (quarters of a pixel).
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_transformed(
+        &mut self,
+        font_id: u64,
+        data: &[u8],
+        index: u32,
+        glyph: u32,
+        size: f32,
+        coords: &[skrifa::instance::NormalizedCoord],
+        skew: f32,
+        matrix: [f32; 4],
+        phase: (u8, u8),
+    ) -> Option<&GlyphMask> {
+        let q = |v: f32| libm::roundf(v * 4096.0) as i32;
+        let key = TransformedKey {
+            font: font_id,
+            index,
+            glyph,
+            size: size.to_bits(),
+            skew: skew.to_bits(),
+            matrix: [q(matrix[0]), q(matrix[1]), q(matrix[2]), q(matrix[3])],
+            phase,
+        };
+        if !self.transformed.contains_key(&key) {
+            self.misses += 1;
+            if self.transformed.len() >= GLYPH_CACHE_LIMIT {
+                self.transformed.clear();
+            }
+            let mask = outline(data, index, glyph, size, coords, skew).and_then(|path| {
+                let (px, py) = (phase.0 as f32 / SUBPIXEL_STEPS, phase.1 as f32 / SUBPIXEL_STEPS);
+                let t = Transform::from_row(matrix[0], matrix[1], matrix[2], matrix[3], px, py);
+                let b = path.bounds().transform(t)?;
+                let left = libm::floorf(b.left()) as i32 - 1;
+                let top = libm::floorf(b.top()) as i32 - 1;
+                let (width, height) = (((libm::ceilf(b.right()) as i32 + 1) - left).max(1) as u32, ((libm::ceilf(b.bottom()) as i32 + 1) - top).max(1) as u32);
+                let mut mask = Mask::new(width, height)?;
+                mask.fill_path(&path, FillRule::Winding, true, t.post_translate(-left as f32, -top as f32));
+                Some(GlyphMask { left, top, width, height, coverage: mask.data().to_vec() })
+            });
+            self.transformed.insert(key, mask);
+        } else {
+            self.hits += 1;
+        }
+        self.transformed.get(&key).and_then(Option::as_ref)
     }
 }
 
@@ -125,6 +189,17 @@ impl OutlinePen for Pen {
     fn close(&mut self) {
         self.builder.close();
     }
+}
+
+/// The outline of `glyph` at `size` units per em (y down, origin on the baseline, sheared by `skew`)
+/// - what text drawn under a rotation or a shear is filled from (no cache: such text is rare).
+pub fn outline(data: &[u8], index: u32, glyph: u32, size: f32, coords: &[skrifa::instance::NormalizedCoord], skew: f32) -> Option<tiny_skia::Path> {
+    let font = FontRef::from_index(data, index).ok()?;
+    let outlines = font.outline_glyphs();
+    let outline = outlines.get(GlyphId::new(glyph))?;
+    let mut pen = Pen { builder: PathBuilder::new(), dx: 0.0, skew };
+    outline.draw(DrawSettings::unhinted(Size::new(size), LocationRef::new(coords)), &mut pen).ok()?;
+    pen.builder.finish()
 }
 
 fn rasterize(

@@ -22,18 +22,27 @@ kubuno-desktop-controls    = { path = "../kubuno-desktop-controls" }
 kubuno-drive-desktop-app-controls = { path = "../kubuno-drive-desktop-app-controls" }
 # The portable paint vocabulary (Color, TextFormat, Image, ...) every paint signature speaks.
 kubuno-desktop-gfx = { workspace = true }
-windows-numerics   = "0.3"
+# The bundled interface family (the font list of an editor off Windows).
+kubuno-desktop-fonts = { workspace = true }
+# Shapes and SVG arcs of the `Graphics` executor over Canvas v2 (`graphics/portable.rs`); libm floats
+# so arcs flatten identically on every OS.
+kurbo              = { version = "0.13.1", default-features = false, features = ["libm"] }
 # Warnings of the drawing layer (an image that cannot be decoded).
 tracing            = { workspace = true }
 # The dock's layout (`dock::DockLayout`) is persisted as JSON, in the web's own shape.
 serde              = { workspace = true }
 serde_json         = { workspace = true }
+# The dock publishes its tree to the accessibility layer (portable AccessKit types).
+accesskit          = "0.25"
+
+# Windows only: Direct2D, the splash window. Off Windows the crate builds without them (M2).
+[target.'cfg(windows)'.dependencies]
+windows-numerics   = "0.3"
 # The splash screen (`splash`) publishes its product name, status line and progress to UI
 # Automation (Narrator announces the status as a live region). Same versions as kubuno-desktop-controls.
-accesskit          = "0.25"
 accesskit_windows  = "0.35"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version  = "0.62"
 features = [
     "Win32_Foundation",

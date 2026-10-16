@@ -44,7 +44,6 @@
 
 use kubuno_desktop_gfx::{Color, TextAlign, TextFormat};
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
-use windows::Win32::Graphics::DirectWrite::{DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED};
 
 use crate::control::{Control, ControlBase, ControlCanvas, FontRole};
 use crate::enums::{BorderStyle, ContentAlignment, DockStyle, Padding, RightToLeft, Size};
@@ -1861,8 +1860,7 @@ impl Measurer<'_> {
 fn system_ui_font(c: &dyn Canvas) -> Option<SystemFonts> {
     // The SHARED factory is DirectWrite's own process-wide singleton, so this is
     // a lookup rather than a construction.
-    let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.ok()?;
-    SystemFonts::read(&dwrite, c.scale() * 96.0).ok()
+    Some(SystemFonts::current(c.scale() * 96.0))
 }
 
 /// The DirectWrite format a `FontRole` resolves to **in the system's UI font**.

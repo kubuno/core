@@ -84,6 +84,8 @@ pub mod icon_image;
 /// The Kubuno window chrome (title band, caption buttons, footer, grip): one painter for top-level
 /// windows, dialogs, the designer's picture of a form and in-window floating windows.
 pub mod window_chrome;
+/// The portable paint surface: a `ControlCanvas` over the CPU raster canvas (milestone M2).
+pub mod raster;
 
 // ── The control families, one module per shared base ─────────────────────────
 // Each module owns the whole subtree under one .NET base class, because that
@@ -107,7 +109,9 @@ pub use enums::{
 };
 pub use layout::{layout, Item};
 pub use system::{Border3DSide, Border3DStyle, SystemColors, SystemFonts, SystemMetrics, Visuals};
-pub use theme::{CachedPart, ThemeCacheStats, ThemeClass, ThemeRenderer};
+pub use theme::{ThemeCacheStats, ThemeClass};
+#[cfg(windows)]
+pub use theme::{CachedPart, ThemeRenderer};
 
 // Re-exported so a control module needs one `use` for the drawing surface.
 pub use kubuno_drive_desktop_app_controls::{Canvas, Rect};

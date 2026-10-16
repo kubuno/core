@@ -343,6 +343,20 @@ pub trait Canvas {
         TextMetrics { width: self.measure(text, format), height: format.size * 1.33, ..Default::default() }
     }
 
+    /// The extent of `layout` laid out in its box (lines broken at its width when its format
+    /// wraps): `(width, width including trailing whitespace, height)`, in DIP. The default
+    /// approximates from [`Canvas::measure`] (one line).
+    fn measure_text_layout(&self, layout: &TextLayout) -> (f32, f32, f32) {
+        let w = self.measure(&layout.text, &layout.format);
+        (w, w, layout.format.size * 1.33)
+    }
+
+    /// Whether this canvas implements Canvas v2 (the methods above draw): a drawing layer built on
+    /// the primitives (`Graphics`) then uses them rather than approximating with Canvas v1.
+    fn has_canvas_v2(&self) -> bool {
+        false
+    }
+
     // ------------------------------------------------------------------
     // Device access - for a drawing layer built ABOVE the primitives (the
     // WinForms-`Graphics`-like surface of `kubuno_desktop_ui::graphics`: paths,

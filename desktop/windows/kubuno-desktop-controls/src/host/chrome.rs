@@ -124,7 +124,7 @@ pub fn title_bar_height() -> f32 {
 
 /// The part a caption hit-test code stands for.
 pub(super) fn part_of_ht(ht: u32, layout: &ChromeLayout, x: f32, y: f32) -> Option<Part> {
-    use windows::Win32::UI::WindowsAndMessaging::*;
+    use crate::host::ht::*;
     match ht {
         HTMINBUTTON => Some(Part::Minimize),
         HTMAXBUTTON => Some(Part::Maximize),
@@ -137,7 +137,7 @@ pub(super) fn part_of_ht(ht: u32, layout: &ChromeLayout, x: f32, y: f32) -> Opti
 
 /// The Win32 `HT*` code of a part.
 pub(super) fn ht_of(part: Part) -> u32 {
-    use windows::Win32::UI::WindowsAndMessaging::*;
+    use crate::host::ht::*;
     match part {
         Part::Minimize => HTMINBUTTON,
         Part::Maximize => HTMAXBUTTON,
@@ -153,7 +153,7 @@ pub(super) fn ht_of(part: Part) -> u32 {
 /// in the band (holes), then the icon (the window menu) and the band (`HTCAPTION`).
 #[allow(clippy::too_many_arguments)] // One pure function of everything a hit test reads, for the tests.
 pub fn hit_test(layout: Option<&ChromeLayout>, bar: &super::TitleBar, drag: &[Rect], size: (f32, f32), x: f32, y: f32, border: Option<f32>, grip: Option<Rect>) -> u32 {
-    use windows::Win32::UI::WindowsAndMessaging::*;
+    use crate::host::ht::*;
     if let Some(part) = layout.and_then(|l| l.hit(x, y)) {
         return ht_of(part);
     }
@@ -184,7 +184,7 @@ pub fn hit_test(layout: Option<&ChromeLayout>, bar: &super::TitleBar, drag: &[Re
 mod tests {
     use super::*;
     use crate::host::TitleBar;
-    use windows::Win32::UI::WindowsAndMessaging::*;
+    use crate::host::ht::*;
 
     #[test]
     fn hit_test_order() {

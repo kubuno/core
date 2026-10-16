@@ -8,8 +8,11 @@
 //! what it applied and changes only what differs, after the frame.
 
 use kubuno_desktop_gfx::Color;
+#[cfg(windows)]
 use windows::core::HSTRING;
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::window_chrome::ChromeStyle;
@@ -317,6 +320,7 @@ pub fn caption_buttons(form: &FormOptions) -> (CaptionButtonState, CaptionButton
 
 /// The window styles of `form` over `base` (the host's own style for its chrome): the thick frame
 /// only when sizable, the caption buttons and the window menu as asked.
+#[cfg(windows)]
 pub fn window_style(form: &FormOptions, base: WINDOW_STYLE) -> WINDOW_STYLE {
     let mut s = base;
     if form.full_screen {
@@ -348,6 +352,7 @@ pub fn window_style(form: &FormOptions, base: WINDOW_STYLE) -> WINDOW_STYLE {
 
 /// The extended styles of `form` over `base`: no task bar button (a tool window), top-most,
 /// layered when translucent.
+#[cfg(windows)]
 pub fn window_ex_style(form: &FormOptions, base: WINDOW_EX_STYLE) -> WINDOW_EX_STYLE {
     let mut s = base;
     set_ex(&mut s, WS_EX_TOOLWINDOW, !form.show_in_taskbar || form.border_style.tool_window());
@@ -360,11 +365,13 @@ pub fn window_ex_style(form: &FormOptions, base: WINDOW_EX_STYLE) -> WINDOW_EX_S
 }
 
 /// A colour as GDI's `COLORREF` (`0x00BBGGRR`, sRGB bytes).
+#[cfg(windows)]
 pub fn colorref(c: Color) -> windows::Win32::Foundation::COLORREF {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
     windows::Win32::Foundation::COLORREF((byte(c.b) << 16) | (byte(c.g) << 8) | byte(c.r))
 }
 
+#[cfg(windows)]
 fn set(s: &mut WINDOW_STYLE, flag: WINDOW_STYLE, on: bool) {
     if on {
         *s |= flag;
@@ -373,6 +380,7 @@ fn set(s: &mut WINDOW_STYLE, flag: WINDOW_STYLE, on: bool) {
     }
 }
 
+#[cfg(windows)]
 fn set_ex(s: &mut WINDOW_EX_STYLE, flag: WINDOW_EX_STYLE, on: bool) {
     if on {
         *s |= flag;
@@ -401,6 +409,7 @@ pub fn start_origin(form: &FormOptions, size: (i32, i32), work: (i32, i32, i32, 
 
 /// Applies `form` to the window `hwnd`, changing only what differs from `old` (everything when
 /// `old` is `None`, at creation). `base`/`base_ex` are the host's own styles for its chrome.
+#[cfg(windows)]
 pub(crate) fn apply(hwnd: HWND, form: &FormOptions, old: Option<&FormOptions>, base: WINDOW_STYLE, base_ex: WINDOW_EX_STYLE) {
     let changed = |f: &dyn Fn(&FormOptions) -> bool| old.is_none_or(|o| f(o) != f(form));
     // SAFETY: plain window calls on the host's own live window, from its thread.
@@ -469,6 +478,7 @@ pub(crate) fn apply(hwnd: HWND, form: &FormOptions, old: Option<&FormOptions>, b
 }
 
 /// The `ShowWindow` command that shows a new window in `state`.
+#[cfg(windows)]
 pub fn show_command(state: WindowState) -> SHOW_WINDOW_CMD {
     match state {
         WindowState::Normal => SW_SHOW,
@@ -481,6 +491,7 @@ pub fn show_command(state: WindowState) -> SHOW_WINDOW_CMD {
 /// file gives its own image of that size; any other image file (SVG, PNG, JPEG, BMP, GIF, TIFF,
 /// WebP) or a glyph name (`"FileText"`, drawn in the Kubuno accent colour) is rendered at that
 /// size (`crate::icon_image::rasterize`).
+#[cfg(windows)]
 fn load_icon(path: &str, size: i32) -> Option<HICON> {
     let lower = path.to_ascii_lowercase();
     // SAFETY: `LoadImageW` with LR_LOADFROMFILE reads the file; the handle is owned by the window
@@ -499,6 +510,7 @@ fn load_icon(path: &str, size: i32) -> Option<HICON> {
 }
 
 /// A Windows icon from `raster` (a 32-bit colour bitmap with straight alpha and an empty mask).
+#[cfg(windows)]
 fn icon_from_raster(raster: &crate::icon_image::Raster) -> Option<HICON> {
     use windows::Win32::Graphics::Gdi::{CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS};
     let (w, h) = (raster.width as i32, raster.height as i32);
@@ -536,6 +548,7 @@ fn icon_from_raster(raster: &crate::icon_image::Raster) -> Option<HICON> {
 
 /// `WM_GETMINMAXINFO`: the track sizes of `form`'s limits (page area in DIP) plus the non-client
 /// frame `nc` (px), at `scale`.
+#[cfg(windows)]
 pub(crate) fn min_max(info: &mut MINMAXINFO, form: &FormOptions, nc: (i32, i32), scale: f32) {
     let px = |v: f32| (v * scale).round() as i32;
     if let Some((w, h)) = form.min_client_size {
@@ -557,6 +570,7 @@ pub(crate) fn min_max(info: &mut MINMAXINFO, form: &FormOptions, nc: (i32, i32),
 }
 
 /// The work area of the monitor `hwnd` is on (physical px).
+#[cfg(windows)]
 pub(crate) fn work_area_px(hwnd: HWND) -> (i32, i32, i32, i32) {
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     // SAFETY: plain monitor queries with a correctly sized MONITORINFO.
@@ -596,6 +610,7 @@ pub(crate) fn put_pending(form: Option<FormOptions>) {
     });
 }
 
+#[cfg(windows)]
 #[cfg(test)]
 mod tests {
     use super::*;

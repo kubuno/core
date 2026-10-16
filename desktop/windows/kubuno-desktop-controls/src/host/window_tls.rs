@@ -107,7 +107,7 @@ impl WindowTls {
             current_font: take_ref(&super::CURRENT_FONT),
             accept_files: super::ACCEPT_FILES.with(|c| c.replace(false)),
             accept_files_last: super::ACCEPT_FILES_LAST.with(|c| c.replace(false)),
-            parent_hwnd: super::PARENT_HWND.with(|c| c.replace(0)),
+            parent_hwnd: super::win32::PARENT_HWND.with(|c| c.replace(0)),
             chrome: super::chrome::take_window_state(),
         }
     }
@@ -140,7 +140,7 @@ impl WindowTls {
         put_ref(&super::CURRENT_FONT, self.current_font);
         super::ACCEPT_FILES.with(|c| c.set(self.accept_files));
         super::ACCEPT_FILES_LAST.with(|c| c.set(self.accept_files_last));
-        super::PARENT_HWND.with(|c| c.set(self.parent_hwnd));
+        super::win32::PARENT_HWND.with(|c| c.set(self.parent_hwnd));
         super::chrome::put_window_state(self.chrome);
     }
 }

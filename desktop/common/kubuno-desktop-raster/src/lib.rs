@@ -13,11 +13,17 @@
 //! [`kubuno_drive_desktop_app_controls::Canvas`].
 
 mod canvas;
+pub mod compare;
 mod glyphs;
+mod images;
+mod paint;
 mod shadow;
+mod sysfonts;
 mod text;
 
-pub use canvas::{fluent_glyph_icon, RasterCanvas, RasterContext};
+pub use canvas::{clip_masks_built, fluent_glyph_icon, RasterCanvas, RasterContext};
+pub use images::{set_icon_hooks, IconHooks};
+pub use sysfonts::SystemFontIndex;
 pub use text::TextEngine;
 pub use tiny_skia;
 
@@ -142,6 +148,113 @@ mod tests {
         assert!(!engine.add_fallback_font(vec![0; 64]));
         assert!(engine.add_fallback_font(kubuno_desktop_fonts::UI_FACES[0].data.to_vec()));
         assert_eq!(engine.measure("Kubuno Documents", &format), before);
+    }
+
+    /// A canvas over a `w` x `h` pixmap at scale 1, cleared to white, handed to `f`; the pixmap after.
+    fn paint(w: u32, h: u32, f: impl FnOnce(&RasterCanvas<'_>)) -> tiny_skia::Pixmap {
+        use kubuno_drive_desktop_app_controls::{TextFormats, Theme};
+        let ctx = RasterContext::new();
+        let (theme, formats) = (Theme::light(), TextFormats::new(None));
+        let mut pixmap = tiny_skia::Pixmap::new(w, h).expect("pixmap");
+        {
+            let canvas = RasterCanvas::new(&ctx, &mut pixmap, 1.0, &theme, &formats);
+            canvas.clear(kubuno_desktop_gfx::Color::WHITE);
+            f(&canvas);
+        }
+        pixmap
+    }
+
+    fn px(p: &tiny_skia::Pixmap, x: u32, y: u32) -> [u8; 4] {
+        let c = p.pixel(x, y).expect("pixel");
+        [c.red(), c.green(), c.blue(), c.alpha()]
+    }
+
+    fn square(l: f64, t: f64, r: f64, b: f64) -> kubuno_desktop_gfx::Path {
+        use kurbo::Shape;
+        kurbo::Rect::new(l, t, r, b).to_path(0.01)
+    }
+
+    const RED: kubuno_desktop_gfx::Color = kubuno_desktop_gfx::Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+
+    /// Canvas v2: a pushed transform moves what follows, popping it restores the offsets.
+    #[test]
+    fn transforms_compose_and_pop() {
+        use kubuno_desktop_gfx::{Affine, Brush, FillRule};
+        use kubuno_drive_desktop_app_controls::Canvas;
+        let p = paint(40, 40, |c| {
+            c.push_offset(5.0, 0.0);
+            c.push_transform(&Affine::translate((10.0, 10.0)));
+            c.fill_path(&square(0.0, 0.0, 4.0, 4.0), FillRule::NonZero, &Brush::Solid(RED));
+            c.pop_transform();
+            c.fill_path(&square(0.0, 30.0, 4.0, 34.0), FillRule::NonZero, &Brush::Solid(RED));
+            c.pop_offset();
+        });
+        assert_eq!(px(&p, 16, 12), [255, 0, 0, 255]);
+        assert_eq!(px(&p, 2, 12), [255, 255, 255, 255]);
+        assert_eq!(px(&p, 7, 32), [255, 0, 0, 255]);
+    }
+
+    /// An opacity layer composites what it holds once, at its opacity, inside its clip.
+    #[test]
+    fn layers_composite_with_opacity_and_clip() {
+        use kubuno_desktop_gfx::{Brush, FillRule};
+        use kubuno_drive_desktop_app_controls::Canvas;
+        let p = paint(40, 40, |c| {
+            c.push_layer(0.5, Some(&square(0.0, 0.0, 20.0, 40.0)));
+            c.fill_path(&square(0.0, 0.0, 40.0, 40.0), FillRule::NonZero, &Brush::Solid(RED));
+            c.fill_path(&square(0.0, 0.0, 40.0, 40.0), FillRule::NonZero, &Brush::Solid(RED));
+            c.pop_layer();
+        });
+        let inside = px(&p, 10, 10);
+        assert_eq!(inside[0], 255);
+        assert!((126..=129).contains(&inside[1]), "{inside:?}");
+        assert_eq!(px(&p, 30, 10), [255, 255, 255, 255]);
+    }
+
+    /// Nested clips intersect: a rounded clip inside a rectangle one cuts at both.
+    #[test]
+    fn nested_clips_intersect() {
+        use kubuno_drive_desktop_app_controls::{Canvas, Rect};
+        let p = paint(60, 60, |c| {
+            c.push_clip(&Rect::new(0.0, 0.0, 30.0, 60.0));
+            c.push_clip_rounded(&Rect::new(10.0, 10.0, 50.0, 50.0), 4.0);
+            // Crosses both clips: drawn through their combined mask.
+            c.fill_rounded(&Rect::new(0.5, 0.5, 59.5, 59.5), 0.0, &RED);
+            c.pop_clip_rounded();
+            c.pop_clip();
+        });
+        assert_eq!(px(&p, 20, 20), [255, 0, 0, 255]);
+        assert_eq!(px(&p, 40, 20), [255, 255, 255, 255], "outside the rectangle clip");
+        assert_eq!(px(&p, 5, 20), [255, 255, 255, 255], "outside the rounded clip");
+    }
+
+    /// A rich text layout is drawn and measured; its runs take their own colour.
+    #[test]
+    fn text_layouts_draw_and_measure() {
+        use kubuno_desktop_gfx::{Brush, Color, Point, TextFormat, TextLayout, TextRun};
+        use kubuno_drive_desktop_app_controls::Canvas;
+        let format = TextFormat::new("Segoe UI", 16.0, 400);
+        let layout = TextLayout::new("Kubuno Kubuno", format, 200.0, 40.0)
+            .with_run(TextRun { range: 7..13, color: Some(RED), underline: true, ..Default::default() });
+        let mut size = (0.0, 0.0, 0.0);
+        let p = paint(220, 40, |c| {
+            size = c.measure_text_layout(&layout);
+            c.draw_text_layout(&layout, Point::new(0.0, 0.0), &Brush::Solid(Color::BLACK));
+        });
+        assert!(size.0 > 60.0 && size.2 > 15.0, "{size:?}");
+        let (mut dark, mut red) = (0, 0);
+        for y in 0..40 {
+            for x in 0..220 {
+                let c = px(&p, x, y);
+                if c[0] < 80 && c[1] < 80 {
+                    dark += 1;
+                }
+                if c[0] > 200 && c[1] < 80 {
+                    red += 1;
+                }
+            }
+        }
+        assert!(dark > 30 && red > 30, "dark {dark}, red {red}");
     }
 
     /// Prints the family names declared by the bundled files (they key the DirectWrite lookup).

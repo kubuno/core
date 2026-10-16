@@ -1,3 +1,4 @@
+#![cfg_attr(not(windows), allow(unused_imports, dead_code))]
 //! The **themed part** renderer - WinForms as Windows actually paints it today.
 //!
 //! ## Why this exists
@@ -111,29 +112,108 @@ use std::collections::HashMap;
 
 use kubuno_desktop_gfx::Color;
 use kubuno_drive_desktop_app_controls::geometry::Rect;
+#[cfg(windows)]
 use windows::core::{w, PCWSTR};
+#[cfg(windows)]
 use windows::Win32::Foundation::RECT;
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
 };
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap1, ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
 };
+#[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
+#[cfg(windows)]
 use windows::Win32::UI::Controls::{
     CloseThemeData, DrawThemeBackground, IsAppThemed, IsThemeActive,
     IsThemeBackgroundPartiallyTransparent, HTHEME,
 };
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::OpenThemeDataForDpi;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The window classes
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// The UxTheme part and state ids the families name, as the Windows SDK defines them: the SDK's own
+/// constants on Windows; off Windows (where every control paints its classic branch) the same
+/// values, so the families compile unchanged.
+#[cfg(windows)]
+pub(crate) use windows::Win32::UI::Controls as sdk;
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub(crate) mod sdk {
+    /// A part or state id (the SDK's newtypes expose the value as `.0`).
+    pub struct Id(pub i32);
+    pub const BP_CHECKBOX: Id = Id(3);
+    pub const BP_GROUPBOX: Id = Id(4);
+    pub const BP_PUSHBUTTON: Id = Id(1);
+    pub const BP_RADIOBUTTON: Id = Id(2);
+    pub const CBB_DISABLED: Id = Id(4);
+    pub const CBB_FOCUSED: Id = Id(3);
+    pub const CBB_HOT: Id = Id(2);
+    pub const CBB_NORMAL: Id = Id(1);
+    pub const CBRO_DISABLED: Id = Id(4);
+    pub const CBRO_HOT: Id = Id(2);
+    pub const CBRO_NORMAL: Id = Id(1);
+    pub const CBRO_PRESSED: Id = Id(3);
+    pub const CBS_CHECKEDDISABLED: Id = Id(8);
+    pub const CBS_CHECKEDHOT: Id = Id(6);
+    pub const CBS_CHECKEDNORMAL: Id = Id(5);
+    pub const CBS_CHECKEDPRESSED: Id = Id(7);
+    pub const CBS_MIXEDDISABLED: Id = Id(12);
+    pub const CBS_MIXEDHOT: Id = Id(10);
+    pub const CBS_MIXEDNORMAL: Id = Id(9);
+    pub const CBS_MIXEDPRESSED: Id = Id(11);
+    pub const CBS_UNCHECKEDDISABLED: Id = Id(4);
+    pub const CBS_UNCHECKEDHOT: Id = Id(2);
+    pub const CBS_UNCHECKEDNORMAL: Id = Id(1);
+    pub const CBS_UNCHECKEDPRESSED: Id = Id(3);
+    pub const CBXSR_DISABLED: Id = Id(4);
+    pub const CBXSR_HOT: Id = Id(2);
+    pub const CBXSR_NORMAL: Id = Id(1);
+    pub const CBXSR_PRESSED: Id = Id(3);
+    pub const CP_BORDER: Id = Id(4);
+    pub const CP_DROPDOWNBUTTONRIGHT: Id = Id(6);
+    pub const CP_READONLY: Id = Id(5);
+    pub const EP_EDITTEXT: Id = Id(1);
+    pub const ETS_DISABLED: Id = Id(4);
+    pub const ETS_NORMAL: Id = Id(1);
+    pub const ETS_READONLY: Id = Id(6);
+    pub const GBS_DISABLED: Id = Id(2);
+    pub const GBS_NORMAL: Id = Id(1);
+    pub const GLPS_CLOSED: Id = Id(1);
+    pub const GLPS_OPENED: Id = Id(2);
+    pub const HIS_HOT: Id = Id(2);
+    pub const HIS_NORMAL: Id = Id(1);
+    pub const HIS_PRESSED: Id = Id(3);
+    pub const HP_HEADERITEM: Id = Id(1);
+    pub const HP_HEADERSORTARROW: Id = Id(4);
+    pub const HSAS_SORTEDDOWN: Id = Id(2);
+    pub const HSAS_SORTEDUP: Id = Id(1);
+    pub const PBS_DEFAULTED: Id = Id(5);
+    pub const PBS_DISABLED: Id = Id(4);
+    pub const PBS_HOT: Id = Id(2);
+    pub const PBS_NORMAL: Id = Id(1);
+    pub const PBS_PRESSED: Id = Id(3);
+    pub const RBS_CHECKEDDISABLED: Id = Id(8);
+    pub const RBS_CHECKEDHOT: Id = Id(6);
+    pub const RBS_CHECKEDNORMAL: Id = Id(5);
+    pub const RBS_CHECKEDPRESSED: Id = Id(7);
+    pub const RBS_UNCHECKEDDISABLED: Id = Id(4);
+    pub const RBS_UNCHECKEDHOT: Id = Id(2);
+    pub const RBS_UNCHECKEDNORMAL: Id = Id(1);
+    pub const RBS_UNCHECKEDPRESSED: Id = Id(3);
+    pub const TVP_GLYPH: Id = Id(2);
+}
 /// The theme class names, as the families spell them at their call sites.
 ///
 /// Constants rather than bare literals so a typo is a compile error instead of a
@@ -172,14 +252,14 @@ pub mod class {
 pub mod part {
     /// `EDIT` - the text field's frame and fill. **Not**
     /// `EP_EDITBORDER_NOSCROLL`: see the module docs.
-    pub const EP_EDITTEXT: i32 = windows::Win32::UI::Controls::EP_EDITTEXT.0;
+    pub const EP_EDITTEXT: i32 = crate::theme::sdk::EP_EDITTEXT.0;
     /// `BUTTON` - a push button, including a check/radio in `Appearance::Button`.
-    pub const BP_PUSHBUTTON: i32 = windows::Win32::UI::Controls::BP_PUSHBUTTON.0;
+    pub const BP_PUSHBUTTON: i32 = crate::theme::sdk::BP_PUSHBUTTON.0;
 }
 
 /// The state ids that go with [`part`].
 pub mod state {
-    use windows::Win32::UI::Controls as sdk;
+    use crate::theme::sdk;
 
     /// `EP_EDITTEXT` - an editable field.
     pub const ETS_NORMAL: i32 = sdk::ETS_NORMAL.0;
@@ -299,6 +379,7 @@ impl ThemeClass {
     /// Built with `w!` rather than converted from [`ThemeClass::name`] at run
     /// time: a `HSTRING` per open would allocate, and these are compile-time
     /// constants in the binary's data segment.
+    #[cfg(windows)]
     const fn wide(self) -> PCWSTR {
         match self {
             Self::Button => w!("BUTTON"),
@@ -367,6 +448,7 @@ impl ThemeClass {
 /// says covers its rectangle - see the module docs. Dropping it there is not an
 /// optimisation detail: without it, a single `EDIT` frame would be re-rendered
 /// once per distinct field ground on the page, for pixels that cannot differ.
+#[cfg(windows)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct PartKey {
     class: usize,
@@ -385,6 +467,7 @@ struct PartKey {
 /// because the two must agree exactly: the bitmap is `size_px` device pixels and
 /// `dest` is the DIP rectangle those pixels land on 1:1. Letting a caller snap
 /// the rectangle itself is how a themed border ends up resampled and blurry.
+#[cfg(windows)]
 #[derive(Clone)]
 pub struct CachedPart {
     /// The rendered pixels, opaque, ready to blit.
@@ -429,6 +512,7 @@ pub struct ThemeCacheStats {
 /// Everything is interior-mutable (`RefCell`/`Cell`) because painting takes
 /// `&self` all the way down: a control paints through `&dyn ControlCanvas`, and
 /// widening that to `&mut` for a cache write would ripple through ten families.
+#[cfg(windows)]
 pub struct ThemeRenderer {
     /// One `HTHEME` per class, opened on first use. `None` means either "not
     /// asked for yet" or "asked for and refused"; [`ThemeRenderer::refused`]
@@ -443,6 +527,8 @@ pub struct ThemeRenderer {
     transparent: RefCell<HashMap<(usize, i32, i32), bool>>,
     /// The rendered parts.
     cache: RefCell<HashMap<PartKey, ID2D1Bitmap1>>,
+    /// The same parts as CPU pixels, for the portable raster canvas (`draw_part_pixels`).
+    pixels: RefCell<HashMap<PartKey, kubuno_desktop_gfx::Image>>,
     /// The DPI everything above was built at. Carried as renderer state rather
     /// than passed per call: the handles, the cached geometry and this number
     /// must agree, and three arguments that must agree are three chances to
@@ -454,12 +540,14 @@ pub struct ThemeRenderer {
     misses: Cell<u64>,
 }
 
+#[cfg(windows)]
 impl Default for ThemeRenderer {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(windows)]
 impl ThemeRenderer {
     /// Opens nothing yet - the first [`ThemeRenderer::draw_part`] for a class
     /// opens that class, and a page that mounts no `TreeView` never pays for
@@ -470,6 +558,7 @@ impl ThemeRenderer {
             refused: RefCell::new([false; CLASS_COUNT]),
             transparent: RefCell::new(HashMap::new()),
             cache: RefCell::new(HashMap::new()),
+            pixels: RefCell::new(HashMap::new()),
             dpi: Cell::new(96.0),
             active: Cell::new(read_theme_active()),
             hits: Cell::new(0),
@@ -516,6 +605,7 @@ impl ThemeRenderer {
         self.dpi.set(dpi);
         self.close_handles();
         self.cache.borrow_mut().clear();
+        self.pixels.borrow_mut().clear();
         self.transparent.borrow_mut().clear();
     }
 
@@ -530,6 +620,7 @@ impl ThemeRenderer {
         self.active.set(read_theme_active());
         self.close_handles();
         self.cache.borrow_mut().clear();
+        self.pixels.borrow_mut().clear();
         self.transparent.borrow_mut().clear();
     }
 
@@ -575,6 +666,45 @@ impl ThemeRenderer {
         rect_dip: Rect,
         background: Color,
     ) -> Option<CachedPart> {
+        let (theme, key, dest, _) = self.prepare(class, part, state, rect_dip, background)?;
+        if let Some(bitmap) = self.cache.borrow().get(&key) {
+            self.hits.set(self.hits.get() + 1);
+            return Some(CachedPart { bitmap: bitmap.clone(), dest, size_px: (key.width_px, key.height_px) });
+        }
+        let bgra = render_part_bgra(theme, part, state, key.width_px as i32, key.height_px as i32, bgra(background))?;
+        let bitmap = upload_part(ctx, &bgra, key.width_px, key.height_px, self.dpi.get())?;
+        self.misses.set(self.misses.get() + 1);
+        self.cache.borrow_mut().insert(key, bitmap.clone());
+        Some(CachedPart { bitmap, dest, size_px: (key.width_px, key.height_px) })
+    }
+
+    /// The same part as [`ThemeRenderer::draw_part`], as CPU pixels (premultiplied RGBA, opaque) for
+    /// the portable raster canvas, with the device pixel its top-left corner lands on in the
+    /// current (unscrolled) coordinates. `None` for the classic branch, as `draw_part`.
+    pub fn draw_part_pixels(
+        &self,
+        class: ThemeClass,
+        part: i32,
+        state: i32,
+        rect_dip: Rect,
+        background: Color,
+    ) -> Option<(kubuno_desktop_gfx::Image, (i32, i32))> {
+        let (theme, key, _, origin) = self.prepare(class, part, state, rect_dip, background)?;
+        if let Some(image) = self.pixels.borrow().get(&key) {
+            self.hits.set(self.hits.get() + 1);
+            return Some((image.clone(), origin));
+        }
+        let bgra = render_part_bgra(theme, part, state, key.width_px as i32, key.height_px as i32, bgra(background))?;
+        let rgba = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        let image = kubuno_desktop_gfx::Image::from_premultiplied_rgba(key.width_px, key.height_px, rgba)?;
+        self.misses.set(self.misses.get() + 1);
+        self.pixels.borrow_mut().insert(key, image.clone());
+        Some((image, origin))
+    }
+
+    /// The theme handle, cache key, snapped DIP destination and device top-left of a part, or
+    /// `None` for the classic branch.
+    fn prepare(&self, class: ThemeClass, part: i32, state: i32, rect_dip: Rect, background: Color) -> Option<(HTHEME, PartKey, Rect, (i32, i32))> {
         if !self.active.get() {
             return None;
         }
@@ -620,29 +750,7 @@ impl ThemeRenderer {
             right_px / scale,
             bottom_px / scale,
         );
-
-        if let Some(bitmap) = self.cache.borrow().get(&key) {
-            self.hits.set(self.hits.get() + 1);
-            return Some(CachedPart {
-                bitmap: bitmap.clone(),
-                dest,
-                size_px: (key.width_px, key.height_px),
-            });
-        }
-
-        let bitmap = render_part(
-            ctx,
-            theme,
-            part,
-            state,
-            width_px,
-            height_px,
-            dpi,
-            bgra(background),
-        )?;
-        self.misses.set(self.misses.get() + 1);
-        self.cache.borrow_mut().insert(key, bitmap.clone());
-        Some(CachedPart { bitmap, dest, size_px: (key.width_px, key.height_px) })
+        Some((theme, key, dest, (left_px as i32, top_px as i32)))
     }
 
     /// The handle for `class`, opening it on first use.
@@ -697,6 +805,7 @@ impl ThemeRenderer {
     }
 }
 
+#[cfg(windows)]
 impl Drop for ThemeRenderer {
     /// Theme handles are a per-process resource: leaking them keeps the
     /// msstyles file mapped for the life of the process, which is exactly the
@@ -712,6 +821,7 @@ impl Drop for ThemeRenderer {
 /// Not a limit of the technique - a guard. Every entry is a GPU bitmap held for
 /// the life of the window, so one accidental full-window part at 4 K would cost
 /// tens of megabytes for a single cache hit that never comes.
+#[cfg(windows)]
 const MAX_PART_PX: i32 = 2048;
 
 /// Setting this to anything makes the library behave as if visual styles were
@@ -726,6 +836,7 @@ const MAX_PART_PX: i32 = 2048;
 pub const CLASSIC_ENV: &str = "KUBUNO_CONTROLS_CLASSIC";
 
 /// `IsAppThemed() && IsThemeActive()` - see [`ThemeRenderer::is_theme_active`].
+#[cfg(windows)]
 fn read_theme_active() -> bool {
     if std::env::var_os(CLASSIC_ENV).is_some() {
         return false;
@@ -739,6 +850,7 @@ fn read_theme_active() -> bool {
 /// Alpha is forced opaque: a themed part is composited against a ground, and a
 /// translucent ground would let the window's own clear colour through - a
 /// different question from the one the caller asked.
+#[cfg(windows)]
 fn bgra(c: Color) -> u32 {
     let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
     0xFF00_0000 | (ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b)
@@ -758,6 +870,7 @@ fn bgra(c: Color) -> u32 {
 /// RAII because the failure paths are many and each of the three resources
 /// leaks independently: the DIB, the memory DC, and the object the DIB replaced
 /// in it.
+#[cfg(windows)]
 struct MemDib {
     dc: HDC,
     bitmap: HBITMAP,
@@ -768,6 +881,7 @@ struct MemDib {
     len: usize,
 }
 
+#[cfg(windows)]
 impl MemDib {
     fn new(width: i32, height: i32) -> Option<Self> {
         // `CreateCompatibleDC(None)` is compatible with the application's
@@ -824,6 +938,7 @@ impl MemDib {
     }
 }
 
+#[cfg(windows)]
 impl Drop for MemDib {
     fn drop(&mut self) {
         unsafe {
@@ -842,17 +957,8 @@ impl Drop for MemDib {
 /// The alpha handling is the point; see the module docs. In order: pre-fill with
 /// the opaque background, let the theme draw over it, flush GDI, force every
 /// alpha byte opaque, upload.
-#[allow(clippy::too_many_arguments)]
-fn render_part(
-    ctx: &ID2D1DeviceContext,
-    theme: HTHEME,
-    part: i32,
-    state: i32,
-    width_px: i32,
-    height_px: i32,
-    dpi: f32,
-    background: u32,
-) -> Option<ID2D1Bitmap1> {
+#[cfg(windows)]
+fn render_part_bgra(theme: HTHEME, part: i32, state: i32, width_px: i32, height_px: i32, background: u32) -> Option<Vec<u8>> {
     let mut dib = MemDib::new(width_px, height_px)?;
 
     // (1) Pre-fill. Whatever the part does not cover is already the colour that
@@ -880,7 +986,12 @@ fn render_part(
     for p in dib.pixels().iter_mut() {
         *p |= 0xFF00_0000;
     }
+    Some(dib.pixels().iter().flat_map(|p| p.to_le_bytes()).collect())
+}
 
+/// Uploads opaque BGRA part pixels (`render_part_bgra`) as a Direct2D bitmap at `dpi`.
+#[cfg(windows)]
+fn upload_part(ctx: &ID2D1DeviceContext, bgra: &[u8], width_px: u32, height_px: u32, dpi: f32) -> Option<ID2D1Bitmap1> {
     // (5) Upload. Premultiplied is the safe alpha mode to ask a device context
     // for, and with every alpha at 255 premultiplied and straight are the same
     // bytes - so nothing is being reinterpreted here, only labelled.
@@ -894,19 +1005,11 @@ fn render_part(
         bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
         colorContext: std::mem::ManuallyDrop::new(None),
     };
-    let size = D2D_SIZE_U { width: width_px as u32, height: height_px as u32 };
-    unsafe {
-        ctx.CreateBitmap(
-            size,
-            Some(dib.bits.cast::<core::ffi::c_void>()),
-            (width_px as u32) * 4,
-            &props,
-        )
-    }
-    .ok()
+    let size = D2D_SIZE_U { width: width_px, height: height_px };
+    unsafe { ctx.CreateBitmap(size, Some(bgra.as_ptr().cast::<core::ffi::c_void>()), width_px * 4, &props) }.ok()
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use windows::Win32::UI::Controls::{

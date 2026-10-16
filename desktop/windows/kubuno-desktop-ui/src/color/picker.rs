@@ -1973,6 +1973,25 @@ impl DerefMut for ColorPicker {
 // The screen eyedropper (Win32)
 // ═════════════════════════════════════════════════════════════════════════════
 
+/// Off Windows there is no screen to sample yet (the platform layer comes with milestone M4).
+#[cfg(not(windows))]
+mod eyedropper {
+    use super::Rgb;
+
+    pub fn button_down() -> bool {
+        false
+    }
+
+    pub fn escape_down() -> bool {
+        false
+    }
+
+    pub fn sample_under_cursor() -> Option<Rgb> {
+        None
+    }
+}
+
+#[cfg(windows)]
 mod eyedropper {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC, CLR_INVALID};

@@ -20,7 +20,7 @@ impl Hot {
     /// pops on hover of the maximise button - a wholly custom code would kill
     /// that affordance.
     pub const fn ht_code(self) -> u32 {
-        use windows::Win32::UI::WindowsAndMessaging::*;
+        use crate::host::ht::*;
         match self {
             Self::Min => HTMINBUTTON,
             Self::Max => HTMAXBUTTON,
@@ -60,7 +60,7 @@ pub(crate) fn take_window_state() -> (CaptionButtonState, CaptionButtonState, bo
 /// inside. The caller passes `None` while the window is maximised: a
 /// maximised window has no resize border.
 pub fn resize_edge(size: (f32, f32), x: f32, y: f32, border: Option<f32>) -> Option<u32> {
-    use windows::Win32::UI::WindowsAndMessaging::*;
+    use crate::host::ht::*;
     let border = border?;
     let left = x < border;
     let right = x > size.0 - border;
@@ -122,7 +122,7 @@ impl TitleBar {
 /// maximised), then the declared caption buttons, then the drag band minus
 /// its `no_drag` holes (`HTCAPTION`), and everything else is `HTCLIENT`.
 pub fn custom_hit_test(bar: &TitleBar, size: (f32, f32), x: f32, y: f32, border: Option<f32>) -> u32 {
-    use windows::Win32::UI::WindowsAndMessaging::{HTCAPTION, HTCLIENT};
+    use crate::host::ht::{HTCAPTION, HTCLIENT};
     if let Some(edge) = resize_edge(size, x, y, border) {
         return edge;
     }
@@ -138,7 +138,7 @@ pub fn custom_hit_test(bar: &TitleBar, size: (f32, f32), x: f32, y: f32, border:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::UI::WindowsAndMessaging::*;
+    use crate::host::ht::*;
 
     const SIZE: (f32, f32) = (800.0, 600.0);
 

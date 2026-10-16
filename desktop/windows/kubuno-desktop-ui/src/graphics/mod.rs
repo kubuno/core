@@ -40,8 +40,10 @@
 //! never replaced - which is also what lets an event's args carry one ([`GraphicsSlot`]).
 
 pub mod display;
+#[cfg(windows)]
 mod d2d;
 mod fallback;
+mod portable;
 pub mod image;
 pub mod owner_draw;
 pub mod paint;
@@ -56,7 +58,12 @@ use kubuno_desktop_gfx as gfx;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use kubuno_drive_desktop_app_controls::{Canvas, Rect, Renderer, TextFormats, Theme};
+use kubuno_drive_desktop_app_controls::{Canvas, Rect, TextFormats, Theme};
+#[cfg(windows)]
+use kubuno_drive_desktop_app_controls::Renderer;
+/// Off Windows there is no Direct2D renderer to lend: the type has no value.
+#[cfg(not(windows))]
+pub enum Renderer {}
 
 pub use display::{CanvasCall, ClipItem, ClipShape, DisplayList, Op, OpState, Shape};
 pub use image::Image;
@@ -78,6 +85,8 @@ pub struct GraphicsState(u32);
 enum Mode {
     /// Direct2D through the canvas' renderer.
     Direct,
+    /// Canvas v2 (the portable raster canvas, or a Direct2D canvas that lends no renderer).
+    Portable,
     /// The canvas primitives.
     Fallback,
     /// Nothing is drawn (a recorder, a null graphics).
@@ -96,6 +105,7 @@ pub struct Graphics<'a> {
     /// Something reached the canvas without going through the recording (see
     /// [`Graphics::raw_canvas`]): a recorded display list is then incomplete.
     unrecorded: Cell<bool>,
+    #[cfg(windows)]
     cache: RefCell<d2d::Cache>,
 }
 
@@ -103,8 +113,17 @@ impl<'a> Graphics<'a> {
     /// A `Graphics` over `canvas` (`Graphics.FromHdc`): Direct2D when the canvas lends its renderer,
     /// else its primitives.
     pub fn new(canvas: &'a dyn Canvas) -> Self {
+        #[cfg(windows)]
         let renderer = canvas.graphics_renderer();
-        let mode = if renderer.is_some() { Mode::Direct } else { Mode::Fallback };
+        #[cfg(not(windows))]
+        let renderer: Option<&Renderer> = None;
+        let mode = if renderer.is_some() {
+            Mode::Direct
+        } else if canvas.has_canvas_v2() {
+            Mode::Portable
+        } else {
+            Mode::Fallback
+        };
         Self::build(Some(canvas), renderer, mode)
     }
 
@@ -124,6 +143,7 @@ impl<'a> Graphics<'a> {
             next_id: Cell::new(1),
             recording: RefCell::new(None),
             unrecorded: Cell::new(false),
+            #[cfg(windows)]
             cache: RefCell::new(d2d::Cache::default()),
         }
     }
@@ -149,7 +169,7 @@ impl<'a> Graphics<'a> {
     /// Whether calls are drawn with Direct2D (the full API), rather than approximated with the
     /// canvas primitives or not drawn at all.
     pub fn has_device(&self) -> bool {
-        self.mode == Mode::Direct
+        matches!(self.mode, Mode::Direct | Mode::Portable)
     }
 
     /// Whether it draws anywhere.
@@ -196,9 +216,17 @@ impl<'a> Graphics<'a> {
     /// Draws `op` (in its own state) and records it.
     pub fn emit(&self, op: Op) {
         match self.mode {
+            #[cfg(windows)]
             Mode::Direct => {
                 if let (Some(renderer), Some(canvas)) = (self.renderer, self.canvas) {
                     d2d::execute(renderer, canvas, &self.cache, &op);
+                }
+            }
+            #[cfg(not(windows))]
+            Mode::Direct => {}
+            Mode::Portable => {
+                if let Some(canvas) = self.canvas {
+                    portable::execute(canvas, &op);
                 }
             }
             Mode::Fallback => {
@@ -575,7 +603,9 @@ impl<'a> Graphics<'a> {
 
     fn measure_raw(&self, text: &str, font: &Font, max_width: Option<f32>, format: &StringFormat) -> (f32, f32) {
         match (self.mode, self.renderer, self.canvas) {
+            #[cfg(windows)]
             (Mode::Direct, Some(renderer), Some(canvas)) => d2d::measure(renderer, canvas, text, font, max_width, format),
+            (Mode::Portable, _, Some(canvas)) => portable::measure(canvas, text, font, max_width, format),
             (_, _, Some(canvas)) if font.is_plain_role() && !text.contains('\n') && max_width.is_none() => {
                 let f = role_format(canvas.formats(), font.role);
                 (canvas.measure(text, f), font.height())
@@ -609,7 +639,14 @@ impl<'a> Graphics<'a> {
     /// The size of `image` in DIP, once decoded for this surface (`None` without a device, or for a
     /// file that cannot be read).
     pub fn image_size(&self, image: &Image) -> Option<SizeF> {
-        image.size(self.renderer?)
+        match self.renderer {
+            #[cfg(windows)]
+            Some(renderer) => image.size(renderer),
+            #[cfg(not(windows))]
+            Some(never) => match *never {},
+            None if self.mode == Mode::Portable => image.size_portable(),
+            None => None,
+        }
     }
 
     /// Draws the Kubuno vector icon `name` (the icon set every control uses: `"folder"`,
@@ -628,6 +665,37 @@ impl<'a> Graphics<'a> {
 
     fn canvas_call(&self, call: CanvasCall) {
         self.emit(Op::Canvas(call));
+    }
+}
+
+/// Executes a raw canvas primitive recorded through the `Graphics`' own `Canvas` implementation
+/// (any executor: the call is the canvas' own, in the surface's state).
+pub(crate) fn run_canvas_call(c: &dyn Canvas, call: &CanvasCall) {
+    match call {
+        CanvasCall::FillRounded(r, rad, col) => c.fill_rounded(r, *rad, &col.to_d2d()),
+        CanvasCall::FillTopRounded(r, rad, col) => c.fill_top_rounded(r, *rad, &col.to_d2d()),
+        CanvasCall::FillTriangle(a, b, cc, col) => c.fill_triangle(*a, *b, *cc, &col.to_d2d()),
+        CanvasCall::StrokeArc(centre, radius, start, sweep, width, col) => c.stroke_arc(*centre, *radius, *start, *sweep, *width, &col.to_d2d()),
+        CanvasCall::StrokeRounded(r, rad, col) => c.stroke_rounded(r, *rad, &col.to_d2d()),
+        CanvasCall::StrokeRoundedW(r, rad, col, w) => c.stroke_rounded_w(r, *rad, &col.to_d2d(), *w),
+        CanvasCall::Text(t, r, f, col, centered) => c.text(t, r, f, &col.to_d2d(), *centered),
+        CanvasCall::TextAligned(t, r, f, col, a) => c.text_aligned(t, r, f, &col.to_d2d(), *a),
+        CanvasCall::TextEllipsis(t, r, f, col) => c.text_ellipsis(t, r, f, &col.to_d2d()),
+        CanvasCall::TextEllipsisCenter(t, r, f, col) => c.text_ellipsis_center(t, r, f, &col.to_d2d()),
+        CanvasCall::Image(b, r, size, alpha) => c.image_alpha(b, r, *size, *alpha),
+        CanvasCall::VectorIcon(n, r, size, col) => c.vector_icon(n, r, *size, &col.to_d2d()),
+        CanvasCall::VectorIconLayered(n, r, size, fg, acc) => c.vector_icon_layered(n, r, *size, &fg.to_d2d(), &acc.to_d2d()),
+        CanvasCall::CardShadow(r, rad) => c.draw_card_shadow(r, *rad),
+        CanvasCall::Shadow(r, rad, layers, colour) => c.draw_shadow(r, *rad, layers, *colour),
+        CanvasCall::EraseRounded(r, rad) => c.erase_rounded(r, *rad),
+        CanvasCall::PushClip(r) => c.push_clip(r),
+        CanvasCall::PushClipRounded(r, rad) => c.push_clip_rounded(r, *rad),
+        CanvasCall::PopClipRounded => c.pop_clip_rounded(),
+        CanvasCall::PopClip => c.pop_clip(),
+        CanvasCall::PushOffset(dx, dy) => c.push_offset(*dx, *dy),
+        CanvasCall::PopOffset => c.pop_offset(),
+        CanvasCall::PushBg(col) => c.push_bg(col.to_d2d()),
+        CanvasCall::PopBg => c.pop_bg(),
     }
 }
 
@@ -864,6 +932,21 @@ impl Canvas for Graphics<'_> {
         }
     }
 
+    fn measure_text_layout(&self, layout: &kubuno_desktop_gfx::TextLayout) -> (f32, f32, f32) {
+        match self.canvas {
+            Some(c) => c.measure_text_layout(layout),
+            None => {
+                let w = self.measure(&layout.text, &layout.format);
+                (w, w, layout.format.size * 1.33)
+            }
+        }
+    }
+
+    fn has_canvas_v2(&self) -> bool {
+        self.canvas.is_some_and(|c| c.has_canvas_v2())
+    }
+
+    #[cfg(windows)]
     fn graphics_renderer(&self) -> Option<&Renderer> {
         self.unrecorded.set(true);
         self.renderer

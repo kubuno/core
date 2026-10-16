@@ -40,8 +40,12 @@
 //! forces the host path for every radius (what Windows 10 gets, reproduced on Windows 11), and
 //! `KUBUNO_CORNER_RADIUS=<dip>` overrides the radius of every top-level window of the process.
 
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, RECT};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(not(windows))]
+use crate::host::ht::*;
 
 /// The room around a host-rounded window's frame for its shadow, in DIP - the width of Windows'
 /// own resize border (`SM_CXSIZEFRAME + SM_CXPADDEDBORDER`, 8 DIP), which takes the clicks there
@@ -236,6 +240,14 @@ pub fn shape_hit(size: (f32, f32), radius: f32, x: f32, y: f32, border: Option<f
 /// The Windows build number (`RtlGetVersion`, which no compatibility manifest lies to), 0 when it
 /// cannot be read.
 pub fn windows_build() -> u32 {
+    #[cfg(not(windows))]
+    return 0;
+    #[cfg(windows)]
+    windows_build_read()
+}
+
+#[cfg(windows)]
+fn windows_build_read() -> u32 {
     use std::sync::OnceLock;
     static BUILD: OnceLock<u32> = OnceLock::new();
     *BUILD.get_or_init(|| {
@@ -291,6 +303,7 @@ pub fn radius_override() -> Option<f32> {
 
 /// Windows squares the window's corners now: maximised, snapped (`IsWindowArranged`, or its rect
 /// away from its restore rect), or covering its whole monitor (full screen).
+#[cfg(windows)]
 pub fn squared(hwnd: HWND) -> bool {
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     // SAFETY: read-only queries on a live window of this thread, with correctly sized structures.
@@ -320,6 +333,7 @@ pub fn squared(hwnd: HWND) -> bool {
 
 /// The window is snapped (Aero Snap, a snap layout): `IsWindowArranged` where it exists; before,
 /// a normal window whose rectangle is not its restore rectangle.
+#[cfg(windows)]
 fn arranged(hwnd: HWND, rc: RECT, work: RECT, monitor: RECT) -> bool {
     use std::sync::OnceLock;
     type IsArranged = extern "system" fn(HWND) -> i32;
@@ -353,6 +367,7 @@ fn arranged(hwnd: HWND, rc: RECT, work: RECT, monitor: RECT) -> bool {
 
 /// Turns DWM's frame off for a host-rounded window (no square shadow or border behind its curve)
 /// or back on. Before the window shows.
+#[cfg(windows)]
 pub fn set_dwm_frame(hwnd: HWND, on: bool) {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMNCRP_USEWINDOWSTYLE, DWMWA_NCRENDERING_POLICY};
     let policy = if on { DWMNCRP_USEWINDOWSTYLE } else { DWMNCRP_DISABLED };
@@ -369,6 +384,7 @@ pub fn set_dwm_frame(hwnd: HWND, on: bool) {
 /// region at all: a window without DWM's frame (`set_dwm_frame`) that has no region of its own
 /// is given one by the system - the classic theme's, with rounded top corners (measured: a
 /// snapped window showed them).
+#[cfg(windows)]
 pub fn set_hit_region(hwnd: HWND, w: i32, h: i32, margin: i32, radius: i32, band: i32) {
     use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
     // SAFETY: the region is created here and handed over to the window (`SetWindowRgn` owns it on

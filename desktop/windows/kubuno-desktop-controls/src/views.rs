@@ -123,7 +123,7 @@ use crate::{Canvas, Rect};
 /// once and then looks merely "a bit off" forever - and, worse here, an id that
 /// names nothing still *draws* something (see the module docs).
 mod part {
-    use windows::Win32::UI::Controls as sdk;
+    use crate::theme::sdk;
 
     /// `HEADER` - one column button of the Details header band. It paints the
     /// `#FFFFFF` face **and** the `#E5E5E5` rule down its own right edge, which
@@ -2269,324 +2269,330 @@ mod tests {
         assert_eq!(ListView::new().type_name(), "ListView");
     }
 
-    // ── The themed parts, pinned to the pixels they were chosen by ──────
-    //
-    // Every triple this family adopted was picked by rendering it and sampling
-    // it against `C:\kubuno-build\winforms-ref\shots\08-views.png`, never by
-    // reading its name - `HP_HEADERITEMLEFT` and `TVP_HOTGLYPH` both sound
-    // exactly right and are both undefined. These tests pin the result, so a
-    // Windows update that moves a part is a failing test rather than a slow
-    // drift, and they are the reason no colour above is written down.
-    //
-    // They render through GDI and stop short of the Direct2D upload, so they
-    // need no device, no window and no swap chain. On a machine with visual
-    // styles off there is no themed pixel to assert and every one of them is a
-    // documented skip - the classic branch is the whole rendering there.
+    // UxTheme pixels through GDI: Windows only.
+    #[cfg(windows)]
+    mod themed {
+        use super::*;
 
-    use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
-        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-    };
-    use windows::Win32::UI::Controls::{
-        CloseThemeData, DrawThemeBackground, IsAppThemed, IsThemeActive, IsThemePartDefined,
-    };
-    use windows::Win32::UI::HiDpi::OpenThemeDataForDpi;
+        // ── The themed parts, pinned to the pixels they were chosen by ──────
+        //
+        // Every triple this family adopted was picked by rendering it and sampling
+        // it against `C:\kubuno-build\winforms-ref\shots\08-views.png`, never by
+        // reading its name - `HP_HEADERITEMLEFT` and `TVP_HOTGLYPH` both sound
+        // exactly right and are both undefined. These tests pin the result, so a
+        // Windows update that moves a part is a failing test rather than a slow
+        // drift, and they are the reason no colour above is written down.
+        //
+        // They render through GDI and stop short of the Direct2D upload, so they
+        // need no device, no window and no swap chain. On a machine with visual
+        // styles off there is no themed pixel to assert and every one of them is a
+        // documented skip - the classic branch is the whole rendering there.
 
-    /// One rendered part as `w * h` BGRA words, or `None` when visual styles are
-    /// unavailable - which is a **skip**, not a failure.
-    ///
-    /// The pre-fill is `COLOR_BTNFACE` (`#F0F0F0`), the ground the reference
-    /// sheet has behind both of these controls, so a sampled pixel compares with
-    /// the sheet directly - and a TrueSize part that does not cover its
-    /// rectangle leaves it visible, which is how the glyph's sizing is measured.
-    fn sample(class: PCWSTR, part: i32, state: i32, w: i32, h: i32) -> Option<Vec<u32>> {
-        if !unsafe { IsThemeActive().as_bool() && IsAppThemed().as_bool() } {
-            return None;
-        }
-        let theme = unsafe { OpenThemeDataForDpi(None, class, 96) };
-        if theme.is_invalid() {
-            return None;
-        }
-        let out = unsafe {
-            let dc = CreateCompatibleDC(None);
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w,
-                    // Negative: top-down, so row 0 is the top one.
-                    biHeight: -h,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Gdi::{
+            CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+            BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        };
+        use windows::Win32::UI::Controls::{
+            CloseThemeData, DrawThemeBackground, IsAppThemed, IsThemeActive, IsThemePartDefined,
+        };
+        use windows::Win32::UI::HiDpi::OpenThemeDataForDpi;
+
+        /// One rendered part as `w * h` BGRA words, or `None` when visual styles are
+        /// unavailable - which is a **skip**, not a failure.
+        ///
+        /// The pre-fill is `COLOR_BTNFACE` (`#F0F0F0`), the ground the reference
+        /// sheet has behind both of these controls, so a sampled pixel compares with
+        /// the sheet directly - and a TrueSize part that does not cover its
+        /// rectangle leaves it visible, which is how the glyph's sizing is measured.
+        fn sample(class: PCWSTR, part: i32, state: i32, w: i32, h: i32) -> Option<Vec<u32>> {
+            if !unsafe { IsThemeActive().as_bool() && IsAppThemed().as_bool() } {
+                return None;
+            }
+            let theme = unsafe { OpenThemeDataForDpi(None, class, 96) };
+            if theme.is_invalid() {
+                return None;
+            }
+            let out = unsafe {
+                let dc = CreateCompatibleDC(None);
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w,
+                        // Negative: top-down, so row 0 is the top one.
+                        biHeight: -h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-                ..Default::default()
+                };
+                let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+                let bmp = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+                    .ok()
+                    .filter(|b| !b.is_invalid() && !bits.is_null());
+                let out = bmp.map(|bmp| {
+                    let prev = SelectObject(dc, bmp.into());
+                    let px = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
+                    px.fill(0xFFF0_F0F0);
+                    let r = RECT { left: 0, top: 0, right: w, bottom: h };
+                    let drawn = DrawThemeBackground(theme, dc, part, state, &r, None).is_ok();
+                    // GDI batches per thread: without this the bits can be read
+                    // before the theme has drawn them, intermittently.
+                    let _ = GdiFlush();
+                    let out = drawn.then(|| px.to_vec());
+                    SelectObject(dc, prev);
+                    let _ = DeleteObject(bmp.into());
+                    out
+                });
+                let _ = DeleteDC(dc);
+                out.flatten()
             };
-            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            let bmp = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
-                .ok()
-                .filter(|b| !b.is_invalid() && !bits.is_null());
-            let out = bmp.map(|bmp| {
-                let prev = SelectObject(dc, bmp.into());
-                let px = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
-                px.fill(0xFFF0_F0F0);
-                let r = RECT { left: 0, top: 0, right: w, bottom: h };
-                let drawn = DrawThemeBackground(theme, dc, part, state, &r, None).is_ok();
-                // GDI batches per thread: without this the bits can be read
-                // before the theme has drawn them, intermittently.
-                let _ = GdiFlush();
-                let out = drawn.then(|| px.to_vec());
-                SelectObject(dc, prev);
-                let _ = DeleteObject(bmp.into());
-                out
-            });
-            let _ = DeleteDC(dc);
-            out.flatten()
-        };
-        let _ = unsafe { CloseThemeData(theme) };
-        out
-    }
-
-    /// `#RRGGBB` for a BGRA word, so a failure prints the colour a human can
-    /// hold against the reference sheet rather than a decimal.
-    fn hex(px: u32) -> String {
-        format!("#{:02X}{:02X}{:02X}", (px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF)
-    }
-
-    /// Whether a part exists in the current theme at all - the question that
-    /// `DrawThemeBackground`'s return value does **not** answer.
-    fn defined(class: PCWSTR, part: i32) -> Option<bool> {
-        if !unsafe { IsThemeActive().as_bool() && IsAppThemed().as_bool() } {
-            return None;
+            let _ = unsafe { CloseThemeData(theme) };
+            out
         }
-        let theme = unsafe { OpenThemeDataForDpi(None, class, 96) };
-        if theme.is_invalid() {
-            return None;
+
+        /// `#RRGGBB` for a BGRA word, so a failure prints the colour a human can
+        /// hold against the reference sheet rather than a decimal.
+        fn hex(px: u32) -> String {
+            format!("#{:02X}{:02X}{:02X}", (px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF)
         }
-        let d = unsafe { IsThemePartDefined(theme, part, 0) }.as_bool();
-        let _ = unsafe { CloseThemeData(theme) };
-        Some(d)
-    }
 
-    /// The finding that closes the header gap: the sheet's Details header is a
-    /// `#FFFFFF` face with an `#E5E5E5` rule, and neither is a `SystemColors`
-    /// entry. `HP_HEADERITEM` produces both, and produces the rule on its own
-    /// **right edge** - which is why the port draws no separator itself.
-    #[test]
-    fn the_header_item_is_the_reference_face_and_rule() {
-        let (w, h) = (20usize, 39usize);
-        let Some(px) =
-            sample(w!("HEADER"), part::HP_HEADERITEM, part::HIS_NORMAL, w as i32, h as i32)
-        else {
-            eprintln!("[views] visual styles unavailable - themed header not asserted");
-            return;
-        };
-        let mid = h / 2;
-        assert_eq!(hex(px[mid * w]), "#FFFFFF", "the header face");
-        assert_eq!(hex(px[mid * w + w / 2]), "#FFFFFF", "the face, mid-item");
-        assert_eq!(hex(px[mid * w + w - 1]), "#E5E5E5", "the rule, on the item's last column");
-        // The rule runs the item's whole height and there is no bottom edge: the
-        // sheet shows no line under the header band, only the rows' own grid.
-        assert_eq!(hex(px[w - 1]), "#E5E5E5", "the rule reaches the top");
-        assert_eq!(hex(px[(h - 1) * w + w - 1]), "#E5E5E5", "and the bottom");
-        assert_eq!(hex(px[(h - 1) * w + w / 2]), "#FFFFFF", "no bottom rule under the band");
-    }
-
-    /// The two states nothing can reach honestly yet are still measured, so the
-    /// day a `ColumnHeader` carries a hover flag the colours are already known -
-    /// and so `HIS_NORMAL` is demonstrably a state and not a constant.
-    #[test]
-    fn a_hot_or_pressed_header_item_has_its_own_face() {
-        let (w, h) = (20usize, 39usize);
-        let (Some(hot), Some(pressed)) = (
-            sample(w!("HEADER"), part::HP_HEADERITEM, part::HIS_HOT, w as i32, h as i32),
-            sample(w!("HEADER"), part::HP_HEADERITEM, part::HIS_PRESSED, w as i32, h as i32),
-        ) else {
-            eprintln!("[views] visual styles unavailable - header states not asserted");
-            return;
-        };
-        let mid = h / 2 * w + w / 2;
-        assert_eq!(hex(hot[mid]), "#D9EBF9", "HIS_HOT");
-        assert_eq!(hex(pressed[mid]), "#BCDCF4", "HIS_PRESSED");
-    }
-
-    /// The sort arrow really points the way its state names, and really is
-    /// TrueSize - it centres a small triangle in a big box rather than
-    /// stretching, which is why [`SORT_ARROW_BOX`] only has to be big enough.
-    #[test]
-    fn the_sort_arrow_points_the_way_its_state_says() {
-        let (w, h) = (26usize, 12usize);
-        let (Some(up), Some(down)) = (
-            sample(w!("HEADER"), part::HP_HEADERSORTARROW, part::HSAS_SORTEDUP, w as i32, h as i32),
-            sample(
-                w!("HEADER"),
-                part::HP_HEADERSORTARROW,
-                part::HSAS_SORTEDDOWN,
-                w as i32,
-                h as i32,
-            ),
-        ) else {
-            eprintln!("[views] visual styles unavailable - sort arrow not asserted");
-            return;
-        };
-        // Untouched pixels keep the pre-fill, so counting them measures the ink.
-        let ink =
-            |px: &[u32], row: usize| (0..w).filter(|&x| px[row * w + x] != 0xFFF0_F0F0).count();
-        // The rows the triangle actually occupies, found rather than assumed -
-        // the part centres itself, so where it lands depends on the box.
-        let span = |px: &[u32]| {
-            let rows: Vec<usize> = (0..h).filter(|&y| ink(px, y) > 0).collect();
-            (*rows.first().unwrap(), *rows.last().unwrap())
-        };
-        let (up_top, up_bottom) = span(&up);
-        let (down_top, down_bottom) = span(&down);
-        // The triangle is centred in the box, not stretched over it: the outer
-        // rows are pre-fill on both.
-        assert_eq!(ink(&up, 0), 0, "TrueSize: the top row is untouched");
-        assert_eq!(ink(&up, h - 1), 0, "TrueSize: the bottom row is untouched");
-        assert!(up_bottom - up_top < h / 2, "TrueSize: it uses a fraction of the box");
-        // Up widens downwards; down narrows downwards. That is the whole
-        // difference between the two states, and it is a shape, not a colour.
-        assert!(
-            ink(&up, up_top) < ink(&up, up_bottom),
-            "HSAS_SORTEDUP widens towards the bottom"
-        );
-        assert!(
-            ink(&down, down_top) > ink(&down, down_bottom),
-            "HSAS_SORTEDDOWN narrows towards the bottom"
-        );
-    }
-
-    /// The third gap this family could not close: the sheet's expand glyph is a
-    /// `#919191` outline with `#BABBBC` corners, a pale vertical gradient and a
-    /// `#4B63A7` sign. Five colours, no `SystemColors` entry among them.
-    ///
-    /// `GLPS_CLOSED` is the plus and `GLPS_OPENED` the minus - asserted as the
-    /// vertical bar's presence, which is a shape rather than a shade and so
-    /// survives a theme that repaints the glyph.
-    #[test]
-    fn the_tree_glyph_is_the_reference_glyph() {
-        let n = 9usize;
-        let (Some(closed), Some(opened)) = (
-            sample(w!("TREEVIEW"), part::TVP_GLYPH, part::GLPS_CLOSED, n as i32, n as i32),
-            sample(w!("TREEVIEW"), part::TVP_GLYPH, part::GLPS_OPENED, n as i32, n as i32),
-        ) else {
-            eprintln!("[views] visual styles unavailable - themed glyph not asserted");
-            return;
-        };
-        let mid = n / 2;
-        assert_eq!(hex(closed[mid * n]), "#919191", "the glyph's outline");
-        assert_eq!(hex(closed[0]), "#BABBBC", "its softened corner");
-        assert_eq!(hex(closed[mid * n + mid]), "#4B63A7", "the sign");
-        assert_eq!(hex(opened[mid * n]), "#919191", "the outline is state-invariant");
-        assert_eq!(hex(opened[mid * n + mid]), "#4B63A7", "so is the sign's colour");
-        // The horizontal bar is in both; only the closed glyph has the vertical
-        // one that turns a minus into a plus. Two rows above the middle is inside
-        // that bar and inside the plain gradient on the opened glyph, so the two
-        // differing there IS the plus - asserted as a shape rather than a shade,
-        // since the bar's own ink (`#294272`) is the sign blended into the
-        // gradient and would move with it.
-        assert_ne!(
-            hex(closed[2 * n + mid]),
-            hex(opened[2 * n + mid]),
-            "GLPS_CLOSED has the vertical bar GLPS_OPENED lacks"
-        );
-        assert_eq!(
-            hex(opened[2 * n + mid]),
-            hex(opened[2 * n + mid - 2]),
-            "GLPS_OPENED is plain gradient there"
-        );
-    }
-
-    /// `TVP_GLYPH` is TrueSize, and its natural side at 96 DPI is exactly
-    /// [`GLYPH_BOX`] - which is why adopting the theme moved no geometry: given
-    /// a larger box it centres its 9×9 and leaves the rest as it found it.
-    #[test]
-    fn the_tree_glyph_draws_its_own_size() {
-        let n = 16usize;
-        let Some(px) = sample(w!("TREEVIEW"), part::TVP_GLYPH, part::GLPS_OPENED, n as i32, n as i32)
-        else {
-            eprintln!("[views] visual styles unavailable - glyph sizing not asserted");
-            return;
-        };
-        assert_eq!(px[0], 0xFFF0_F0F0, "a 16 px box keeps its pre-filled corner");
-        let drawn: Vec<usize> =
-            (0..n).filter(|&x| px[(n / 2) * n + x] != 0xFFF0_F0F0).collect();
-        let side = drawn.last().unwrap() - drawn.first().unwrap() + 1;
-        assert_eq!(side, GLYPH_BOX as usize, "the natural side is GLYPH_BOX");
-    }
-
-    /// The port's own frame, the same `EP_EDITTEXT` line a `TextBox` is framed
-    /// with - one flat `#ABADB3` pixel, which is what the sheet shows round both
-    /// views and which no `GetSysColor` index carries.
-    #[test]
-    fn the_view_frame_is_the_reference_border() {
-        let (w, h) = (40usize, 30usize);
-        let (Some(normal), Some(disabled)) = (
-            sample(w!("EDIT"), EP_EDITTEXT, ETS_NORMAL, w as i32, h as i32),
-            sample(w!("EDIT"), EP_EDITTEXT, ETS_DISABLED, w as i32, h as i32),
-        ) else {
-            eprintln!("[views] visual styles unavailable - themed frame not asserted");
-            return;
-        };
-        let mid = h / 2;
-        assert_eq!(hex(normal[mid * w]), "#ABADB3", "the frame");
-        assert_eq!(hex(disabled[mid * w]), "#ABADB3", "the frame is state-invariant");
-        // The FILL is not, which is exactly why `paint_border` puts the pad ring
-        // back in the control's own ground instead of trusting the part's.
-        assert_ne!(normal[mid * w + 1], disabled[mid * w + 1], "the fill is not");
-    }
-
-    /// The measurement that kept the selection bands on `SystemColors`.
-    ///
-    /// `LVP_LISTITEM` and `TVP_TREEITEM` are the parts this family was expected
-    /// to adopt and they are **not in this theme at all** - nor is
-    /// `TVP_HOTGLYPH`, nor `HP_HEADERITEMLEFT`/`RIGHT`. If a future Windows
-    /// defines any of them this test fails, which is the point: the decision is
-    /// then revisited against the sheet rather than left to rot.
-    ///
-    /// It also pins the trap itself - drawing an undefined part **succeeds** and
-    /// paints a white box in a `#828790` frame - because that is the reason the
-    /// check cannot be "did `draw_theme_part` return true".
-    #[test]
-    fn the_item_parts_are_not_in_this_theme() {
-        use windows::Win32::UI::Controls as sdk;
-        let Some(_) = defined(w!("TREEVIEW"), part::TVP_GLYPH) else {
-            eprintln!("[views] visual styles unavailable - part table not asserted");
-            return;
-        };
-        // The adopted ones exist…
-        assert_eq!(defined(w!("TREEVIEW"), part::TVP_GLYPH), Some(true), "TVP_GLYPH");
-        assert_eq!(defined(w!("HEADER"), part::HP_HEADERITEM), Some(true), "HP_HEADERITEM");
-        assert_eq!(defined(w!("HEADER"), part::HP_HEADERSORTARROW), Some(true), "HP_HEADERSORTARROW");
-        assert_eq!(defined(w!("EDIT"), EP_EDITTEXT), Some(true), "EP_EDITTEXT");
-        // …and every part whose name sounds right does not.
-        for (label, class, id) in [
-            ("LVP_LISTITEM", w!("LISTVIEW"), sdk::LVP_LISTITEM.0),
-            ("TVP_TREEITEM", w!("TREEVIEW"), sdk::TVP_TREEITEM.0),
-            ("TVP_HOTGLYPH", w!("TREEVIEW"), sdk::TVP_HOTGLYPH.0),
-            ("HP_HEADERITEMLEFT", w!("HEADER"), sdk::HP_HEADERITEMLEFT.0),
-            ("HP_HEADERITEMRIGHT", w!("HEADER"), sdk::HP_HEADERITEMRIGHT.0),
-        ] {
-            assert_eq!(defined(class, id), Some(false), "{label} is defined after all - re-measure");
+        /// Whether a part exists in the current theme at all - the question that
+        /// `DrawThemeBackground`'s return value does **not** answer.
+        fn defined(class: PCWSTR, part: i32) -> Option<bool> {
+            if !unsafe { IsThemeActive().as_bool() && IsAppThemed().as_bool() } {
+                return None;
+            }
+            let theme = unsafe { OpenThemeDataForDpi(None, class, 96) };
+            if theme.is_invalid() {
+                return None;
+            }
+            let d = unsafe { IsThemePartDefined(theme, part, 0) }.as_bool();
+            let _ = unsafe { CloseThemeData(theme) };
+            Some(d)
         }
-        // The trap: it draws anyway, and it draws the wrong thing.
-        let (w, h) = (40usize, 21usize);
-        let Some(px) = sample(w!("LISTVIEW"), sdk::LVP_LISTITEM.0, sdk::LISS_SELECTEDNOTFOCUS.0, w as i32, h as i32)
-        else {
-            panic!("an undefined part still draws - that is the whole finding");
-        };
-        assert_eq!(hex(px[0]), "#828790", "the fallback's frame, not a selection");
-        assert_eq!(hex(px[(h / 2) * w + w / 2]), "#FFFFFF", "the fallback's white box");
-        // And what the sheet actually shows there is a system colour, exactly.
-        let colors = fake_colors();
-        assert_eq!(
-            selection_paint(&colors, false, false).map(|(b, _)| b.r),
-            Some(colors.control.r),
-            "the unfocused band is Control - #F0F0F0 on the sheet"
-        );
+
+        /// The finding that closes the header gap: the sheet's Details header is a
+        /// `#FFFFFF` face with an `#E5E5E5` rule, and neither is a `SystemColors`
+        /// entry. `HP_HEADERITEM` produces both, and produces the rule on its own
+        /// **right edge** - which is why the port draws no separator itself.
+        #[test]
+        fn the_header_item_is_the_reference_face_and_rule() {
+            let (w, h) = (20usize, 39usize);
+            let Some(px) =
+                sample(w!("HEADER"), part::HP_HEADERITEM, part::HIS_NORMAL, w as i32, h as i32)
+            else {
+                eprintln!("[views] visual styles unavailable - themed header not asserted");
+                return;
+            };
+            let mid = h / 2;
+            assert_eq!(hex(px[mid * w]), "#FFFFFF", "the header face");
+            assert_eq!(hex(px[mid * w + w / 2]), "#FFFFFF", "the face, mid-item");
+            assert_eq!(hex(px[mid * w + w - 1]), "#E5E5E5", "the rule, on the item's last column");
+            // The rule runs the item's whole height and there is no bottom edge: the
+            // sheet shows no line under the header band, only the rows' own grid.
+            assert_eq!(hex(px[w - 1]), "#E5E5E5", "the rule reaches the top");
+            assert_eq!(hex(px[(h - 1) * w + w - 1]), "#E5E5E5", "and the bottom");
+            assert_eq!(hex(px[(h - 1) * w + w / 2]), "#FFFFFF", "no bottom rule under the band");
+        }
+
+        /// The two states nothing can reach honestly yet are still measured, so the
+        /// day a `ColumnHeader` carries a hover flag the colours are already known -
+        /// and so `HIS_NORMAL` is demonstrably a state and not a constant.
+        #[test]
+        fn a_hot_or_pressed_header_item_has_its_own_face() {
+            let (w, h) = (20usize, 39usize);
+            let (Some(hot), Some(pressed)) = (
+                sample(w!("HEADER"), part::HP_HEADERITEM, part::HIS_HOT, w as i32, h as i32),
+                sample(w!("HEADER"), part::HP_HEADERITEM, part::HIS_PRESSED, w as i32, h as i32),
+            ) else {
+                eprintln!("[views] visual styles unavailable - header states not asserted");
+                return;
+            };
+            let mid = h / 2 * w + w / 2;
+            assert_eq!(hex(hot[mid]), "#D9EBF9", "HIS_HOT");
+            assert_eq!(hex(pressed[mid]), "#BCDCF4", "HIS_PRESSED");
+        }
+
+        /// The sort arrow really points the way its state names, and really is
+        /// TrueSize - it centres a small triangle in a big box rather than
+        /// stretching, which is why [`SORT_ARROW_BOX`] only has to be big enough.
+        #[test]
+        fn the_sort_arrow_points_the_way_its_state_says() {
+            let (w, h) = (26usize, 12usize);
+            let (Some(up), Some(down)) = (
+                sample(w!("HEADER"), part::HP_HEADERSORTARROW, part::HSAS_SORTEDUP, w as i32, h as i32),
+                sample(
+                    w!("HEADER"),
+                    part::HP_HEADERSORTARROW,
+                    part::HSAS_SORTEDDOWN,
+                    w as i32,
+                    h as i32,
+                ),
+            ) else {
+                eprintln!("[views] visual styles unavailable - sort arrow not asserted");
+                return;
+            };
+            // Untouched pixels keep the pre-fill, so counting them measures the ink.
+            let ink =
+                |px: &[u32], row: usize| (0..w).filter(|&x| px[row * w + x] != 0xFFF0_F0F0).count();
+            // The rows the triangle actually occupies, found rather than assumed -
+            // the part centres itself, so where it lands depends on the box.
+            let span = |px: &[u32]| {
+                let rows: Vec<usize> = (0..h).filter(|&y| ink(px, y) > 0).collect();
+                (*rows.first().unwrap(), *rows.last().unwrap())
+            };
+            let (up_top, up_bottom) = span(&up);
+            let (down_top, down_bottom) = span(&down);
+            // The triangle is centred in the box, not stretched over it: the outer
+            // rows are pre-fill on both.
+            assert_eq!(ink(&up, 0), 0, "TrueSize: the top row is untouched");
+            assert_eq!(ink(&up, h - 1), 0, "TrueSize: the bottom row is untouched");
+            assert!(up_bottom - up_top < h / 2, "TrueSize: it uses a fraction of the box");
+            // Up widens downwards; down narrows downwards. That is the whole
+            // difference between the two states, and it is a shape, not a colour.
+            assert!(
+                ink(&up, up_top) < ink(&up, up_bottom),
+                "HSAS_SORTEDUP widens towards the bottom"
+            );
+            assert!(
+                ink(&down, down_top) > ink(&down, down_bottom),
+                "HSAS_SORTEDDOWN narrows towards the bottom"
+            );
+        }
+
+        /// The third gap this family could not close: the sheet's expand glyph is a
+        /// `#919191` outline with `#BABBBC` corners, a pale vertical gradient and a
+        /// `#4B63A7` sign. Five colours, no `SystemColors` entry among them.
+        ///
+        /// `GLPS_CLOSED` is the plus and `GLPS_OPENED` the minus - asserted as the
+        /// vertical bar's presence, which is a shape rather than a shade and so
+        /// survives a theme that repaints the glyph.
+        #[test]
+        fn the_tree_glyph_is_the_reference_glyph() {
+            let n = 9usize;
+            let (Some(closed), Some(opened)) = (
+                sample(w!("TREEVIEW"), part::TVP_GLYPH, part::GLPS_CLOSED, n as i32, n as i32),
+                sample(w!("TREEVIEW"), part::TVP_GLYPH, part::GLPS_OPENED, n as i32, n as i32),
+            ) else {
+                eprintln!("[views] visual styles unavailable - themed glyph not asserted");
+                return;
+            };
+            let mid = n / 2;
+            assert_eq!(hex(closed[mid * n]), "#919191", "the glyph's outline");
+            assert_eq!(hex(closed[0]), "#BABBBC", "its softened corner");
+            assert_eq!(hex(closed[mid * n + mid]), "#4B63A7", "the sign");
+            assert_eq!(hex(opened[mid * n]), "#919191", "the outline is state-invariant");
+            assert_eq!(hex(opened[mid * n + mid]), "#4B63A7", "so is the sign's colour");
+            // The horizontal bar is in both; only the closed glyph has the vertical
+            // one that turns a minus into a plus. Two rows above the middle is inside
+            // that bar and inside the plain gradient on the opened glyph, so the two
+            // differing there IS the plus - asserted as a shape rather than a shade,
+            // since the bar's own ink (`#294272`) is the sign blended into the
+            // gradient and would move with it.
+            assert_ne!(
+                hex(closed[2 * n + mid]),
+                hex(opened[2 * n + mid]),
+                "GLPS_CLOSED has the vertical bar GLPS_OPENED lacks"
+            );
+            assert_eq!(
+                hex(opened[2 * n + mid]),
+                hex(opened[2 * n + mid - 2]),
+                "GLPS_OPENED is plain gradient there"
+            );
+        }
+
+        /// `TVP_GLYPH` is TrueSize, and its natural side at 96 DPI is exactly
+        /// [`GLYPH_BOX`] - which is why adopting the theme moved no geometry: given
+        /// a larger box it centres its 9×9 and leaves the rest as it found it.
+        #[test]
+        fn the_tree_glyph_draws_its_own_size() {
+            let n = 16usize;
+            let Some(px) = sample(w!("TREEVIEW"), part::TVP_GLYPH, part::GLPS_OPENED, n as i32, n as i32)
+            else {
+                eprintln!("[views] visual styles unavailable - glyph sizing not asserted");
+                return;
+            };
+            assert_eq!(px[0], 0xFFF0_F0F0, "a 16 px box keeps its pre-filled corner");
+            let drawn: Vec<usize> =
+                (0..n).filter(|&x| px[(n / 2) * n + x] != 0xFFF0_F0F0).collect();
+            let side = drawn.last().unwrap() - drawn.first().unwrap() + 1;
+            assert_eq!(side, GLYPH_BOX as usize, "the natural side is GLYPH_BOX");
+        }
+
+        /// The port's own frame, the same `EP_EDITTEXT` line a `TextBox` is framed
+        /// with - one flat `#ABADB3` pixel, which is what the sheet shows round both
+        /// views and which no `GetSysColor` index carries.
+        #[test]
+        fn the_view_frame_is_the_reference_border() {
+            let (w, h) = (40usize, 30usize);
+            let (Some(normal), Some(disabled)) = (
+                sample(w!("EDIT"), EP_EDITTEXT, ETS_NORMAL, w as i32, h as i32),
+                sample(w!("EDIT"), EP_EDITTEXT, ETS_DISABLED, w as i32, h as i32),
+            ) else {
+                eprintln!("[views] visual styles unavailable - themed frame not asserted");
+                return;
+            };
+            let mid = h / 2;
+            assert_eq!(hex(normal[mid * w]), "#ABADB3", "the frame");
+            assert_eq!(hex(disabled[mid * w]), "#ABADB3", "the frame is state-invariant");
+            // The FILL is not, which is exactly why `paint_border` puts the pad ring
+            // back in the control's own ground instead of trusting the part's.
+            assert_ne!(normal[mid * w + 1], disabled[mid * w + 1], "the fill is not");
+        }
+
+        /// The measurement that kept the selection bands on `SystemColors`.
+        ///
+        /// `LVP_LISTITEM` and `TVP_TREEITEM` are the parts this family was expected
+        /// to adopt and they are **not in this theme at all** - nor is
+        /// `TVP_HOTGLYPH`, nor `HP_HEADERITEMLEFT`/`RIGHT`. If a future Windows
+        /// defines any of them this test fails, which is the point: the decision is
+        /// then revisited against the sheet rather than left to rot.
+        ///
+        /// It also pins the trap itself - drawing an undefined part **succeeds** and
+        /// paints a white box in a `#828790` frame - because that is the reason the
+        /// check cannot be "did `draw_theme_part` return true".
+        #[test]
+        fn the_item_parts_are_not_in_this_theme() {
+            use windows::Win32::UI::Controls as sdk;
+            let Some(_) = defined(w!("TREEVIEW"), part::TVP_GLYPH) else {
+                eprintln!("[views] visual styles unavailable - part table not asserted");
+                return;
+            };
+            // The adopted ones exist…
+            assert_eq!(defined(w!("TREEVIEW"), part::TVP_GLYPH), Some(true), "TVP_GLYPH");
+            assert_eq!(defined(w!("HEADER"), part::HP_HEADERITEM), Some(true), "HP_HEADERITEM");
+            assert_eq!(defined(w!("HEADER"), part::HP_HEADERSORTARROW), Some(true), "HP_HEADERSORTARROW");
+            assert_eq!(defined(w!("EDIT"), EP_EDITTEXT), Some(true), "EP_EDITTEXT");
+            // …and every part whose name sounds right does not.
+            for (label, class, id) in [
+                ("LVP_LISTITEM", w!("LISTVIEW"), sdk::LVP_LISTITEM.0),
+                ("TVP_TREEITEM", w!("TREEVIEW"), sdk::TVP_TREEITEM.0),
+                ("TVP_HOTGLYPH", w!("TREEVIEW"), sdk::TVP_HOTGLYPH.0),
+                ("HP_HEADERITEMLEFT", w!("HEADER"), sdk::HP_HEADERITEMLEFT.0),
+                ("HP_HEADERITEMRIGHT", w!("HEADER"), sdk::HP_HEADERITEMRIGHT.0),
+            ] {
+                assert_eq!(defined(class, id), Some(false), "{label} is defined after all - re-measure");
+            }
+            // The trap: it draws anyway, and it draws the wrong thing.
+            let (w, h) = (40usize, 21usize);
+            let Some(px) = sample(w!("LISTVIEW"), sdk::LVP_LISTITEM.0, sdk::LISS_SELECTEDNOTFOCUS.0, w as i32, h as i32)
+            else {
+                panic!("an undefined part still draws - that is the whole finding");
+            };
+            assert_eq!(hex(px[0]), "#828790", "the fallback's frame, not a selection");
+            assert_eq!(hex(px[(h / 2) * w + w / 2]), "#FFFFFF", "the fallback's white box");
+            // And what the sheet actually shows there is a system colour, exactly.
+            let colors = fake_colors();
+            assert_eq!(
+                selection_paint(&colors, false, false).map(|(b, _)| b.r),
+                Some(colors.control.r),
+                "the unfocused band is Control - #F0F0F0 on the sheet"
+            );
+        }
     }
 }
 

@@ -17,9 +17,11 @@ kubuno-desktop-gfx = { workspace = true }
 kubuno-desktop-ui                 = { workspace = true }
 kubuno-desktop-controls           = { workspace = true }
 kubuno-drive-desktop-app-controls = { workspace = true }
+# The portable renderer: offscreen renders and their comparison (`--render-to-png`, `--compare`).
+kubuno-desktop-raster             = { workspace = true }
 
 # Same version and features as kubuno-desktop-ui (the gallery drives the same Win32 / Direct2D surfaces).
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version  = "0.62"
 features = [
     "Win32_Foundation",

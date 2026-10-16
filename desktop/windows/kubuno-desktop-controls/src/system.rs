@@ -36,8 +36,11 @@
 
 use kubuno_desktop_gfx::{Color, FontStyle, TextFormat, WordWrap};
 use kubuno_drive_desktop_app_controls::geometry::Rect;
+#[cfg(windows)]
 use windows::core::Result;
+#[cfg(windows)]
 use windows::Win32::Graphics::DirectWrite::{IDWriteFactory, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     GetSysColor, LOGFONTW, COLOR_3DDKSHADOW, COLOR_3DLIGHT, COLOR_APPWORKSPACE, COLOR_BTNFACE,
     COLOR_BTNHIGHLIGHT, COLOR_BTNSHADOW, COLOR_BTNTEXT, COLOR_GRAYTEXT, COLOR_HIGHLIGHT,
@@ -45,7 +48,9 @@ use windows::Win32::Graphics::Gdi::{
     COLOR_MENUBAR, COLOR_MENUTEXT, COLOR_WINDOW, COLOR_WINDOWFRAME, COLOR_WINDOWTEXT,
     SYS_COLOR_INDEX,
 };
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::{GetSystemMetricsForDpi, SystemParametersInfoForDpi};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     NONCLIENTMETRICSW, SM_CXBORDER, SM_CXEDGE, SM_CXFOCUSBORDER, SM_CXHSCROLL, SM_CXMENUCHECK,
     SM_CXVSCROLL, SM_CYBORDER, SM_CYEDGE, SM_CYFOCUSBORDER, SM_CYHSCROLL, SM_CYMENU,
@@ -138,6 +143,7 @@ impl SystemColors {
     ///
     /// Not DPI-dependent - colours are the same at every scale - so this is
     /// read once per [`Visuals`] and never per frame.
+    #[cfg(windows)]
     pub fn read() -> Self {
         let c = |index: SYS_COLOR_INDEX| colorref_to_d2d(unsafe { GetSysColor(index) });
         Self {
@@ -232,6 +238,7 @@ pub struct SystemMetrics {
 
 impl SystemMetrics {
     /// Reads every metric at `dpi`.
+    #[cfg(windows)]
     pub fn read(dpi: f32) -> Self {
         let d = dpi.max(1.0);
         let m = |index: SYSTEM_METRICS_INDEX| {
@@ -328,7 +335,14 @@ impl SystemFonts {
     /// would come back sized for 96 while [`SystemMetrics`] came back sized for
     /// 168 - text and metrics disagreeing is exactly the failure this crate
     /// exists to avoid.
-    pub fn read(dwrite: &IDWriteFactory, dpi: f32) -> Result<Self> {
+    #[cfg(windows)]
+    pub fn read(_dwrite: &IDWriteFactory, dpi: f32) -> Result<Self> {
+        Ok(Self::current(dpi))
+    }
+
+    /// The same as [`SystemFonts::read`], without a DirectWrite factory (the formats are values).
+    #[cfg(windows)]
+    pub fn current(dpi: f32) -> Self {
         let dpi = dpi.max(1.0);
         let lf = message_logfont(dpi);
         let family = face_name(&lf);
@@ -348,24 +362,25 @@ impl SystemFonts {
             if lf.lfItalic != 0 { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL };
         let weight = DWRITE_FONT_WEIGHT(lf.lfWeight);
 
-        let make = |weight: DWRITE_FONT_WEIGHT, style: DWRITE_FONT_STYLE| -> Result<_> {
-            create_format(dwrite, &family, weight, style, size_dip, &locale)
+        let make = |weight: DWRITE_FONT_WEIGHT, style: DWRITE_FONT_STYLE| {
+            create_format(&family, weight.0.clamp(0, u16::MAX as i32) as u16, style == DWRITE_FONT_STYLE_ITALIC, size_dip, &locale)
         };
 
-        Ok(Self {
-            message: make(weight, style)?,
-            message_bold: make(DWRITE_FONT_WEIGHT_BOLD, style)?,
-            message_italic: make(weight, DWRITE_FONT_STYLE_ITALIC)?,
+        Self {
+            message: make(weight, style),
+            message_bold: make(DWRITE_FONT_WEIGHT_BOLD, style),
+            message_italic: make(weight, DWRITE_FONT_STYLE_ITALIC),
             family,
             point_size,
             size_dip,
             weight: lf.lfWeight,
-        })
+        }
     }
 }
 
 /// `NONCLIENTMETRICS.lfMessageFont` at `dpi`, or a zeroed `LOGFONTW` if the
 /// query fails (which [`SystemFonts::read`] turns into the documented default).
+#[cfg(windows)]
 fn message_logfont(dpi: f32) -> LOGFONTW {
     let mut ncm = NONCLIENTMETRICSW {
         // Windows validates `cbSize` and refuses the call without it - the
@@ -390,6 +405,7 @@ fn message_logfont(dpi: f32) -> LOGFONTW {
 }
 
 /// The NUL-terminated `lfFaceName` as a `String`.
+#[cfg(windows)]
 fn face_name(lf: &LOGFONTW) -> String {
     let end = lf.lfFaceName.iter().position(|&c| c == 0).unwrap_or(lf.lfFaceName.len());
     String::from_utf16_lossy(&lf.lfFaceName[..end])
@@ -398,6 +414,7 @@ fn face_name(lf: &LOGFONTW) -> String {
 /// The user's locale, which DirectWrite uses for font fallback and shaping.
 /// Falls back to `en-us` - the value every DirectWrite sample passes - rather
 /// than an empty string, which the API rejects.
+#[cfg(windows)]
 fn user_locale() -> String {
     use windows::Win32::Globalization::GetUserDefaultLocaleName;
     let mut buf = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
@@ -409,22 +426,105 @@ fn user_locale() -> String {
     String::from_utf16_lossy(&buf[..(len as usize - 1)])
 }
 
-fn create_format(
-    _dwrite: &IDWriteFactory,
-    family: &str,
-    weight: DWRITE_FONT_WEIGHT,
-    style: DWRITE_FONT_STYLE,
-    size_dip: f32,
-    locale: &str,
-) -> Result<TextFormat> {
+fn create_format(family: &str, weight: u16, italic: bool, size_dip: f32, locale: &str) -> TextFormat {
     // A value: the backend resolves it from the SYSTEM collection (the toolkit's font, not an
     // embedded one), with no wrapping - WinForms lays a control's `Text` out on one line unless the
     // control itself wraps, so the format must not wrap behind a family's back.
-    let mut format = TextFormat::new(family, size_dip, weight.0.clamp(0, u16::MAX as i32) as u16);
-    format.style = if style == DWRITE_FONT_STYLE_ITALIC { FontStyle::Italic } else { FontStyle::Normal };
+    let mut format = TextFormat::new(family, size_dip, weight);
+    format.style = if italic { FontStyle::Italic } else { FontStyle::Normal };
     format.locale = std::sync::Arc::from(locale);
     format.wrap = WordWrap::NoWrap;
-    Ok(format)
+    format
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Off Windows: the frozen Windows 11 visuals
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// What a default Windows 11 session answers (light, visual styles on, 96 DPI), recorded on the
+// reference machine (PORTABLE-DESKTOP.md 4.7): the replica controls look the same on every OS. The
+// themed parts are not part of the table: off Windows every control paints its classic branch until
+// they are redrawn as vector recipes.
+
+#[cfg(not(windows))]
+fn hex(rgb: u32) -> Color {
+    Color { r: ((rgb >> 16) & 0xFF) as f32 / 255.0, g: ((rgb >> 8) & 0xFF) as f32 / 255.0, b: (rgb & 0xFF) as f32 / 255.0, a: 1.0 }
+}
+
+#[cfg(not(windows))]
+impl SystemColors {
+    /// The default Windows 11 system colours.
+    pub fn read() -> Self {
+        Self {
+            control: hex(0xF0F0F0),
+            control_text: hex(0x000000),
+            control_dark: hex(0xA0A0A0),
+            control_dark_dark: hex(0x696969),
+            control_light: hex(0xE3E3E3),
+            control_light_light: hex(0xFFFFFF),
+            window: hex(0xFFFFFF),
+            window_text: hex(0x000000),
+            window_frame: hex(0x646464),
+            highlight: hex(0x0078D7),
+            highlight_text: hex(0xFFFFFF),
+            gray_text: hex(0x6D6D6D),
+            inactive_border: hex(0xF4F7FC),
+            app_workspace: hex(0xABABAB),
+            info_background: hex(0xFFFFE1),
+            info_text: hex(0x000000),
+            menu_bar: hex(0xF0F0F0),
+            menu_text: hex(0x000000),
+            button_shadow: hex(0xA0A0A0),
+            button_highlight: hex(0xFFFFFF),
+            hot_track: hex(0x0066CC),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl SystemMetrics {
+    /// The default Windows 11 metrics at 96 DPI, scaled to `dpi` as `GetSystemMetricsForDpi`
+    /// scales them (whole pixels; the one-pixel borders stay one pixel).
+    pub fn read(dpi: f32) -> Self {
+        let d = dpi.max(1.0);
+        let scaled = |px96: i32| metric_to_dip((px96 as f32 * d / 96.0).round() as i32, d);
+        let fixed = |px: i32| metric_to_dip(px, d);
+        Self {
+            dpi: d,
+            vertical_scroll_width: scaled(17),
+            horizontal_scroll_height: scaled(17),
+            horizontal_arrow_width: scaled(17),
+            vertical_arrow_height: scaled(17),
+            border_width: fixed(1),
+            border_height: fixed(1),
+            edge_width: scaled(2),
+            edge_height: scaled(2),
+            focus_border_width: fixed(1),
+            focus_border_height: fixed(1),
+            menu_height: scaled(20),
+            menu_check_width: scaled(15),
+            menu_check_height: scaled(15),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl SystemFonts {
+    /// The Windows 11 message font: Segoe UI 9 pt (12 DIP), regular - drawn with the bundled UI
+    /// font by the portable renderer.
+    pub fn current(dpi: f32) -> Self {
+        let _ = dpi;
+        let (family, size_dip, locale) = ("Segoe UI".to_string(), 12.0, "en-us");
+        Self {
+            message: create_format(&family, 400, false, size_dip, locale),
+            message_bold: create_format(&family, 700, false, size_dip, locale),
+            message_italic: create_format(&family, 400, true, size_dip, locale),
+            family,
+            point_size: 9.0,
+            size_dip,
+            weight: 400,
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -445,12 +545,15 @@ pub struct Visuals {
 
 impl Visuals {
     /// Reads the whole set at `dpi`.
-    pub fn read(dwrite: &IDWriteFactory, dpi: f32) -> Result<Self> {
-        Ok(Self {
-            colors:  SystemColors::read(),
-            metrics: SystemMetrics::read(dpi),
-            fonts:   SystemFonts::read(dwrite, dpi)?,
-        })
+    #[cfg(windows)]
+    pub fn read(_dwrite: &IDWriteFactory, dpi: f32) -> Result<Self> {
+        Ok(Self::current(dpi))
+    }
+
+    /// The system's visuals at `dpi` (no device needed): read from Windows, the frozen Windows 11
+    /// table elsewhere.
+    pub fn current(dpi: f32) -> Self {
+        Self { colors: SystemColors::read(), metrics: SystemMetrics::read(dpi), fonts: SystemFonts::current(dpi) }
     }
 
     /// The DPI these visuals were read at.
@@ -620,7 +723,7 @@ pub fn edge_interior(rect: &Rect, rings: u32, scale: f32) -> Rect {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

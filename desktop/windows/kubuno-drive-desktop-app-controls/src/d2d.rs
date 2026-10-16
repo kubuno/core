@@ -595,6 +595,14 @@ impl Canvas for D2dCanvas<'_> {
         crate::d2d_v2::measure_text(self.renderer, text, format)
     }
 
+    fn measure_text_layout(&self, layout: &kubuno_desktop_gfx::TextLayout) -> (f32, f32, f32) {
+        crate::d2d_v2::measure_text_layout(self.renderer, layout)
+    }
+
+    fn has_canvas_v2(&self) -> bool {
+        true
+    }
+
     fn graphics_renderer(&self) -> Option<&Renderer> {
         Some(self.renderer)
     }

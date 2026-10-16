@@ -15,7 +15,7 @@ use super::types::{Color, Matrix, PointF, RectExt};
 pub fn execute(c: &dyn Canvas, op: &Op) {
     let Some(state) = op.state() else {
         if let Op::Canvas(call) = op {
-            super::d2d::canvas_call(c, call);
+            super::run_canvas_call(c, call);
         }
         return;
     };

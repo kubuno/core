@@ -910,6 +910,14 @@ impl Canvas for Painter<'_> {
 
     // ── Device access (the `Graphics` layer of `kubuno_desktop_ui::graphics`) ───────
 
+    fn measure_text_layout(&self, layout: &kubuno_desktop_gfx::TextLayout) -> (f32, f32, f32) {
+        kubuno_drive_desktop_app_controls::d2d_v2::measure_text_layout(self.renderer, layout)
+    }
+
+    fn has_canvas_v2(&self) -> bool {
+        true
+    }
+
     fn graphics_renderer(&self) -> Option<&Renderer> {
         Some(self.renderer)
     }
