@@ -12,16 +12,27 @@
 //! [`RasterCanvas`] is one paint pass into a `tiny_skia::Pixmap` and implements
 //! [`kubuno_drive_desktop_app_controls::Canvas`].
 
+mod blend;
 mod canvas;
 pub mod compare;
+mod display;
+mod geom;
 mod glyphs;
+mod gradient;
 mod images;
+mod lru;
 mod paint;
+mod render;
+mod sample;
+mod scan;
 mod shadow;
 mod sysfonts;
 mod text;
+pub mod tiles;
 
 pub use canvas::{clip_masks_built, fluent_glyph_icon, RasterCanvas, RasterContext};
+pub use scan::IRect;
+pub use tiles::{Damage, FrameStats, Surface};
 pub use images::{set_icon_hooks, IconHooks};
 pub use sysfonts::SystemFontIndex;
 pub use text::TextEngine;
@@ -255,6 +266,150 @@ mod tests {
             }
         }
         assert!(dark > 30 && red > 30, "dark {dark}, red {red}");
+    }
+
+    /// A scene exercising every kind of op: text (plain, rich, rotated, gradient), rounded rects and
+    /// strokes on fractional positions, clips (rect, rounded, nested), opacity layers with a clip
+    /// path, gradients, scaled and 1:1 images, shadows, icons, erasing, scroll offsets and a
+    /// transform. `variant` moves a few things (a caret, a hover, a scroll) as frames do.
+    fn scene(c: &RasterCanvas<'_>, variant: u32) {
+        use kubuno_desktop_gfx::{Brush, GradientStop, Point, TextFormat, TextLayout, TextRun};
+        use kubuno_drive_desktop_app_controls::{Canvas, Rect};
+        let v = variant as f32;
+        c.clear(kubuno_desktop_gfx::Color::WHITE);
+        c.fill_rounded(&Rect::new(10.3, 12.7, 380.5, 200.2), 9.0, &kubuno_desktop_gfx::Color { r: 0.9, g: 0.93, b: 1.0, a: 1.0 });
+        c.draw_card_shadow(&Rect::new(40.0, 220.0, 300.0, 330.0), 8.0);
+        c.fill_rounded(&Rect::new(40.0, 220.0, 300.0, 330.0), 8.0, &kubuno_desktop_gfx::Color::WHITE);
+        c.stroke_rounded(&Rect::new(40.0, 220.0, 300.0, 330.0), 8.0, &RED);
+        c.stroke_rounded_w(&Rect::new(60.5, 240.25, 200.0, 280.0), 6.0, &kubuno_desktop_gfx::Color::BLACK, 2.5);
+        let f = TextFormat::new("Segoe UI", 14.0, 400);
+        c.text("Kubuno renders this on every OS", &Rect::new(20.0, 20.0, 360.0, 50.0), &f, &kubuno_desktop_gfx::Color::BLACK, false);
+        // A caret that blinks.
+        if variant.is_multiple_of(2) {
+            c.fill_rounded(&Rect::new(200.0 + v, 60.0, 201.0 + v, 78.0), 0.0, &kubuno_desktop_gfx::Color::BLACK);
+        }
+        // A hover.
+        let hover = kubuno_desktop_gfx::Color { r: 0.0, g: 0.4, b: 0.9, a: if variant == 1 { 0.3 } else { 0.1 } };
+        c.fill_rounded(&Rect::new(20.0, 90.0, 140.0, 120.0), 4.0, &hover);
+        c.push_clip_rounded(&Rect::new(150.0, 90.0, 370.0, 190.0), 12.0);
+        c.push_offset(0.0, -(v * 3.0));
+        for i in 0..8 {
+            let y = 92.0 + i as f32 * 14.0;
+            c.text_ellipsis("A scrolled line of text in a rounded clip", &Rect::new(155.0, y, 360.0, y + 14.0), &f, &RED);
+        }
+        c.pop_offset();
+        c.pop_clip_rounded();
+        let stops = vec![
+            GradientStop { offset: 0.0, color: RED },
+            GradientStop { offset: 1.0, color: kubuno_desktop_gfx::Color { r: 0.0, g: 0.0, b: 1.0, a: 0.6 } },
+        ];
+        let grad = Brush::Linear { start: Point::new(0.0, 0.0), end: Point::new(120.0, 30.0), stops: stops.clone() };
+        c.fill_path(&square(310.0, 220.0, 390.0, 300.0), kubuno_desktop_gfx::FillRule::NonZero, &grad);
+        c.push_layer(0.5, Some(&square(250.0, 240.0, 340.0, 320.0)));
+        c.fill_rounded(&Rect::new(200.0, 200.0, 380.0, 340.0), 20.0, &kubuno_desktop_gfx::Color { r: 0.1, g: 0.6, b: 0.2, a: 1.0 });
+        c.pop_layer();
+        c.push_clip(&Rect::new(5.5, 340.25, 395.0, 395.0));
+        c.push_transform(&kubuno_desktop_gfx::Affine::rotate(0.3).then_translate(kurbo::Vec2::new(60.0, 330.0)));
+        c.text("rotated", &Rect::new(0.0, 0.0, 120.0, 20.0), &f, &kubuno_desktop_gfx::Color::BLACK, false);
+        let layout = TextLayout::new("rich gradient text", TextFormat::new("Segoe UI", 16.0, 700), 200.0, 30.0)
+            .with_run(TextRun { range: 5..13, underline: true, ..Default::default() });
+        c.draw_text_layout(&layout, Point::new(0.0, 22.0), &Brush::Radial { center: Point::new(30.0, 30.0), radius_x: 60.0, radius_y: 20.0, stops });
+        c.pop_transform();
+        c.pop_clip();
+        // An image (the same one every frame), 1:1 and scaled.
+        static IMAGE: std::sync::OnceLock<kubuno_desktop_gfx::Image> = std::sync::OnceLock::new();
+        let img = IMAGE.get_or_init(|| {
+            let mut px = Vec::new();
+            for y in 0..16u32 {
+                for x in 0..16u32 {
+                    px.extend_from_slice(&[(x * 16) as u8, (y * 16) as u8, 128, 255]);
+                }
+            }
+            kubuno_desktop_gfx::Image::from_premultiplied_rgba(16, 16, px).expect("image")
+        });
+        c.draw_device_pixels(img, 370, 360);
+        c.draw_image(img, &Rect::new(300.3, 340.6, 340.9, 371.2), None, 0.8, None);
+        c.vector_icon("ChevronDown", &Rect::new(330.0, 20.0, 350.0, 40.0), 16.0, &RED);
+        c.stroke_arc((100.0, 160.0), 18.0, 0.5 + v * 0.1, 4.0, 3.0, &kubuno_desktop_gfx::Color::BLACK);
+        c.erase_rounded(&Rect::new(380.0, 5.0, 398.0, 23.0), 6.0);
+    }
+
+    /// Renders `scene(variant)` at scale 1.5 into a fresh 600 x 600 pixmap.
+    fn render_scene(variant: u32, threads: usize, tile: i32, damage: Option<(&RasterContext, &mut tiny_skia::Pixmap, &mut Damage)>) -> Vec<u8> {
+        use kubuno_drive_desktop_app_controls::{TextFormats, Theme};
+        let own = RasterContext::new();
+        let (theme, formats) = (Theme::light(), TextFormats::new(None));
+        match damage {
+            Some((ctx, pixmap, d)) => {
+                {
+                    let c = RasterCanvas::new(ctx, pixmap, 1.5, &theme, &formats).with_raster_options(threads, tile).with_damage(d);
+                    scene(&c, variant);
+                }
+                pixmap.data().to_vec()
+            }
+            None => {
+                let mut pixmap = tiny_skia::Pixmap::new(600, 600).expect("pixmap");
+                {
+                    let c = RasterCanvas::new(&own, &mut pixmap, 1.5, &theme, &formats).with_raster_options(threads, tile);
+                    scene(&c, variant);
+                }
+                pixmap.data().to_vec()
+            }
+        }
+    }
+
+    /// The bytes do not depend on the tile size nor on the thread count: one region for the whole
+    /// surface, single-threaded, is the reference.
+    #[test]
+    fn tiles_and_threads_give_the_single_threaded_whole_surface_bytes() {
+        let reference = render_scene(0, 1, 16384, None);
+        assert!(reference.chunks(4).any(|p| p != [255, 255, 255, 255]), "something was drawn");
+        let max = std::thread::available_parallelism().map_or(1, |n| n.get());
+        for (threads, tile) in [(1, 128), (2, 128), (4, 128), (8, 128), (max, 128), (16, 64), (4, 256), (3, 37), (4, 16), (1, 300)] {
+            let got = render_scene(0, threads, tile, None);
+            let diff = got.iter().zip(&reference).filter(|(a, b)| a != b).count();
+            assert_eq!(diff, 0, "{threads} threads, {tile} px tiles: {diff} bytes differ");
+        }
+    }
+
+    /// Incremental frames (only the tiles whose ops changed are redrawn) end with the bytes of a full
+    /// render of the last frame, whatever the frames before.
+    #[test]
+    fn damaged_frames_equal_full_renders() {
+        for (threads, tile) in [(1, 128), (4, 64), (2, 37), (8, 128)] {
+            let mut pixmap = tiny_skia::Pixmap::new(600, 600).expect("pixmap");
+            let mut damage = Damage::with_tile(tile);
+            // One context for the window's frames (its fonts and caches key the tile hashes).
+            let ctx = RasterContext::new();
+            for variant in [0, 1, 2, 2, 5, 3, 0] {
+                let got = render_scene(variant, threads, tile, Some((&ctx, &mut pixmap, &mut damage)));
+                let full = render_scene(variant, 1, 16384, None);
+                let diff = got.iter().zip(&full).filter(|(a, b)| a != b).count();
+                assert_eq!(diff, 0, "variant {variant}, {threads} threads, {tile} px tiles: {diff} bytes differ");
+            }
+            // An unchanged frame redraws nothing.
+            let _ = render_scene(3, threads, tile, Some((&ctx, &mut pixmap, &mut damage)));
+            let _ = render_scene(3, threads, tile, Some((&ctx, &mut pixmap, &mut damage)));
+            assert!(damage.dirty.is_empty(), "{:?}", damage.dirty);
+        }
+    }
+
+    /// A BGRA surface holds the RGBA render with red and blue swapped, byte for byte.
+    #[test]
+    fn bgra_is_the_rgba_render_swapped() {
+        use kubuno_drive_desktop_app_controls::{TextFormats, Theme};
+        let rgba = render_scene(0, 4, 128, None);
+        let ctx = RasterContext::new();
+        let (theme, formats) = (Theme::light(), TextFormats::new(None));
+        let mut data = vec![0u8; 600 * 600 * 4];
+        {
+            let surface = Surface { data: &mut data, width: 600, height: 600, stride: 600 * 4, bgra: true };
+            let c = RasterCanvas::with_surface(&ctx, surface, 1.5, &theme, &formats);
+            scene(&c, 0);
+        }
+        for (a, b) in rgba.chunks(4).zip(data.chunks(4)) {
+            assert_eq!([a[2], a[1], a[0], a[3]], [b[0], b[1], b[2], b[3]]);
+        }
     }
 
     /// Prints the family names declared by the bundled files (they key the DirectWrite lookup).

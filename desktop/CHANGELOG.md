@@ -38,8 +38,36 @@ number at release time, and CI publishes that section as the GitHub Release note
   frozen table of the Windows 11 system colours, metrics and message font.
 - `KUBUNO_UI_FONT=bundled`: Direct2D sets every interface family in the bundled Selawik too, as the portable renderer
   does (what the parity comparisons use).
+- **The portable renderer is fast (the performance part of milestone M7).** A full repaint of a 2560 x 1600 window
+  now takes 1-3 ms for a gallery page and about 8 ms for a rich Kubuno Documents page on a 4-core PC (faster than
+  Direct2D on WARP, and than Direct2D on the GPU for most pages), and a typical interactive frame (a caret blinking, a
+  hover, a typed character in a text field) about 1 ms from paint to present:
+  - **Only what changed is redrawn.** Each frame is recorded as a list of drawing commands; the window is cut into
+    128-pixel tiles and a tile is rasterised again only when the commands that touch it changed. Between frames the
+    renderer keeps one 64-bit hash per tile, nothing else.
+  - **Every core works.** The changed tiles are rasterised by all logical CPUs, the window's own thread included, in
+    disjoint strips of the one frame buffer; small updates stay on the window's thread. The pixels are the same
+    whatever the number of threads or the tile size (checked byte for byte on every gallery page).
+  - **A new anti-aliasing rasteriser** (exact area coverage in integer arithmetic, solid interiors as spans) for
+    rectangles, rounded rectangles, strokes, icons and paths, with flattened shapes cached; clip masks and opacity
+    layers are tile-sized instead of window-sized; images are sampled on the fly (no scaled copies kept).
+  - **Windows presents with GDI.** A window painted with `KUBUNO_RENDERER=raster` is rasterised straight into its
+    DIB section in the order Windows wants (BGRA, no conversion pass), and only the changed rectangles are copied to
+    the window: no swap chain and no second copy of the frame. Floating panels and host-rounded windows keep their
+    composition swap chain but upload only the changed rectangles.
+  - `KUBUNO_RASTER_OVERLAY=1` shows the last frame's paint-to-present, rasterisation and present times and the tiles
+    it redrew in the corner of the window; `KUBUNO_RASTER_STATS=<file>` appends them to a file, one line per frame.
+    `KUBUNO_RENDER_THREADS=<n>` sets the number of threads (1 = the window's thread only).
+  - Offscreen renders can redraw only what changed from one frame to the next, as a window does
+    (`KUBUNO_OFFSCREEN_DAMAGE=1`, gallery `--damage`); the PNG is the same.
 
 ### Changed
+- **The portable renderer's memory is bounded.** Every cache has a byte budget with least-recently-used eviction and
+  is given back when a window is minimised, hidden or idle for 10 seconds: glyph masks 2 MB, shaped text 2 MB,
+  flattened shapes 1 MB, shadows 1 MB (stored as the bands along their edges: a dialog's shadow takes kilobytes, not
+  megabytes), image icons 1 MB. A window uses one frame buffer; the threads use tile-sized scratch only.
+- **Anti-aliased edges are computed exactly** (area coverage instead of 4x supersampling): edge pixels of shapes may
+  differ by a few levels from before; the comparison with Direct2D is unchanged or better.
 - **`kubuno-drive-desktop-app-controls` builds on Windows, Linux and macOS.** The `Canvas` trait, `Theme`,
   `TextFormats`, the embedded images and the vector icons use the portable types; the Direct2D renderer and a
   Direct2D `Canvas` (`D2dCanvas`) are Windows-only and convert at their boundary (DirectWrite formats, bitmaps and

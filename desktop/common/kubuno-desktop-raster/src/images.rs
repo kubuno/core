@@ -5,7 +5,6 @@
 //! renders them with the same code on every backend), installed once with [`set_icon_hooks`]; the
 //! raster canvas only places and caches the result. Without hooks such icons draw nothing.
 
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use kubuno_desktop_gfx::{Color, Image};
@@ -36,13 +35,18 @@ pub(crate) fn tint_color(text: &str, theme: &Theme) -> Option<Color> {
     HOOKS.get().and_then(|h| (h.tint)(text, theme))
 }
 
-/// Past this many rendered icons the cache starts over.
-const ICON_CACHE_LIMIT: usize = 512;
+/// The rendered image icons' memory budget.
+const ICON_CACHE_BYTES: usize = 1 << 20;
 
 /// Rendered image icons by (value, pixel width, pixel height, colour).
-#[derive(Default)]
 pub struct ImageFiles {
-    icons: HashMap<(String, u32, u32, u32), Option<Image>>,
+    icons: crate::lru::Lru<(String, u32, u32, u32), Option<Image>>,
+}
+
+impl Default for ImageFiles {
+    fn default() -> Self {
+        Self { icons: crate::lru::Lru::new(ICON_CACHE_BYTES) }
+    }
 }
 
 impl ImageFiles {
@@ -56,10 +60,18 @@ impl ImageFiles {
             return found.clone();
         }
         let made = HOOKS.get().and_then(|h| (h.rasterize)(value, width, height, color, theme));
-        if self.icons.len() >= ICON_CACHE_LIMIT {
-            self.icons.clear();
-        }
-        self.icons.insert(key, made.clone());
+        let bytes = made.as_ref().map_or(0, |i| i.pixels().len()) + key.0.len();
+        self.icons.insert(key, made.clone(), bytes);
         made
+    }
+}
+
+impl ImageFiles {
+    pub fn bytes(&self) -> usize {
+        self.icons.bytes()
+    }
+
+    pub fn clear(&mut self) {
+        self.icons.clear();
     }
 }

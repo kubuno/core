@@ -85,6 +85,8 @@ pub struct Options {
     pub font_override: Option<String>,
     /// Paints the floating surfaces of the last frame in place.
     pub overlays: bool,
+    /// Raster only: frames after the first redraw only the tiles that changed (as a window does).
+    pub damage: bool,
 }
 
 impl Options {
@@ -100,6 +102,7 @@ impl Options {
             form: FormOptions::default(),
             font_override: None,
             overlays: true,
+            damage: false,
         }
     }
 }
@@ -114,6 +117,10 @@ pub struct Rendered {
     pub frame_ms: Vec<f64>,
     /// Raster only, with `KUBUNO_RASTER_PROFILE` set: (primitive kind, calls, ms) over all frames.
     pub profile: Vec<(&'static str, u64, f64)>,
+    /// Raster only: what each frame's rasterisation did (record and raster times, tiles redrawn).
+    pub raster: Vec<kubuno_desktop_raster::FrameStats>,
+    /// Raster only: the context's caches after the last frame (name, bytes, entries).
+    pub caches: Vec<(&'static str, usize, usize)>,
 }
 
 impl Rendered {
@@ -258,10 +265,13 @@ fn render_raster(opts: &Options, scale: f32, w: u32, h: u32, paint: &mut dyn FnM
     let mut pixmap = Pixmap::new(w, h).ok_or_else(|| format!("no memory for a {w} x {h} frame"))?;
     let mut form = opts.form.clone();
     let mut frame_ms = Vec::new();
+    let mut raster = Vec::new();
+    let mut damage = kubuno_desktop_raster::Damage::new();
     for index in 0..opts.frames.max(1) {
         let start = Instant::now();
         {
             let painter = crate::raster::RasterPainter::new(&ctx, &mut pixmap, scale, &opts.theme, &formats, &visuals);
+            let painter = if opts.damage { painter.with_damage(&mut damage) } else { painter };
             #[cfg(windows)]
             let painter = painter.with_parts(&parts);
             painter.clear(ground);
@@ -269,8 +279,9 @@ fn render_raster(opts: &Options, scale: f32, w: u32, h: u32, paint: &mut dyn FnM
             paint_frame(opts, index, &painter, paint, &mut form);
         }
         frame_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+        raster.push(ctx.last_frame());
     }
-    Ok(Rendered { width: w, height: h, pixels: pixmap.data().to_vec(), frame_ms, profile: ctx.take_profile() })
+    Ok(Rendered { width: w, height: h, pixels: pixmap.data().to_vec(), frame_ms, profile: ctx.take_profile(), raster, caches: ctx.cache_report() })
 }
 
 #[cfg(windows)]
@@ -318,7 +329,7 @@ fn render_d2d(
         frame_ms.push(start.elapsed().as_secs_f64() * 1000.0);
     }
     let (width, height, pixels) = renderer.read_back(&target).map_err(|e| e.to_string())?;
-    Ok(Rendered { width, height, pixels, frame_ms, profile: Vec::new() })
+    Ok(Rendered { width, height, pixels, frame_ms, profile: Vec::new(), raster: Vec::new(), caches: Vec::new() })
 }
 
 /// The offscreen render an environment asks for instead of a window: `KUBUNO_OFFSCREEN` names
@@ -331,6 +342,8 @@ pub struct EnvRequest {
     pub scale: f32,
     pub backend: Backend,
     pub frames: usize,
+    /// `KUBUNO_OFFSCREEN_DAMAGE=1`: frames after the first redraw only what changed (raster).
+    pub damage: bool,
 }
 
 /// Reads [`EnvRequest`] from the environment (`None` when `KUBUNO_OFFSCREEN` is not set).
@@ -344,5 +357,6 @@ pub fn from_env() -> Option<EnvRequest> {
     let scale = var("KUBUNO_OFFSCREEN_SCALE").and_then(|s| s.parse().ok()).filter(|s: &f32| *s > 0.0).unwrap_or(1.0);
     let backend = var("KUBUNO_OFFSCREEN_BACKEND").and_then(|b| Backend::parse(&b)).unwrap_or(Backend::Raster);
     let frames = var("KUBUNO_OFFSCREEN_FRAMES").and_then(|s| s.parse().ok()).unwrap_or(4);
-    Some(EnvRequest { path: path.into(), size, scale, backend, frames })
+    let damage = var("KUBUNO_OFFSCREEN_DAMAGE").is_some_and(|v| v.trim() == "1");
+    Some(EnvRequest { path: path.into(), size, scale, backend, frames, damage })
 }

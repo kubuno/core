@@ -4,7 +4,6 @@
 
 use super::*;
 use kubuno_desktop_gfx::Color;
-use kubuno_desktop_raster::tiny_skia::Pixmap;
 use crate::control::ControlCanvas;
 use crate::system::Visuals;
 use crate::theme::ThemeRenderer;
@@ -439,6 +438,7 @@ fn render_env_offscreen(opts: HostOptions, on_paint: &mut PaintFn, req: offscree
     o.title = opts.form.title.clone().unwrap_or(opts.title.clone());
     o.form = opts.form.clone();
     o.font_override = opts.font_override.clone();
+    o.damage = req.damage;
     let rendered = offscreen::render(&o, &mut |c, f| on_paint(c, f))?;
     rendered.write_png(&req.path)?;
     let times: Vec<String> = rendered.frame_ms.iter().map(|ms| format!("{ms:.2}")).collect();
@@ -446,6 +446,13 @@ fn render_env_offscreen(opts: HostOptions, on_paint: &mut PaintFn, req: offscree
     let n = rendered.frame_ms.len().max(1) as f64;
     for (kind, calls, ms) in &rendered.profile {
         report.push_str(&format!("  profile {kind}: {:.0} calls, {:.2} ms per frame\n", *calls as f64 / n, ms / n));
+    }
+    if !rendered.raster.is_empty() {
+        let r: Vec<String> = rendered.raster.iter().map(|s| format!("{:.2}/{:.2}/{}", s.record_ms, s.raster_ms, s.dirty_tiles)).collect();
+        report.push_str(&format!("  record/raster ms/dirty tiles of {} per frame: {}\n", rendered.raster.first().map_or(0, |s| s.tiles), r.join(" ")));
+    }
+    for (name, bytes, entries) in &rendered.caches {
+        report.push_str(&format!("  cache {name}: {:.1} KB, {entries} entries\n", *bytes as f64 / 1024.0));
     }
     std::fs::write(req.path.with_extension("txt"), report).map_err(|e| e.to_string())
 }
@@ -1300,7 +1307,23 @@ impl Host {
                 Err(e) => eprintln!("[host] floating panel renderer {w}x{h}: {e}"),
             }
         }
-        if self.panel_backdrop.is_none() {
+        // The portable renderer presents a window DWM redirects (no floating panel, no host-rounded
+        // frame) with GDI from its DIB section: no swap chain, no composition target, the renderer
+        // only serves text formats and the system font (`raster_present`).
+        let gdi = self.raster.is_some() && self.panel_backdrop.is_none() && self.rounded.is_none() && self.form.panel.is_none();
+        if let Some(r) = self.raster.as_mut() {
+            r.gdi = gdi;
+            r.present_everything();
+        }
+        if gdi {
+            match Renderer::new_offscreen(self.dpi, self.font_override.as_deref(), kubuno_drive_desktop_app_controls::renderer::Device::Hardware) {
+                Ok(r) => self.renderer = Some(r),
+                Err(e) => {
+                    self.renderer = None;
+                    eprintln!("[host] renderer @ {} dpi: {e}", self.dpi);
+                }
+            }
+        } else if self.panel_backdrop.is_none() {
             match Renderer::new(self.hwnd, w, h, self.dpi, self.font_override.as_deref()) {
                 Ok(r) => self.renderer = Some(r),
                 Err(e) => {
@@ -1643,8 +1666,16 @@ impl Host {
             };
             let ctx = &renderer.d2d_context;
             self.drawing = true;
+            // The portable renderer's surface is taken out for the frame (the painter borrows its
+            // buffer while the page's paint code borrows the host) and put back after the present.
+            let mut raster = self.raster.take();
+            // The GDI presenter has no swap chain: no Direct2D frame at all.
+            let gdi = raster.as_ref().is_some_and(|r| r.gdi);
+            let paint_started = std::time::Instant::now();
             unsafe {
-                ctx.BeginDraw();
+                if !gdi {
+                    ctx.BeginDraw();
+                }
                 // The page background is painted OPAQUELY: an unpainted pixel comes
                 // out black after a resize, and a solid ground is also the fair
                 // backdrop to compare a control against its reference sheet.
@@ -1671,17 +1702,24 @@ impl Host {
                 let rounded = self.rounded.filter(|_| self.parent.is_none());
                 let clear_colour = if rounded.is_some() { TRANSPARENT } else { ground };
                 let clear = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F::from(clear_colour);
-                ctx.Clear(Some(&clear));
-                // The portable renderer (`KUBUNO_RENDERER=raster`): the frame is rasterised on the
-                // CPU into a pixmap, then presented through the swap chain as one bitmap.
-                let mut raster_pixmap = self.raster.as_mut().and_then(|r| r.take_pixmap(w, h));
-                // The painters live in this block: the pixmap is presented once they are gone.
+                if !gdi {
+                    ctx.Clear(Some(&clear));
+                }
+                // The portable renderer (`KUBUNO_RENDERER=raster`): the frame is recorded, then the
+                // tiles that changed are rasterised on the CPU (BGRA) and presented
+                // (`raster_present`).
+                // The frame-time overlay shows the previous frame's numbers.
+                let overlay = raster.as_ref().and_then(raster_present::overlay_text);
+                let raster_frame = raster.as_mut().and_then(|r| r.frame(w, h));
+                // The painters live in this block: the frame is presented once they are gone.
                 {
                 let d2d_painter;
                 let raster_painter;
-                let painter: Option<&dyn ControlCanvas> = match (raster_pixmap.as_mut(), self.raster.as_ref()) {
-                    (Some(pixmap), Some(raster)) => {
-                        let p = crate::raster::RasterPainter::new(&raster.ctx, pixmap, scale, &self.theme, &renderer.formats, visuals).with_parts(parts);
+                let painter: Option<&dyn ControlCanvas> = match raster_frame {
+                    Some((rctx, damage, surface)) => {
+                        let p = crate::raster::RasterPainter::with_surface(rctx, surface, scale, &self.theme, &renderer.formats, visuals)
+                            .with_parts(parts)
+                            .with_damage(damage);
                         p.clear(clear_colour);
                         p.set_ground(ground);
                         raster_painter = p;
@@ -1788,19 +1826,41 @@ impl Host {
                     if shaped {
                         self.end_shape(painter, full_size);
                     }
+                    // The portable renderer's frame times (`KUBUNO_RASTER_OVERLAY=1`).
+                    if let Some(text) = &overlay {
+                        raster_present::paint_overlay(painter, text, (w as f32 / scale, h as f32 / scale));
+                    }
                     // The paint debug overlay, over everything the window painted.
                     if paint_debug::paint(painter, (w as f32 / scale, h as f32 / scale), now_ms()) {
                         request_repaint_after(16);
                     }
                 }
                 }
-                if let (Some(pixmap), Some(raster)) = (raster_pixmap, self.raster.as_mut()) {
-                    raster.present(ctx, &pixmap, self.dpi);
-                    raster.put_back(pixmap);
+                if let Some(r) = raster.as_mut() {
+                    let present_started = std::time::Instant::now();
+                    if r.gdi {
+                        r.present_gdi(self.hwnd);
+                    } else {
+                        r.present_composition(ctx, self.dpi);
+                    }
+                    r.present_ms = present_started.elapsed().as_secs_f64() * 1000.0;
+                    r.frame_ms = paint_started.elapsed().as_secs_f64() * 1000.0;
                 }
-                let _ = ctx.EndDraw(None, None);
+                if !gdi {
+                    let _ = ctx.EndDraw(None, None);
+                }
             }
-            let _ = renderer.present();
+            if !gdi {
+                let _ = renderer.present();
+            }
+            if raster.is_some() {
+                // Idle for a while: the caches go (re-armed by every frame).
+                // SAFETY: a timer on the host's own window.
+                unsafe {
+                    let _ = SetTimer(Some(self.hwnd), RASTER_IDLE_TIMER_ID, RASTER_IDLE_MS, None);
+                }
+            }
+            self.raster = raster;
         }
         self.drawing = false;
         if std::mem::take(&mut self.resize_pending) {
@@ -1810,7 +1870,13 @@ impl Host {
         // The floating surfaces the frame requested, painted last into their own
         // top-level popup - over everything, the nav strip included, and free to
         // spill beyond the window's edges.
+        let overlays_started = std::time::Instant::now();
         self.render_overlays();
+        // The portable renderer's statistics count the popups too (paint to present of the frame).
+        if let Some(r) = self.raster.as_mut() {
+            r.frame_ms += overlays_started.elapsed().as_secs_f64() * 1000.0;
+            r.record_stats();
+        }
         // After everything that could have consumed a key this frame (the
         // page's own paint AND any popup it opened) - see
         // `forward_unhandled_keys`'s own doc.
@@ -2296,15 +2362,17 @@ impl Host {
                 match self.raster.as_mut() {
                     // The portable renderer: the surface rasterised on the CPU, then presented.
                     Some(raster) => {
-                        if let Some(mut pixmap) = Pixmap::new(w.max(1), h.max(1)) {
-                            {
-                                let painter = crate::raster::RasterPainter::new(&raster.ctx, &mut pixmap, scale, &self.theme, &ov.renderer.formats, visuals)
-                                    .with_parts(&ov.parts);
-                                painter.set_ground(TRANSPARENT);
-                                (req.paint)(&painter);
-                            }
-                            raster_present::draw_pixmap(ctx, &pixmap, self.dpi);
+                        // A popup's frame lives as long as the frame: rasterised in BGRA, uploaded, freed.
+                        let (pw, ph) = (w.max(1), h.max(1));
+                        let mut pixels = vec![0u8; pw as usize * ph as usize * 4];
+                        {
+                            let surface = kubuno_desktop_raster::Surface { data: &mut pixels, width: pw, height: ph, stride: pw as usize * 4, bgra: true };
+                            let painter = crate::raster::RasterPainter::with_surface(&raster.ctx, surface, scale, &self.theme, &ov.renderer.formats, visuals)
+                                .with_parts(&ov.parts);
+                            painter.set_ground(TRANSPARENT);
+                            (req.paint)(&painter);
                         }
+                        raster_present::draw_pixels(ctx, &pixels, pw, ph, self.dpi);
                     }
                     None => {
                         if let Ok(painter) = Painter::new(&ov.renderer, &self.theme, visuals, &ov.parts) {
@@ -2700,7 +2768,26 @@ unsafe extern "system" fn wndproc(
                 LRESULT(0)
             }
             WM_SIZE => {
+                // A minimised window gives back the portable renderer's caches (its frame stays).
+                if wparam.0 as u32 == SIZE_MINIMIZED {
+                    if let Some(r) = host.raster.as_mut() {
+                        r.trim();
+                    }
+                }
                 host.resize();
+                LRESULT(0)
+            }
+            WM_SHOWWINDOW if wparam.0 == 0 => {
+                if let Some(r) = host.raster.as_mut() {
+                    r.trim();
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_TIMER if wparam.0 == RASTER_IDLE_TIMER_ID => {
+                let _ = KillTimer(Some(hwnd), RASTER_IDLE_TIMER_ID);
+                if let Some(r) = host.raster.as_mut() {
+                    r.trim();
+                }
                 LRESULT(0)
             }
             WM_KUBUNO_RESIZE_PAGE if host.parent.is_none() => {

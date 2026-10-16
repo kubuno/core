@@ -8,7 +8,9 @@
 //! Baselines are snapped to whole device pixels (as Direct2D snaps text vertically); horizontal
 //! positions keep a quarter-pixel phase, so advances accumulate exactly.
 
-use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::lru::Lru;
 
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
@@ -18,8 +20,8 @@ use tiny_skia::{FillRule, Mask, PathBuilder, Transform};
 /// Horizontal subpixel phases per pixel.
 pub const SUBPIXEL_STEPS: f32 = 4.0;
 
-/// Past this many glyph masks the cache is cleared (a UI uses a few hundred).
-const GLYPH_CACHE_LIMIT: usize = 16384;
+/// The glyph masks' memory budget (a UI uses a few hundred masks of a few hundred bytes).
+pub const GLYPH_CACHE_BYTES: usize = 2 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct GlyphKey {
@@ -35,13 +37,21 @@ struct GlyphKey {
 }
 
 /// A rasterised glyph: coverage (0..=255) in a `width` x `height` box whose top-left corner sits at
-/// (`left`, `top`) device pixels from the glyph origin on the baseline.
+/// (`left`, `top`) device pixels from the glyph origin on the baseline. `hash` identifies the
+/// mask's content (the key it was rasterised from).
 pub struct GlyphMask {
     pub left: i32,
     pub top: i32,
     pub width: u32,
     pub height: u32,
     pub coverage: Vec<u8>,
+    pub hash: u64,
+}
+
+impl GlyphMask {
+    fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.coverage.capacity()
+    }
 }
 
 /// A glyph under any linear transform (rotated, sheared, unequally scaled text): its 2x2 matrix in
@@ -57,13 +67,23 @@ struct TransformedKey {
     phase: (u8, u8),
 }
 
-#[derive(Default)]
+/// The glyph masks, shared (`Arc`) with the frame's display list, within [`GLYPH_CACHE_BYTES`].
 pub struct GlyphCache {
-    masks: HashMap<GlyphKey, Option<GlyphMask>>,
-    transformed: HashMap<TransformedKey, Option<GlyphMask>>,
+    masks: Lru<GlyphKey, Option<Arc<GlyphMask>>>,
+    transformed: Lru<TransformedKey, Option<Arc<GlyphMask>>>,
     /// Statistics for the parity report.
     pub hits: u64,
     pub misses: u64,
+}
+
+impl Default for GlyphCache {
+    fn default() -> Self {
+        Self { masks: Lru::new(GLYPH_CACHE_BYTES), transformed: Lru::new(GLYPH_CACHE_BYTES / 4), hits: 0, misses: 0 }
+    }
+}
+
+fn size_of(mask: &Option<Arc<GlyphMask>>) -> usize {
+    mask.as_ref().map_or(0, |m| m.bytes())
 }
 
 impl GlyphCache {
@@ -81,23 +101,18 @@ impl GlyphCache {
         phase: u8,
         coords: &[skrifa::instance::NormalizedCoord],
         skew: f32,
-    ) -> Option<&GlyphMask> {
+    ) -> Option<Arc<GlyphMask>> {
         let key = GlyphKey { font: font_id, index, glyph, ppem: ppem.to_bits(), phase, skew: skew.to_bits() };
-        if self.masks.contains_key(&key) {
+        if let Some(found) = self.masks.get(&key) {
             self.hits += 1;
-        } else {
-            self.misses += 1;
-            if self.masks.len() >= GLYPH_CACHE_LIMIT {
-                self.masks.clear();
-            }
-            let mask = rasterize(data, index, glyph, ppem, phase as f32 / SUBPIXEL_STEPS, coords, skew);
-            self.masks.insert(key, mask);
+            return found.clone();
         }
-        self.masks.get(&key).and_then(Option::as_ref)
+        self.misses += 1;
+        let mask = rasterize(data, index, glyph, ppem, phase as f32 / SUBPIXEL_STEPS, coords, skew, crate::geom::fx_hash(&key)).map(Arc::new);
+        self.masks.insert(key, mask.clone(), size_of(&mask));
+        mask
     }
-}
 
-impl GlyphCache {
     /// The mask of `glyph` at `size` units per em under the linear map `matrix` (device pixels per
     /// unit: sx, ky, kx, sy), with its origin at the subpixel `phase` (quarters of a pixel).
     #[allow(clippy::too_many_arguments)]
@@ -112,7 +127,7 @@ impl GlyphCache {
         skew: f32,
         matrix: [f32; 4],
         phase: (u8, u8),
-    ) -> Option<&GlyphMask> {
+    ) -> Option<Arc<GlyphMask>> {
         let q = |v: f32| libm::roundf(v * 4096.0) as i32;
         let key = TransformedKey {
             font: font_id,
@@ -123,27 +138,42 @@ impl GlyphCache {
             matrix: [q(matrix[0]), q(matrix[1]), q(matrix[2]), q(matrix[3])],
             phase,
         };
-        if !self.transformed.contains_key(&key) {
-            self.misses += 1;
-            if self.transformed.len() >= GLYPH_CACHE_LIMIT {
-                self.transformed.clear();
-            }
-            let mask = outline(data, index, glyph, size, coords, skew).and_then(|path| {
-                let (px, py) = (phase.0 as f32 / SUBPIXEL_STEPS, phase.1 as f32 / SUBPIXEL_STEPS);
-                let t = Transform::from_row(matrix[0], matrix[1], matrix[2], matrix[3], px, py);
-                let b = path.bounds().transform(t)?;
-                let left = libm::floorf(b.left()) as i32 - 1;
-                let top = libm::floorf(b.top()) as i32 - 1;
-                let (width, height) = (((libm::ceilf(b.right()) as i32 + 1) - left).max(1) as u32, ((libm::ceilf(b.bottom()) as i32 + 1) - top).max(1) as u32);
-                let mut mask = Mask::new(width, height)?;
-                mask.fill_path(&path, FillRule::Winding, true, t.post_translate(-left as f32, -top as f32));
-                Some(GlyphMask { left, top, width, height, coverage: mask.data().to_vec() })
-            });
-            self.transformed.insert(key, mask);
-        } else {
+        if let Some(found) = self.transformed.get(&key) {
             self.hits += 1;
+            return found.clone();
         }
-        self.transformed.get(&key).and_then(Option::as_ref)
+        self.misses += 1;
+        let hash = crate::geom::fx_hash(&key);
+        let mask = outline(data, index, glyph, size, coords, skew).and_then(|path| {
+            let (px, py) = (phase.0 as f32 / SUBPIXEL_STEPS, phase.1 as f32 / SUBPIXEL_STEPS);
+            let t = Transform::from_row(matrix[0], matrix[1], matrix[2], matrix[3], px, py);
+            let b = path.bounds().transform(t)?;
+            let left = libm::floorf(b.left()) as i32 - 1;
+            let top = libm::floorf(b.top()) as i32 - 1;
+            let (width, height) = (((libm::ceilf(b.right()) as i32 + 1) - left).max(1) as u32, ((libm::ceilf(b.bottom()) as i32 + 1) - top).max(1) as u32);
+            let mut mask = Mask::new(width, height)?;
+            mask.fill_path(&path, FillRule::Winding, true, t.post_translate(-left as f32, -top as f32));
+            Some(Arc::new(GlyphMask { left, top, width, height, coverage: mask.data().to_vec(), hash }))
+        });
+        self.transformed.insert(key, mask.clone(), size_of(&mask));
+        mask
+    }
+
+    /// Memory held by the masks.
+    pub fn bytes(&self) -> usize {
+        self.masks.bytes() + self.transformed.bytes()
+    }
+
+    /// Drops the masks the recent frames did not use (`ticks` lookups ago).
+    pub fn evict_unused(&mut self, ticks: u64) {
+        self.masks.evict_unused(ticks);
+        self.transformed.evict_unused(ticks);
+    }
+
+    /// Gives every mask back.
+    pub fn clear(&mut self) {
+        self.masks.clear();
+        self.transformed.clear();
     }
 }
 
@@ -202,6 +232,7 @@ pub fn outline(data: &[u8], index: u32, glyph: u32, size: f32, coords: &[skrifa:
     pen.builder.finish()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rasterize(
     data: &[u8],
     index: u32,
@@ -210,6 +241,7 @@ fn rasterize(
     dx: f32,
     coords: &[skrifa::instance::NormalizedCoord],
     skew: f32,
+    hash: u64,
 ) -> Option<GlyphMask> {
     let font = FontRef::from_index(data, index).ok()?;
     let outlines = font.outline_glyphs();
@@ -227,5 +259,5 @@ fn rasterize(
     let (width, height) = ((right - left).max(1) as u32, (bottom - top).max(1) as u32);
     let mut mask = Mask::new(width, height)?;
     mask.fill_path(&path, FillRule::Winding, true, Transform::from_translate(-left as f32, -top as f32));
-    Some(GlyphMask { left, top, width, height, coverage: mask.data().to_vec() })
+    Some(GlyphMask { left, top, width, height, coverage: mask.data().to_vec(), hash })
 }

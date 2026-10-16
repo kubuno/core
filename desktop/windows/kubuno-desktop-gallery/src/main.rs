@@ -25,14 +25,15 @@
 //!
 //! ```text
 //! kubuno-desktop-gallery --render-to-png DIR [--pages all|a,b] [--themes light,dark]
-//!     [--backends raster,d2d] [--scales 1,2] [--size 1280x900] [--frames 4] [--time N]
+//!     [--backends raster,d2d] [--scales 1,2] [--size 1280x900] [--frames 4] [--time N] [--damage]
 //! kubuno-desktop-gallery --compare DIR [--reference d2d] [--other raster]
 //! ```
 //!
 //! `--render-to-png` writes `DIR/<backend>/<page>-<theme>-<scale>.png` (each render on a fresh UI
 //! thread, so no page state leaks from one render into the next) and `DIR/times-<os>.txt`;
 //! `--compare` writes the SSIM, the pixel and the shape comparison of every pair to
-//! `DIR/compare.txt`, with a heat map of the differences per pair in `DIR/diff/`.
+//! `DIR/compare.txt`, with a heat map of the differences per pair in `DIR/diff/`. `--damage` makes the raster frames after
+//! the first redraw only the tiles whose content changed (as a window does); the PNG is the same.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -348,6 +349,8 @@ fn render_all(dir: &Path, args: &[String]) -> Result<(), String> {
     let frames: usize = arg_value(args, "--frames").and_then(|s| s.parse().ok()).unwrap_or(4);
     // `--time N`: N more frames on top, timed (the first `frames` warm the caches).
     let timed: usize = arg_value(args, "--time").and_then(|s| s.parse().ok()).unwrap_or(0);
+    // `--damage`: the raster frames after the first redraw only the tiles that changed, as a window does.
+    let damage = args.iter().any(|a| a == "--damage");
     // The parity comparison sets the interface in the bundled UI font on both backends (decision D1).
     #[cfg(windows)]
     kubuno_drive_desktop_app_controls::renderer::set_bundled_ui_fonts(!args.iter().any(|a| a == "--system-ui-font"));
@@ -365,6 +368,7 @@ fn render_all(dir: &Path, args: &[String]) -> Result<(), String> {
                     opts.frames = frames + timed;
                     opts.chrome = host::Chrome::Kubuno;
                     opts.title = TITLE.to_string();
+                    opts.damage = damage;
                     // A fresh UI thread per render: the pages keep their state in thread-locals.
                     let rendered = std::thread::spawn(move || -> Result<(offscreen::Rendered, u64), String> {
                         #[cfg(windows)]
@@ -394,6 +398,21 @@ fn render_all(dir: &Path, args: &[String]) -> Result<(), String> {
                         rendered.frame_ms.first().copied().unwrap_or(0.0),
                         kubuno_desktop_raster::compare::fnv64(&std::fs::read(&path).map_err(|e| e.to_string())?)
                     );
+                    if !rendered.raster.is_empty() {
+                        let timed_stats = &rendered.raster[frames.min(rendered.raster.len().saturating_sub(1))..];
+                        let med = |mut v: Vec<f64>| {
+                            v.sort_by(|a, b| a.total_cmp(b));
+                            v.get(v.len() / 2).copied().unwrap_or(0.0)
+                        };
+                        let record = med(timed_stats.iter().map(|s| s.record_ms).collect());
+                        let raster = med(timed_stats.iter().map(|s| s.raster_ms).collect());
+                        let last = rendered.raster.last().copied().unwrap_or_default();
+                        let _ = writeln!(
+                            report,
+                            "    record {record:.2} ms, raster {raster:.2} ms (medians), last frame {}/{} tiles redrawn on {} thread(s), {} ops",
+                            last.dirty_tiles, last.tiles, last.threads, last.ops
+                        );
+                    }
                     let n = rendered.frame_ms.len().max(1) as f64;
                     if !rendered.profile.is_empty() {
                         let _ = writeln!(report, "    clip masks rasterised: {:.1} per frame", masks as f64 / n);

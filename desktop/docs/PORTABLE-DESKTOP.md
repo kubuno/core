@@ -875,19 +875,116 @@ Frame times at 2560 x 1600 (scale 2, median, steady frames, full repaint, single
 | Documents rich fixture | 27.3 ms | - | - | 11.2 ms | 8.3 ms |
 | Documents three pages | 17.8 ms | - | - | 5.5 ms | 4.6 ms |
 
-Notes for M7 (tiles and damage): a full repaint costs 2-3x Direct2D, so the switch needs damage tracking.
-Profile of a Documents frame (`KUBUNO_RASTER_PROFILE=1`): path fills ~9 ms (page backgrounds and watermark go
-through the generic path filler: route axis-aligned rect and rounded-rect paths to the fast fills), text ~5.7 ms,
-image scaling ~4 ms (cache the scaled bitmap per zoom), the presenter's RGBA to BGRA copy ~16 MB per frame (present
-damaged tiles only). Proposed model: 256 px device tiles, a per-tile hash of the display-list commands that touch it,
-repaint only tiles whose hash changed, clip masks built per tile instead of per clip box, layers bounded to the
-tile, and parallel tiles (the canvas is `!Send` today; a per-thread `RasterContext` is needed).
+Notes for M7 (tiles and damage), as written at the end of M2: a full repaint cost 2-3x Direct2D, so the switch
+needed damage tracking. These notes were acted on by the performance work below.
+
+**Performance (the renderer part of M7, pulled forward; 2026-10-16, branch `wip/portable-s1`).** The CPU renderer
+is now a display-list renderer with tile damage and all-core rasterisation; see 5.3.1.
 
 Remaining for M3/M4: frozen recipes for the UxTheme themed parts; image decoders off Windows (only PNG is decoded there; SVG,
 JPEG and ICO still go through WIC/Direct2D); fonts to bundle for fallback and monospace (D7) so all pages are identical; DirectWrite line-break parity
 for emergency breaks; the window/presenter layer of each platform (the raster presenter exists only on Win32);
 office Documents' painter port onto `&dyn Canvas` (prepared in a scratch copy, not committed in the module
 repository) and its crate moves.
+
+#### 5.3.1 Renderer performance (M7, pulled forward, 2026-10-16)
+
+**Profile first (M2 code, release, 2560 x 1600, sampled with a stack-walking profiler).** Gallery pages: about a
+third of the time went into clip masks (every masked clip allocated, filled, combined and freed a 4 MB
+surface-sized mask), a fifth into large opaque fills streamed through 16 MB of memory several times per frame, a
+tenth into tiny-skia's supersampled scan conversion, the rest into glyph and shadow blending; the widgets' own code
+was about 1 %. Documents: the same masks, bicubic image sampling (~8 %), masked path fills. Build settings changed
+nothing measurable on that code (fat LTO with one codegen unit, `x86-64-v2`, `x86-64-v3`: within the noise of this
+4-vCPU machine): the costs were memory traffic and algorithms, not instruction selection.
+
+**What the renderer does now** (`common/kubuno-desktop-raster`):
+
+1. **Record, then rasterise.** The canvas (`canvas.rs`) runs the paint code and resolves every call into
+   device-space ops (`display.rs`): text shaped and its glyph masks looked up, shapes flattened into fixed-point
+   geometry (cached), images turned into paints, clips into clip nodes. Each op carries its INK bounds (every pixel
+   it can write, anti-aliasing, glyph overhang, shadow blur and the 2 DIP focus outline included, cut by its clips)
+   and a content hash. Recording a gallery page costs 0.2-0.5 ms.
+2. **An exact-area scan converter for any rectangle** (`scan.rs`): the cell algorithm of FreeType/AGG in integer
+   arithmetic, with every edge/row and edge/column crossing computed in closed form from the edge's global end
+   points. Rasterising a sub-rectangle only selects rows and columns (the covers of cells left of it are folded with
+   the same closed forms): **a tile gets exactly the bytes of a whole-surface pass**. Solid interiors come out as
+   spans (fills), so a large rounded rect costs its two edges per row plus a memset. It replaces tiny-skia's path
+   filling for rects, rounded rects, strokes (tiny-skia's stroker builds the outline), icons, paths, clip masks and
+   layer clips; tiny-skia still rasterises glyph masks (cached) and parses/strokes paths.
+3. **Translation-exact coordinates.** Device position = linear map of the local point + fractional translation,
+   rounded to 1/256 px, + the whole-pixel offset added last in integers. Content moved by whole device pixels is the
+   same geometry with another offset: the same pixels moved (the precondition of a scroll blit, below).
+4. **Integer blending on 16-bit lanes** (`blend.rs`): source-over and its variants written four pixels at a time so
+   the compiler vectorises them with plain SSE2/NEON multiplies (identical results on every CPU, no target feature
+   needed). Clip masks are tile-sized and summarised per row (zero outside `[nz0, nz1)`, full inside
+   `[full0, full1)`): drawing through a rounded clip only pays per-pixel masking on its anti-aliased rim.
+5. **Images as a paint** (`sample.rs`): tiny-skia's filters (nearest, bilinear, its bicubic) evaluated per device
+   pixel from global coordinates; axis-aligned draws are separable (column taps kept for the span, a vertical pass per
+   source column). No scaled copy is kept. Gradients: a 256-entry LUT per brush (`gradient.rs`).
+6. **Tiles and damage** (`tiles.rs`): 128 px tiles; each tile's hash folds the hashes of the ops that touch it, in
+   order. A frame rasterises only the tiles whose hash changed; between frames only the hashes are kept (one `u64`
+   per tile: 260 for 2560 x 1600). Opacity layers are cut to the bounds of what was drawn in them.
+7. **All cores.** Dirty tiles are rasterised in horizontal strips (contiguous rows: disjoint slices of the one frame
+   buffer, no unsafe sharing), handed out one at a time from a shared queue to every logical CPU, the calling (UI)
+   thread included (`in_place_scope` on one process-wide rayon pool whose idle threads sleep). Strips get thinner
+   with more threads (at least two per thread). Below four tiles' worth of dirty pixels the frame stays on the
+   calling thread. `KUBUNO_RENDER_THREADS=n` overrides the count.
+8. **Bounded caches** (`lru.rs`): byte caps with least-recently-used eviction - glyph masks 2 MB (+0.5 MB for rotated
+   text), shaped text 2 MB, flattened shapes 1 MB, shadows 1 MB, image icons 1 MB - released when the window is
+   minimised, hidden or idle for 10 s. Shadows are stored as their edge bands only (rows and columns away from the
+   corners repeat one value, bit for bit): a dialog's shadow takes kilobytes instead of megabytes.
+9. **Present on Windows** (`controls/src/host/raster_present.rs`): the usual window is rasterised straight into its
+   DIB section in BGRA (the channel order is a property of the target; source-over treats red and blue alike, so the
+   BGRA frame is the RGBA frame with its bytes swapped, exactly) and the dirty rectangles are `BitBlt`ed: no swap
+   chain, no second copy. Floating panels and host-rounded windows (per-pixel alpha) keep their composition swap
+   chain and upload only the dirty rectangles into a kept bitmap. `KUBUNO_RASTER_OVERLAY=1` shows the frame times,
+   `KUBUNO_RASTER_STATS=<file>` logs them per frame.
+
+**Determinism.** Unit tests render a scene using every op kind (rotated and gradient text, layers with clip paths,
+nested rounded clips, scaled and 1:1 images, shadows, erasing, scroll offsets, transforms) with tiles of 16, 37, 64,
+128, 256 and 300 px and 1, 2, 3, 4, 8, 16 and the machine's number of threads, and incrementally (only the damaged
+tiles of a sequence of frames): every result is byte-identical to the single-threaded whole-surface render; the BGRA
+render is the RGBA render swapped. The 80 gallery renders (light/dark, scale 1 and 2) are byte-identical between
+the single-threaded whole-surface render and tiles + damage on 1, 2, 3, 4 and 8 threads, and odd tiles (61 px).
+
+**Notes for M4 (presenters).** Render straight into the buffer the presenter hands over, in its byte order: the
+renderer writes RGBA or BGRA rows with any stride (`Surface`), so no conversion pass is needed anywhere.
+
+| OS | Buffer format | Present |
+|---|---|---|
+| Windows (done) | DIB section, BGRA (`BI_RGB` 32 bpp, top-down) | `BitBlt` of the dirty rectangles; composition swap chain kept for per-pixel-alpha windows (dirty rectangles uploaded into a kept bitmap). A DXGI flip-model swap chain with `Present1` dirty/scroll rectangles is a later option: it needs the CPU frame plus 2-3 back buffers (+32-48 MB at 2560 x 1600) and copying the union of the last frames' dirty rectangles. |
+| Wayland | `wl_shm` `argb8888`/`xrgb8888` (mandatory; BGRA bytes in memory on little-endian) - `abgr8888` (RGBA bytes) is optional and needs no change either | `wl_surface.damage_buffer` per dirty rectangle; two buffers from one pool, re-copying the previous frame's damage into the buffer being reused (buffer age) |
+| X11 | 32-bit visual, BGRA bytes (little-endian `ZPixmap`) | MIT-SHM `XShmPutImage` per dirty rectangle (plain `XPutImage` fallback); Present extension for pacing |
+| macOS | `IOSurface` (or `CGBitmapContext`) with `kCGImageAlphaPremultipliedFirst` + `kCGBitmapByteOrder32Little` (BGRA bytes), or `PremultipliedLast` + `ByteOrder32Big` (RGBA bytes) | a `CALayer` whose contents is the IOSurface, locked and updated over the dirty rectangles in place (no new CGImage per frame) |
+
+**Notes for M7 (what is left).** (1) *Scrolling*: see the measurements below; the coordinates are already
+translation-exact (whole-pixel moves give identical pixels), so an in-place scroll blit (memmove the rows inside the
+scroll clip, rasterise the exposed strip and what is drawn over the scrolled content) can be added without changing
+widgets, by detecting a clip whose content hashes the same as last frame at another whole-pixel offset (per-op
+hashes relative to the integer offset). (2) *Application cost*: in Kubuno Documents most of an interactive frame is
+the application's own paint and layout code, not the renderer (below). (3) Popups still use a composition swap
+chain per open popup and wait for `DwmFlush` when they appear (16 ms at 60 Hz); a layered window updated with
+`UpdateLayeredWindowIndirect` would remove both. (4) The D2D backend stays the default until the owner's review of
+the switch.
+
+**Shared with the mobile renderer (`core/mobile/common/kubuno-mobile-render`).** Everything below the `Canvas`
+implementation is independent of the desktop framework and could move to a `kubuno-render-core` crate used by both:
+
+| File | API | Depends on |
+|---|---|---|
+| `geom.rs` | `Geometry`, `Builder` (move/line/quad/cubic/close in device units), `from_path`, `rect`, `Linear`, `Fx` hasher | tiny-skia `Path` (input only), libm |
+| `scan.rs` | `Scanner::fill(geom, anchor, region, sink)`, `IRect`, `Sink`, `MaskSink` | nothing |
+| `blend.rs` | `View`, `Coverage`, `MaskRow`, `clip_parts`, the source-over kernels | `kubuno-desktop-gfx::Color` (for `premul8`) |
+| `gradient.rs`, `sample.rs` | `resolve(brush, affine)`, `Gradient::at`, `ImagePaint::row` | `kubuno-desktop-gfx` (`Brush`, `Image`) |
+| `glyphs.rs` | `GlyphCache` (masks per font/glyph/size/phase, transformed glyphs) | skrifa, tiny-skia `Mask` |
+| `lru.rs` | `Lru` (byte-capped, LRU, idle eviction) | std |
+| `display.rs`, `render.rs`, `tiles.rs` | `DisplayList`/`Op`/`ClipNode`, `render_region`, `render`/`render_with`, `Damage`, `Surface`, `FrameStats` | the above, rayon |
+| `shadow.rs` | compact layered `box-shadow` maps | `ShadowLayer`/`Rect` of `kubuno-drive-desktop-app-controls` (to move into `gfx`) |
+
+Desktop-only: `canvas.rs` (the `Canvas` implementation: recording, Direct2D-compatible snapping and text box rules),
+`text.rs` (parley over the bundled Selawik and the OS document fonts), `images.rs` (icon hooks). The mobile renderer
+would record its `HostCanvas` calls into the same ops (its view tree is already retained, so damage per element is
+natural) and present the strips it gets back.
 
 ### 5.4 Effort (person-weeks, indicative)
 

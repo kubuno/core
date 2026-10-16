@@ -46,6 +46,30 @@ impl<'a> RasterPainter<'a> {
         }
     }
 
+    /// A paint pass into `surface` (RGBA or BGRA rows: a window's DIB section, for instance).
+    pub fn with_surface(
+        ctx: &'a RasterContext,
+        surface: kubuno_desktop_raster::Surface<'a>,
+        scale: f32,
+        theme: &'a Theme,
+        formats: &'a TextFormats,
+        visuals: &'a Visuals,
+    ) -> Self {
+        install_icon_hooks();
+        let canvas = RasterCanvas::with_surface(ctx, surface, scale, theme, formats).with_offset_observer(&crate::host::shift_content_offset);
+        Self {
+            canvas,
+            visuals,
+            #[cfg(windows)]
+            parts: None,
+        }
+    }
+
+    /// Rasterises only what changed since the last frame `damage` tracked (the same surface's).
+    pub fn with_damage(self, damage: &'a mut kubuno_desktop_raster::Damage) -> Self {
+        Self { canvas: self.canvas.with_damage(damage), ..self }
+    }
+
     /// Draws themed parts with `parts` (uxtheme), Windows only.
     #[cfg(windows)]
     pub fn with_parts(mut self, parts: &'a crate::theme::ThemeRenderer) -> Self {

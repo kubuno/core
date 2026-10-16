@@ -319,6 +319,15 @@ const REPAINT_TIMER_ID: usize = 0x4B55;
 #[cfg(windows)]
 const WAKE_TIMER_ID: usize = 0x4B56;
 
+/// The `SetTimer` id that gives back the portable renderer's caches once a window has painted
+/// nothing for [`RASTER_IDLE_MS`].
+#[cfg(windows)]
+const RASTER_IDLE_TIMER_ID: usize = 0x4B57;
+
+/// How long a window painted with the portable renderer stays idle before its caches go.
+#[cfg(windows)]
+const RASTER_IDLE_MS: u32 = 10_000;
+
 /// Embedded mode only: how often the thread timer checks that the parent
 /// window still exists ([`parent_watch`]), in milliseconds.
 #[cfg(windows)]
