@@ -8,13 +8,20 @@
 //! (medium = Semibold).
 //!
 //! ```text
-//! s2-demo [--demo] [--seconds N] [--capture-dir DIR] [--log FILE] [--dark]
+//! s2-demo [--demo] [--seconds N] [--capture-dir DIR] [--log FILE] [--dark] [--present]
 //! ```
 //! `--demo` drives the scenario from inside (host-level input injection, 4.11): open the menu, pick
 //! an item, open the dialog, open the nested dialog, OK twice, type text and a synthetic pre-edit,
-//! maximise and restore. `--capture-dir` saves each window's own presented frames (PNG) at the key
-//! moments. Real OS input (mouse drags, IME) is driven from outside. The backend is chosen by
-//! `KUBUNO_PLATFORM` (win32, x11, wayland, appkit, winit).
+//! show a tooltip, maximise and restore. `--capture-dir` saves each window's own presented frames
+//! (PNG) at the key moments. Real OS input (mouse drags, IME) is driven from outside. The backend
+//! is chosen by `KUBUNO_PLATFORM` (win32, x11, wayland, appkit, winit).
+//!
+//! Windows paint through [`Platform::draw`]: the raster canvas renders straight into the frame
+//! buffer the backend lends, in its byte order, redrawing only the tiles that changed (tile
+//! damage), and the backend shows the changed rectangles. `--present` uses the older path instead
+//! (a full RGBA pixmap per window, presented whole) for comparison. The menu and the tooltip have
+//! rounded corners and a shadow in a transparent margin (per-pixel alpha); the tooltip lets the
+//! pointer through.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -27,10 +34,10 @@ use std::time::{Duration, Instant};
 use kubuno_desktop_gfx::{Color, TextAlign, TextFormat};
 use kubuno_desktop_platform::keys::vk;
 use kubuno_desktop_platform::{
-    Chrome, Cursor, Event, MouseButton, Placement, Platform, PopupSpec, RectD, WindowId, WindowSpec,
+    Chrome, Cursor, Event, FrameBuffer, MouseButton, PixelRect, Placement, Platform, PopupSpec, RectD, WindowId, WindowSpec,
 };
 use kubuno_desktop_raster::tiny_skia::Pixmap;
-use kubuno_desktop_raster::{encode_png, RasterCanvas, RasterContext};
+use kubuno_desktop_raster::{encode_png, Damage, RasterCanvas, RasterContext};
 use kubuno_drive_desktop_app_controls::{Canvas, Rect, TextFormats, Theme};
 
 /// The framework's MEDIUM text step; the portable text engine draws it with Selawik Semibold.
@@ -41,6 +48,9 @@ const TOKEN_CARET: u64 = 1;
 const TOKEN_SCRIPT: u64 = 100;
 const TOKEN_EXIT: u64 = 2;
 const TOKEN_WORKER: u64 = 7;
+const TOKEN_TOOLTIP: u64 = 8;
+/// The transparent margin around the menu and the tooltip that holds their shadow (DIP).
+const SHADOW_M: f32 = 10.0;
 
 struct Options {
     demo: bool,
@@ -48,6 +58,15 @@ struct Options {
     capture_dir: Option<PathBuf>,
     log: Option<PathBuf>,
     dark: bool,
+    /// The whole-frame `present` path instead of `draw` (comparison).
+    present: bool,
+}
+
+/// Resident and peak memory of this process (Linux), in KB.
+fn memory_kb() -> Option<(u64, u64)> {
+    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    let field = |name: &str| s.lines().find(|l| l.starts_with(name)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse().ok());
+    Some((field("VmRSS:")?, field("VmHWM:")?))
 }
 
 /// What every window paints with, and the run's log.
@@ -61,6 +80,9 @@ struct Ui {
     /// Frames to save on the window's next paint: (window, file name).
     captures: RefCell<Vec<(WindowId, String)>>,
     fallback_font: Option<String>,
+    /// Frames drawn through `Platform::draw`, and the tiles they rasterised.
+    frames: Cell<u64>,
+    dirty_tiles: Cell<u64>,
 }
 
 impl Ui {
@@ -90,39 +112,79 @@ fn rd(rect: RectD) -> Rect {
     r(rect.x, rect.y, rect.w, rect.h)
 }
 
-/// A window's backing pixmap.
+/// A window's paint state: the tile damage of its frame buffer (and, for `--present`, its own
+/// pixmap).
 #[derive(Default)]
 struct Surface {
+    damage: Damage,
     pixmap: Option<Pixmap>,
 }
 
 impl Surface {
-    /// Paints with `f(canvas, width_dip, height_dip)` and presents; saves a capture if one is due.
-    fn paint(&mut self, ui: &Ui, p: &Platform, id: WindowId, f: impl FnOnce(&RasterCanvas, f32, f32)) {
+    /// Paints with `f(canvas, width_dip, height_dip)` on a `clear` background and shows the
+    /// result; saves a capture if one is due.
+    fn paint(&mut self, ui: &Ui, p: &Platform, id: WindowId, clear: Color, f: impl FnOnce(&RasterCanvas, f32, f32)) {
         let (w, h, scale) = p.size(id);
         if w == 0 || h == 0 {
             return;
         }
-        if self.pixmap.as_ref().is_none_or(|px| px.width() != w || px.height() != h) {
-            self.pixmap = Pixmap::new(w, h);
-        }
-        let Some(pixmap) = self.pixmap.as_mut() else { return };
-        {
-            let canvas = RasterCanvas::new(&ui.ctx, pixmap, scale, &ui.theme, &ui.formats);
-            canvas.clear(ui.theme.window_background);
-            f(&canvas, w as f32 / scale, h as f32 / scale);
-        }
-        p.present(id, w, h, pixmap.data());
         let due: Vec<String> = {
             let mut c = ui.captures.borrow_mut();
             let (mine, rest): (Vec<_>, Vec<_>) = c.drain(..).partition(|(win, _)| *win == id);
             *c = rest;
             mine.into_iter().map(|(_, n)| n).collect()
         };
-        if let Some(dir) = &ui.options.capture_dir {
+        // The frame as premultiplied RGBA, only when a capture is due.
+        let mut captured: Option<Vec<u8>> = None;
+        if ui.options.present {
+            if self.pixmap.as_ref().is_none_or(|px| px.width() != w || px.height() != h) {
+                self.pixmap = Pixmap::new(w, h);
+            }
+            let Some(pixmap) = self.pixmap.as_mut() else { return };
+            {
+                let canvas = RasterCanvas::new(&ui.ctx, pixmap, scale, &ui.theme, &ui.formats);
+                canvas.clear(clear);
+                f(&canvas, w as f32 / scale, h as f32 / scale);
+            }
+            p.present(id, w, h, pixmap.data());
+            if !due.is_empty() {
+                captured = Some(pixmap.data().to_vec());
+            }
+        } else {
+            let damage = &mut self.damage;
+            let mut f = Some(f);
+            let want_capture = !due.is_empty();
+            p.draw(id, w, h, &mut |fb: FrameBuffer<'_>| {
+                if fb.fresh {
+                    damage.invalidate();
+                }
+                {
+                    let surface = kubuno_desktop_raster::Surface { data: &mut fb.data[..], width: fb.width, height: fb.height, stride: fb.stride, bgra: fb.bgra };
+                    let canvas = RasterCanvas::with_surface(&ui.ctx, surface, scale, &ui.theme, &ui.formats).with_damage(&mut *damage);
+                    canvas.clear(clear);
+                    if let Some(f) = f.take() {
+                        f(&canvas, fb.width as f32 / scale, fb.height as f32 / scale);
+                    }
+                    let stats = canvas.finish();
+                    ui.frames.set(ui.frames.get() + 1);
+                    ui.dirty_tiles.set(ui.dirty_tiles.get() + stats.dirty_tiles as u64);
+                }
+                if want_capture {
+                    let mut rgba = Vec::with_capacity(fb.width as usize * fb.height as usize * 4);
+                    for row in fb.data.chunks(fb.stride).take(fb.height as usize) {
+                        for px in row[..fb.width as usize * 4].as_chunks::<4>().0 {
+                            rgba.extend_from_slice(&if fb.bgra { [px[2], px[1], px[0], px[3]] } else { [px[0], px[1], px[2], px[3]] });
+                        }
+                    }
+                    captured = Some(rgba);
+                }
+                damage.dirty.iter().map(|r| PixelRect::new(r.x0, r.y0, r.x1, r.y1)).collect()
+            });
+        }
+        if let (Some(dir), Some(rgba)) = (&ui.options.capture_dir, captured) {
             for name in due {
                 let path = dir.join(format!("{name}.png"));
-                match encode_png(w, h, pixmap.data()).map_err(|e| e.to_string()).and_then(|png| std::fs::write(&path, png).map_err(|e| e.to_string())) {
+                match encode_png(w, h, &rgba).map_err(|e| e.to_string()).and_then(|png| std::fs::write(&path, png).map_err(|e| e.to_string())) {
                     Ok(()) => ui.note(format!("capture {} ({w}x{h} px, scale {scale})", path.display())),
                     Err(e) => ui.note(format!("capture {name} failed: {e}")),
                 }
@@ -216,6 +278,9 @@ struct Checks {
     maximized_seen: bool,
     sizes: Vec<(u32, u32, f32)>,
     keys: u32,
+    /// Wheel travel in DIP (dx, dy) and the number of wheel events.
+    wheel: (f32, f32, u32),
+    tooltip_shown: bool,
 }
 
 struct Main {
@@ -235,6 +300,7 @@ struct Main {
     wakes: u64,
     menu: Option<WindowId>,
     menu_choice: Rc<RefCell<Option<String>>>,
+    tooltip: Option<WindowId>,
     dialog_result: String,
     last_event: String,
     script: usize,
@@ -306,7 +372,7 @@ impl Main {
         let backend = p.backend_name();
         let mut surface = std::mem::take(&mut self.surface);
         let this = &*self;
-        surface.paint(ui, p, id, |c, w, _h| {
+        surface.paint(ui, p, id, ui.theme.window_background, |c, w, _h| {
             let t = &ui.theme;
             paint_title_bar(ui, c, w, &format!("Kubuno S2 - platform layer ({backend})"), this.hover, this.pressed, true, maximized);
             let mut y = CAPTION_H + 12.0;
@@ -370,6 +436,10 @@ impl Main {
                 (!ck.texts.is_empty(), format!("Text committed: {}", ck.texts.iter().rev().take(4).rev().cloned().collect::<Vec<_>>().join(" | "))),
                 (ck.sizes.len() > 1, format!("Configured sizes seen: {} (maximised: {})", ck.sizes.len(), ck.maximized_seen)),
                 (this.ticks > 2 && this.wakes > 0, format!("Timer ticks {} | wakes from a worker thread {} | keys {}", this.ticks, this.wakes, ck.keys)),
+                (
+                    ck.wheel.2 > 0,
+                    format!("Wheel: {} events, travel dx {:.0} dy {:.0} DIP (dy > 0 = down) | tooltip shown: {}", ck.wheel.2, ck.wheel.0, ck.wheel.1, ck.tooltip_shown),
+                ),
             ];
             for (ok, line) in lines {
                 let mark = if ok { t.success } else { t.text_tertiary };
@@ -460,7 +530,7 @@ fn open_dialog(p: &Platform, ui: &Rc<Ui>, owner: WindowId, level: u32) -> Option
                     let depth = p.loop_depth();
                     let ui3 = &*ui2;
                     let mut surface = std::mem::take(&mut d.surface);
-                    surface.paint(ui3, p, id, |c, w, h| {
+                    surface.paint(ui3, p, id, ui3.theme.window_background, |c, w, h| {
                         let t = &ui3.theme;
                         paint_title_bar(ui3, c, w, &format!("Modal dialog {level}"), hover, pressed, false, false);
                         c.text("Save the changes to \"Rapport annuel.kbdoc\"?", &r(20.0, CAPTION_H + 14.0, w - 40.0, 26.0), &ui3.fmt(15.5, MEDIUM), &t.text_primary, false);
@@ -556,7 +626,9 @@ fn menu_height() -> f32 {
     8.0 + MENU_ITEMS.iter().map(|i| if *i == "-" { SEP_H } else { ITEM_H }).sum::<f32>()
 }
 
+/// The item under popup coordinate `y` (the popup has a transparent shadow margin).
 fn menu_item_at(y: f32) -> Option<usize> {
+    let y = y - SHADOW_M;
     let mut top = 4.0;
     for (i, item) in MENU_ITEMS.iter().enumerate() {
         let h = if *item == "-" { SEP_H } else { ITEM_H };
@@ -573,7 +645,7 @@ fn menu_item_center(index: usize) -> (f32, f32) {
     for (i, item) in MENU_ITEMS.iter().enumerate() {
         let h = if *item == "-" { SEP_H } else { ITEM_H };
         if i == index {
-            return (MENU_W / 2.0, top + h / 2.0);
+            return (SHADOW_M + MENU_W / 2.0, SHADOW_M + top + h / 2.0);
         }
         top += h;
     }
@@ -590,7 +662,16 @@ fn open_menu(p: &Platform, ui: &Rc<Ui>, main: &Rc<RefCell<Main>>, parent: Window
     let ui2 = ui.clone();
     let main2 = Rc::downgrade(main);
     let choice = main.borrow().menu_choice.clone();
-    let spec = PopupSpec { parent, anchor, width: MENU_W, height: menu_height(), placement: Placement::Below, grab: true };
+    // The popup holds the menu and its shadow margin: the anchor moves by the margin so the
+    // visible menu starts at the button's bottom-left corner.
+    let spec = PopupSpec {
+        parent,
+        anchor: anchor.offset(-SHADOW_M, -SHADOW_M),
+        width: MENU_W + 2.0 * SHADOW_M,
+        height: menu_height() + 2.0 * SHADOW_M,
+        placement: Placement::Below,
+        grab: true,
+    };
     let (parent_w_px, parent_h_px, parent_scale) = p.size(parent);
     let (parent_w, parent_h) = (parent_w_px as f32 / parent_scale, parent_h_px as f32 / parent_scale);
     let result = p.create_popup(&spec, move |p, e| {
@@ -600,8 +681,9 @@ fn open_menu(p: &Platform, ui: &Rc<Ui>, main: &Rc<RefCell<Main>>, parent: Window
             let mut m = state.borrow_mut();
             match e {
                 Event::PopupPlaced { x, y, .. } => {
-                    // How far the popup reaches outside the window, on whichever side (it may have
-                    // flipped above the button or slid on a small screen).
+                    // How far the visible menu reaches outside the window, on whichever side (it
+                    // may have flipped above the button or slid on a small screen).
+                    let (x, y) = (*x + SHADOW_M, *y + SHADOW_M);
                     let overflow = [(y + menu_height()) - parent_h, (x + MENU_W) - parent_w, -y, -x].into_iter().fold(f32::MIN, f32::max);
                     ui2.note(format!(
                         "menu popup placed at ({x:.1}, {y:.1}) DIP relative to the window ({parent_w:.1} x {parent_h:.1} DIP, popup {MENU_W} x {:.1}): overflow {overflow:.1} DIP",
@@ -609,7 +691,7 @@ fn open_menu(p: &Platform, ui: &Rc<Ui>, main: &Rc<RefCell<Main>>, parent: Window
                     ));
                     if let Some(main) = main2.upgrade() {
                         if let Ok(mut mm) = main.try_borrow_mut() {
-                            mm.checks.popup_overflow = Some((*x, *y, overflow));
+                            mm.checks.popup_overflow = Some((x, y, overflow));
                         }
                     }
                 }
@@ -617,22 +699,26 @@ fn open_menu(p: &Platform, ui: &Rc<Ui>, main: &Rc<RefCell<Main>>, parent: Window
                     let hover = m.hover;
                     let ui3 = &*ui2;
                     let mut surface = std::mem::take(&mut m.surface);
-                    surface.paint(ui3, p, id, |c, w, h| {
+                    surface.paint(ui3, p, id, Color::TRANSPARENT, |c, w, h| {
                         let t = &ui3.theme;
-                        c.fill_rounded(&r(0.0, 0.0, w, h), 0.0, &t.flyout_background);
-                        c.stroke_rounded(&r(0.0, 0.0, w, h), 0.0, &t.flyout_border);
-                        let mut top = 4.0;
+                        // Rounded corners and a shadow in the transparent margin (per-pixel alpha).
+                        let card = r(SHADOW_M, SHADOW_M, w - 2.0 * SHADOW_M, h - 2.0 * SHADOW_M);
+                        c.draw_card_shadow(&card, 8.0);
+                        c.fill_rounded(&card, 8.0, &t.flyout_background);
+                        c.stroke_rounded(&card, 8.0, &t.flyout_border);
+                        let (x0, w) = (SHADOW_M, w - 2.0 * SHADOW_M);
+                        let mut top = SHADOW_M + 4.0;
                         for (i, item) in MENU_ITEMS.iter().enumerate() {
                             if *item == "-" {
-                                c.fill_rounded(&r(12.0, top + 4.0, w - 24.0, 1.0), 0.0, &t.divider);
+                                c.fill_rounded(&r(x0 + 12.0, top + 4.0, w - 24.0, 1.0), 0.0, &t.divider);
                                 top += SEP_H;
                                 continue;
                             }
-                            let rect = r(4.0, top, w - 8.0, ITEM_H);
+                            let rect = r(x0 + 4.0, top, w - 8.0, ITEM_H);
                             if hover == Some(i) {
                                 c.fill_rounded(&rect, 4.0, &t.control_fill_hover);
                             }
-                            c.text(item, &r(16.0, top, w - 32.0, ITEM_H), &ui3.fmt(13.5, if i == 0 { MEDIUM } else { 400 }), &t.text_primary, false);
+                            c.text(item, &r(x0 + 16.0, top, w - 32.0, ITEM_H), &ui3.fmt(13.5, if i == 0 { MEDIUM } else { 400 }), &t.text_primary, false);
                             top += ITEM_H;
                         }
                     });
@@ -689,6 +775,51 @@ fn open_menu(p: &Platform, ui: &Rc<Ui>, main: &Rc<RefCell<Main>>, parent: Window
     }
 }
 
+/// Opens a tooltip popup (no grab: the pointer goes through it) with its top-left corner at
+/// (x, y) of `parent`, placed exactly (`Placement::At`).
+fn open_tooltip(p: &Platform, ui: &Rc<Ui>, parent: WindowId, x: f32, y: f32) -> Option<WindowId> {
+    const TEXT: &str = "Opens a modal dialog. This tooltip lets the pointer through.";
+    let fmt = ui.fmt(12.0, 400);
+    let (tw, th) = (ui.ctx.measure(TEXT, &fmt) + 24.0, 30.0);
+    let spec = PopupSpec {
+        parent,
+        anchor: RectD::new(x - SHADOW_M, y - SHADOW_M, 1.0, 1.0),
+        width: tw + 2.0 * SHADOW_M,
+        height: th + 2.0 * SHADOW_M,
+        placement: Placement::At,
+        grab: false,
+    };
+    let surface = Rc::new(RefCell::new(Surface::default()));
+    let ui2 = ui.clone();
+    let result = p.create_popup(&spec, move |p, e| {
+        let id = e.window();
+        match e {
+            Event::Redraw { .. } => {
+                let mut s = surface.borrow_mut();
+                let ui3 = &*ui2;
+                s.paint(ui3, p, id, Color::TRANSPARENT, |c, w, h| {
+                    let t = &ui3.theme;
+                    let card = r(SHADOW_M, SHADOW_M, w - 2.0 * SHADOW_M, h - 2.0 * SHADOW_M);
+                    c.draw_card_shadow(&card, 6.0);
+                    c.fill_rounded(&card, 6.0, &t.flyout_background);
+                    c.stroke_rounded(&card, 6.0, &t.flyout_border);
+                    c.text(TEXT, &r(card.left + 12.0, card.top, card.right - card.left - 24.0, card.bottom - card.top), &ui3.fmt(12.0, 400), &t.text_primary, false);
+                });
+            }
+            Event::PopupPlaced { x, y, .. } => ui2.note(format!("tooltip placed at ({x:.1}, {y:.1}) DIP")),
+            other if other.is_input() => ui2.note(format!("tooltip received input (it should not): {}", describe(other))),
+            _ => {}
+        }
+    });
+    match result {
+        Ok(id) => Some(id),
+        Err(e) => {
+            ui.note(format!("tooltip failed: {e}"));
+            None
+        }
+    }
+}
+
 /// Finds a font with Japanese glyphs on this OS (the UI font has none): the fallback the IME text
 /// is drawn with.
 fn find_cjk_font() -> Option<(String, Vec<u8>)> {
@@ -716,6 +847,7 @@ fn main() {
         capture_dir: value("--capture-dir").map(PathBuf::from),
         log: value("--log").map(PathBuf::from),
         dark: args.iter().any(|a| a == "--dark"),
+        present: args.iter().any(|a| a == "--present"),
     };
     if let Some(dir) = &options.capture_dir {
         let _ = std::fs::create_dir_all(dir);
@@ -738,6 +870,8 @@ fn main() {
         log: RefCell::new(Vec::new()),
         captures: RefCell::new(Vec::new()),
         fallback_font,
+        frames: Cell::new(0),
+        dirty_tiles: Cell::new(0),
     });
     ui.note(format!(
         "s2-demo on {}-{}, backend {}, capabilities {:?}, CJK fallback font {:?}",
@@ -765,6 +899,7 @@ fn main() {
         wakes: 0,
         menu: None,
         menu_choice: Rc::new(RefCell::new(None)),
+        tooltip: None,
         dialog_result: String::new(),
         last_event: String::new(),
         script: 0,
@@ -807,6 +942,8 @@ fn main() {
         let _ = writeln!(s, "preedit_seen={:?} texts={:?} keys={}", m.checks.preedit_seen, m.checks.texts, m.checks.keys);
         let _ = writeln!(s, "sizes={:?} maximized_seen={}", m.checks.sizes, m.checks.maximized_seen);
         let _ = writeln!(s, "timer_ticks={} wakes={}", m.ticks, m.wakes);
+        let _ = writeln!(s, "wheel={:?} tooltip_shown={}", m.checks.wheel, m.checks.tooltip_shown);
+        let _ = writeln!(s, "frames={} dirty_tiles={} memory_kb(rss, peak)={:?} present_path={}", ui.frames.get(), ui.dirty_tiles.get(), memory_kb(), if ui.options.present { "present" } else { "draw" });
         let _ = std::fs::write(path, s);
     }
 }
@@ -820,6 +957,9 @@ const SCRIPT: &[(u64, &str)] = &[
     (800, "type"),
     (1200, "preedit"),
     (1500, "commit"),
+    (900, "tooltip"),
+    (1200, "capture-tooltip"),
+    (800, "untooltip"),
     (1000, "maximize"),
     (1500, "capture-max"),
     (1000, "restore"),
@@ -842,6 +982,7 @@ fn main_event(p: &Platform, ui: &Rc<Ui>, st: &Rc<RefCell<Main>>, started: &Rc<Ce
         None,
         Dialog,
         Menu(RectD),
+        Tooltip(f32, f32),
         Script(&'static str),
     }
     let mut action = Action::None;
@@ -874,6 +1015,11 @@ fn main_event(p: &Platform, ui: &Rc<Ui>, st: &Rc<RefCell<Main>>, started: &Rc<Ce
                 m.pointer = Some((*x, *y));
                 let hv = m.hit(p, *x, *y);
                 if hv != m.hover {
+                    if hv == Hit::DialogButton {
+                        p.set_timer(id, Duration::from_millis(700), TOKEN_TOOLTIP);
+                    } else if let Some(t) = m.tooltip.take() {
+                        p.close(t);
+                    }
                     m.hover = hv;
                     p.request_redraw(id);
                 }
@@ -888,14 +1034,27 @@ fn main_event(p: &Platform, ui: &Rc<Ui>, st: &Rc<RefCell<Main>>, started: &Rc<Ce
             }
             Event::PointerLeave { .. } => {
                 m.pointer = None;
+                if let Some(t) = m.tooltip.take() {
+                    p.close(t);
+                }
                 if m.hover != Hit::None {
                     m.hover = Hit::None;
                     p.request_redraw(id);
                 }
             }
+            Event::Wheel { dx, dy, .. } => {
+                m.checks.wheel.0 += dx;
+                m.checks.wheel.1 += dy;
+                m.checks.wheel.2 += 1;
+                ui.note(format!("wheel dx {dx:.2} dy {dy:.2} DIP"));
+                p.request_redraw(id);
+            }
             Event::PointerButton { x, y, button: MouseButton::Left, pressed, .. } => {
                 let hv = m.hit(p, *x, *y);
                 if *pressed {
+                    if let Some(t) = m.tooltip.take() {
+                        p.close(t);
+                    }
                     m.pressed = hv;
                     let focus = hv == Hit::TextBox;
                     if focus != m.text_focused {
@@ -1002,8 +1161,18 @@ fn main_event(p: &Platform, ui: &Rc<Ui>, st: &Rc<RefCell<Main>>, started: &Rc<Ce
                     p.request_redraw(id);
                 }
             }
+            Event::Timer { token: TOKEN_TOOLTIP, .. } => {
+                if let (Hit::DialogButton, None, Some((x, y))) = (m.hover, m.tooltip, m.pointer) {
+                    action = Action::Tooltip(x + 8.0, y + 20.0);
+                }
+            }
             Event::Timer { token: TOKEN_CARET, .. } => {
                 m.ticks += 1;
+                if m.ticks.is_multiple_of(20) {
+                    if let Some((rss, peak)) = memory_kb() {
+                        ui.note(format!("memory: RSS {:.1} MB, peak {:.1} MB, {} frames drawn, {} tiles", rss as f64 / 1024.0, peak as f64 / 1024.0, ui.frames.get(), ui.dirty_tiles.get()));
+                    }
+                }
                 m.caret_on = !m.caret_on;
                 p.set_timer(id, Duration::from_millis(530), TOKEN_CARET);
                 if m.text_focused {
@@ -1047,6 +1216,13 @@ fn main_event(p: &Platform, ui: &Rc<Ui>, st: &Rc<RefCell<Main>>, started: &Rc<Ce
         Action::Menu(anchor) => {
             let menu = open_menu(p, ui, st, id, anchor);
             st.borrow_mut().menu = menu;
+            p.request_redraw(id);
+        }
+        Action::Tooltip(x, y) => {
+            let tip = open_tooltip(p, ui, id, x, y);
+            let mut m = st.borrow_mut();
+            m.tooltip = tip;
+            m.checks.tooltip_shown |= tip.is_some();
             p.request_redraw(id);
         }
         Action::Script(name) => script_step(p, ui, st, id, name),
@@ -1095,6 +1271,14 @@ fn script_step(p: &Platform, ui: &Rc<Ui>, st: &Rc<RefCell<Main>>, id: WindowId, 
             p.inject(Event::Preedit { window: id, text: String::new(), cursor: None });
             p.inject(Event::Text { window: id, text: "\u{65E5}\u{672C}\u{8A9E} ".into() });
         }
+        "tooltip" => p.inject(Event::PointerMove { window: id, x: l.dialog_button.x + 100.0, y: l.dialog_button.y + 12.0 }),
+        "capture-tooltip" => {
+            if let Some(t) = st.borrow().tooltip {
+                ui.capture(p, t, "tooltip-popup");
+            }
+            ui.capture(p, id, "main-tooltip");
+        }
+        "untooltip" => p.inject(Event::PointerMove { window: id, x: 20.0, y: h - 40.0 }),
         "maximize" => click(id, w - 1.5 * BUTTON_W, CAPTION_H / 2.0),
         "capture-max" => ui.capture(p, id, "main-maximized"),
         "restore" => click(id, w - 1.5 * BUTTON_W, CAPTION_H / 2.0),
