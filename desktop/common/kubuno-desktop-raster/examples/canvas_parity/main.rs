@@ -11,6 +11,8 @@
 //!     A labelled side-by-side montage for the owner's review (labels drawn by the portable canvas).
 //! ```
 
+// The Direct2D comparison (Windows only) uses the whole module.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[path = "../common/metrics.rs"]
 mod metrics;
 #[path = "../common/sheet.rs"]
@@ -285,7 +287,7 @@ fn montage(args: &[String]) -> Result<(), String> {
             skip = true;
             continue;
         }
-        let (label, file) = a.split_once('=').ok_or(format!("{a}: expected LABEL=FILE"))?;
+        let (label, file) = a.rsplit_once('=').ok_or(format!("{a}: expected LABEL=FILE"))?;
         let img = metrics::load_png(Path::new(file))?;
         let (cx, cy, cw, ch) = crop.unwrap_or((0, 0, img.width, img.height));
         let (cw, ch) = (cw.min(img.width.saturating_sub(cx)), ch.min(img.height.saturating_sub(cy)));
