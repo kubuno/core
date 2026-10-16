@@ -12,6 +12,8 @@ name = "kubuno-desktop-gallery"
 path = "src/main.rs"
 
 [dependencies]
+# The portable paint vocabulary (Color, TextFormat, Image, ...) every paint signature speaks.
+kubuno-desktop-gfx = { workspace = true }
 kubuno-desktop-ui                 = { workspace = true }
 kubuno-desktop-controls           = { workspace = true }
 kubuno-drive-desktop-app-controls = { workspace = true }

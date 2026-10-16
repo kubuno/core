@@ -12,6 +12,7 @@
 //! (`crate::virtual_regions`) - selected on the design surface, routed by the input router, the
 //! sender of its own events.
 
+use kubuno_desktop_gfx::Color;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1332,7 +1333,7 @@ fn icon(name: &str) -> Option<Icon> {
     })
 }
 
-fn parse_color(text: &str) -> Option<windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F> {
+fn parse_color(text: &str) -> Option<Color> {
     kubuno_desktop_ui::color::parse(text.trim()).map(|c| c.to_d2d())
 }
 
@@ -2084,7 +2085,7 @@ impl ViewNode for RibbonNode {
             crate::virtual_regions::defer_late(
                 Vec::new(),
                 Box::new(move |c| {
-                    c.fill_rect(&shade, &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { r: 0.5, g: 0.5, b: 0.5, a: 0.35 });
+                    c.fill_rect(&shade, &Color { r: 0.5, g: 0.5, b: 0.5, a: 0.35 });
                     c.fill_rect(&Rect::new(shade.left, shade.top, shade.left + 2.0, shade.bottom), &kubuno_desktop_ui::ribbon::hex(0xD13438));
                     let tag = Rect::new(shade.left + 6.0, shade.top + 4.0, shade.left + 90.0, shade.top + 22.0);
                     c.text(&label, &tag, &c.formats().caption, &kubuno_desktop_ui::ribbon::hex(0xD13438), false);

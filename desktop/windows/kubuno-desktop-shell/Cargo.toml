@@ -23,6 +23,8 @@ path = "src/main.rs"
 dev-instance = ["kubuno-desktop-shell-common/dev-instance"]
 
 [dependencies]
+# The portable paint vocabulary (Color, TextFormat, Image, ...) every paint signature speaks.
+kubuno-desktop-gfx = { workspace = true }
 # The portable app this crate puts a Windows face on (desktop/common): start-up (`app::run`), the accounts and the
 # token broker, the sync engine's door and its offline sample, the activity log, the platform extension points.
 kubuno-desktop-shell-common = { path = "../../common/kubuno-desktop-shell-common" }

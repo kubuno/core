@@ -32,6 +32,7 @@
 //! 5. the tasks spawned during this frame (their first poll), and the wake-up of the next due
 //!    timer or delay (`host::request_wake_after`, which also runs while minimised).
 
+use kubuno_desktop_gfx as gfx;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -1649,7 +1650,7 @@ impl Runtime {
         let mut wake: Option<u32> = None;
         let mut tooltip: Option<(String, Rect, String)> = None;
         let theme = canvas.theme();
-        let white = kubuno_desktop_controls::styled::D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+        let white = gfx::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
         for (id, bounds, client, paths) in &services.bound {
             let Some(error) = paths.iter().find_map(|p| scope.field_error(p)) else { continue };
             let since = self.glyphs.iter().find(|(i, m, _)| i == id && *m == error.message).map_or(now, |(_, _, s)| *s);

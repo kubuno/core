@@ -51,7 +51,7 @@ pub struct Renderer {
     /// The DirectWrite format of each [`TextFormat`] value used so far.
     dwrite_formats: RefCell<HashMap<TextFormat, IDWriteTextFormat>>,
     /// Uploaded copies of the [`Image`]s drawn so far, by image id.
-    bitmaps: RefCell<HashMap<u64, ID2D1Bitmap1>>,
+    bitmaps: RefCell<HashMap<u64, (kubuno_desktop_gfx::WeakImage, ID2D1Bitmap1)>>,
     /// The Direct2D geometry of each icon layer drawn so far, by (icon name, layer index).
     icon_geometries: RefCell<HashMap<(&'static str, usize), ID2D1PathGeometry>>,
     /// Round caps and joins - how Lucide draws every icon.
@@ -341,7 +341,7 @@ impl Renderer {
 
     /// The uploaded copy of `image` (premultiplied BGRA), created on first use.
     pub fn bitmap(&self, image: &Image) -> Option<ID2D1Bitmap1> {
-        if let Some(b) = self.bitmaps.borrow().get(&image.id()) {
+        if let Some((_, b)) = self.bitmaps.borrow().get(&image.id()) {
             return Some(b.clone());
         }
         let bgra: Vec<u8> = image.pixels().as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
@@ -364,7 +364,13 @@ impl Renderer {
         };
         match created {
             Ok(b) => {
-                self.bitmaps.borrow_mut().insert(image.id(), b.clone());
+                let mut bitmaps = self.bitmaps.borrow_mut();
+                // Drop the uploads of images nobody holds any more (a closed preview, a replaced
+                // picture), checked as the cache grows so it stays proportional to what is live.
+                if bitmaps.len() >= 64 && bitmaps.len().is_power_of_two() {
+                    bitmaps.retain(|_, (weak, _)| weak.is_alive());
+                }
+                bitmaps.insert(image.id(), (image.downgrade(), b.clone()));
                 Some(b)
             }
             Err(e) => {

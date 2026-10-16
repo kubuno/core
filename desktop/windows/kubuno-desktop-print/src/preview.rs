@@ -13,6 +13,7 @@
 //! run): name the control (`x:Name`) so the runtime reaches it. The page bitmaps are drawn at the
 //! window's resolution.
 
+use kubuno_desktop_gfx as gfx;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -21,7 +22,6 @@ use kubuno_desktop_views::binding::{BindingFormat, Value};
 use kubuno_desktop_views::format::ValueKind;
 use kubuno_desktop_views::prelude::*;
 use kubuno_desktop_views::scope::{BindingProvider, ComponentScope};
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 use crate::document::PrintDocument;
 use crate::engine::{self, Surface};
@@ -55,7 +55,7 @@ struct Uploaded {
     index: usize,
     size: (u32, u32),
     revision: u64,
-    bitmap: ID2D1Bitmap1,
+    bitmap: gfx::Image,
 }
 
 /// `<PrintPreviewControl>` (see the module doc).
@@ -329,7 +329,7 @@ impl PrintPreviewControl {
     }
 
     /// The bitmap of page `index` at `size` pixels for `renderer`'s device (cached).
-    fn page_bitmap(&self, renderer: &kubuno_drive_desktop_app_controls::Renderer, index: usize, size: (u32, u32)) -> Option<ID2D1Bitmap1> {
+    fn page_bitmap(&self, renderer: &kubuno_drive_desktop_app_controls::Renderer, index: usize, size: (u32, u32)) -> Option<gfx::Image> {
         let preview = self.preview.as_ref()?;
         let device = windows::core::Interface::as_raw(&renderer.d2d_context) as usize;
         if let Some(u) = self.uploaded.borrow().iter().find(|u| u.device == device && u.index == index && u.size == size && u.revision == preview.revision) {

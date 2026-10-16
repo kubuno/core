@@ -38,7 +38,7 @@
 //! direct child of a `LayoutKind::DockAnchor` container (`<Panel>`) gets the
 //! 8 resize handles, everything else gets the plain flow outline.
 
-use kubuno_desktop_controls::styled::D2D1_COLOR_F;
+use kubuno_desktop_gfx::Color;
 use kubuno_desktop_ui::Rect;
 use serde::{Deserialize, Serialize};
 
@@ -890,7 +890,7 @@ pub fn paint_inherited_glyph(c: &dyn kubuno_desktop_ui::Canvas, bounds: Rect) {
 pub fn paint_container_outline(c: &dyn kubuno_desktop_ui::Canvas, bounds: Rect, depth: usize) {
     let base = c.theme().text_secondary;
     let alpha = if depth.is_multiple_of(2) { 0.55 } else { 0.30 };
-    let ink = D2D1_COLOR_F { a: base.a * alpha, ..base };
+    let ink = Color { a: base.a * alpha, ..base };
     for dash in container_outline_dashes(bounds) {
         c.fill_rounded(&dash, 0.0, &ink);
     }
@@ -973,7 +973,7 @@ pub fn paint_adorners(
         if let Some(parent) = sel.parent_id.as_deref().and_then(|id| layout.get(id)) {
             // The selection's parent: a 1 DIP dashed outline in the accent at 75 % opacity, like the web designer's
             // `.kbd-parent` (`color-mix(accent 75%, transparent)`).
-            let parent_ink = D2D1_COLOR_F { a: theme.accent.a * 0.75, ..theme.accent };
+            let parent_ink = Color { a: theme.accent.a * 0.75, ..theme.accent };
             for dash in dashed_outline(parent.bounds, 4.0, 3.0, 1.0) {
                 c.fill_rect(&dash, &parent_ink);
             }
@@ -997,7 +997,7 @@ pub fn paint_adorners(
         let frame = selection_frame(h.bounds);
         // The web designer's hover border is the accent at 45 % opacity (`color-mix(accent 45%, transparent)`);
         // build the same translucent accent here rather than a different theme token.
-        let hover_ink = D2D1_COLOR_F { a: theme.accent.a * 0.45, ..theme.accent };
+        let hover_ink = Color { a: theme.accent.a * 0.45, ..theme.accent };
         c.stroke_rounded_w(&frame, 0.0, &hover_ink, SELECTION_STROKE);
         // The hovered control's name tag: a darkened accent, so it reads apart from a selection tag's full accent.
         paint_tag(c, frame, h.kind, h.name.as_deref(), theme.accent_hover, theme.accent_foreground, None);
@@ -1048,9 +1048,9 @@ fn paint_tag(
     anchor: Rect,
     kind: &str,
     name: Option<&str>,
-    fill: D2D1_COLOR_F,
-    text: D2D1_COLOR_F,
-    border: Option<D2D1_COLOR_F>,
+    fill: Color,
+    text: Color,
+    border: Option<Color>,
 ) {
     if kind.is_empty() {
         return;

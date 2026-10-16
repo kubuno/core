@@ -22,6 +22,7 @@
 //! The interactive column (right): hide the panels, reset the layouts, reopen
 //! closed panels (the web's right-rail control), and the event log.
 
+use kubuno_desktop_gfx::Color;
 use std::cell::RefCell;
 
 use kubuno_drive_desktop_app_controls::Canvas;
@@ -252,7 +253,7 @@ pub fn draw(c: &dyn Canvas, f: &Frame) {
     });
 }
 
-fn text(c: &dyn Canvas, s: &str, r: Rect, colour: &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F) {
+fn text(c: &dyn Canvas, s: &str, r: Rect, colour: &Color) {
     c.text_ellipsis(s, &r, &c.formats().caption, colour);
 }
 

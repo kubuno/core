@@ -16,9 +16,9 @@
 //!
 //! The grammars match the Visual Studio side (its colour editor and converters).
 
+use kubuno_desktop_gfx as gfx;
 use kubuno_desktop_controls::ControlCanvas;
 use kubuno_desktop_ui::Theme;
-use kubuno_desktop_controls::styled::D2D1_COLOR_F;
 
 /// A colour as four 8-bit channels (`#RRGGBBAA`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,11 +29,11 @@ impl Rgba {
         Self(r, g, b, 255)
     }
 
-    pub fn d2d(self) -> D2D1_COLOR_F {
-        D2D1_COLOR_F { r: f32::from(self.0) / 255.0, g: f32::from(self.1) / 255.0, b: f32::from(self.2) / 255.0, a: f32::from(self.3) / 255.0 }
+    pub fn d2d(self) -> gfx::Color {
+        gfx::Color { r: f32::from(self.0) / 255.0, g: f32::from(self.1) / 255.0, b: f32::from(self.2) / 255.0, a: f32::from(self.3) / 255.0 }
     }
 
-    pub fn from_d2d(c: D2D1_COLOR_F) -> Self {
+    pub fn from_d2d(c: gfx::Color) -> Self {
         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         Self(q(c.r), q(c.g), q(c.b), q(c.a))
     }
@@ -55,7 +55,7 @@ pub struct ThemeToken {
     pub doc: &'static str,
     pub doc_fr: &'static str,
     /// Its value in a theme.
-    pub get: fn(&Theme) -> D2D1_COLOR_F,
+    pub get: fn(&Theme) -> gfx::Color,
     /// The system colour it becomes under Windows' high contrast.
     pub high_contrast: &'static str,
 }
@@ -198,12 +198,12 @@ impl ColorValue {
 
     /// Its value painted on `c`: a token from the canvas' theme (the system colour it maps to under
     /// high contrast), a system colour from Windows.
-    pub fn resolve(&self, c: &dyn ControlCanvas) -> D2D1_COLOR_F {
+    pub fn resolve(&self, c: &dyn ControlCanvas) -> gfx::Color {
         self.resolve_with(c.theme(), high_contrast())
     }
 
     /// Its value in `theme` (`high_contrast`: tokens take their system colour).
-    pub fn resolve_with(&self, theme: &Theme, high_contrast: bool) -> D2D1_COLOR_F {
+    pub fn resolve_with(&self, theme: &Theme, high_contrast: bool) -> gfx::Color {
         match self {
             ColorValue::Token(name) if *name == TITLE_BAR_INK => match kubuno_desktop_controls::host::band_ink() {
                 Some(ink) if !high_contrast => ink,
@@ -242,7 +242,7 @@ impl ColorValue {
     }
 }
 
-fn system_rgba(name: &str) -> Option<D2D1_COLOR_F> {
+fn system_rgba(name: &str) -> Option<gfx::Color> {
     kubuno_desktop_controls::styled::system_color(name)
 }
 

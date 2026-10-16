@@ -37,6 +37,7 @@
 //! [`host::popup`] / [`host::overlay`] windows), and Tab / typing / Escape go
 //! through the page's focus ring.
 
+use kubuno_desktop_gfx::TextAlign;
 use std::cell::RefCell;
 
 use kubuno_desktop_controls::datetime::Date;
@@ -788,7 +789,7 @@ fn scene_states(c: &dyn Canvas, f: &Frame, a: Rect) -> f32 {
     let mut yy = b.top + ch + 12.0;
     // Label + percentage on one line, the bar under it.
     c.text("Envoi en cours", &Rect::new(b.left, yy, b.right, yy + 20.0), &fm.body, &t.text_primary, false);
-    c.text_aligned("78 %", &Rect::new(b.left, yy, b.right, yy + 20.0), &fm.body, &t.text_secondary, windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING);
+    c.text_aligned("78 %", &Rect::new(b.left, yy, b.right, yy + 20.0), &fm.body, &t.text_secondary, TextAlign::Trailing);
     yy += 20.0 + 8.0;
     let mut bar = ProgressBar::new().with_size(ProgressSize::Md);
     bar.set_value(78);

@@ -13,6 +13,7 @@
 //! the selected tab is the active one) and the late paint of what a node draws over its siblings
 //! in the designer (a ribbon's inline drop-down).
 
+use kubuno_desktop_gfx::Color;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -194,7 +195,7 @@ pub fn paint_smart_tag(c: &dyn ControlCanvas, rect: Rect) {
 }
 
 /// A caption's band and ink colours.
-pub type Caption = (windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F, windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F);
+pub type Caption = (Color, Color);
 
 /// The colours the designed window's caption takes this frame (a ribbon's tab strip, which the
 /// title bar continues - what kubuno_desktop_controls::host::set_caption_colors does at run time).

@@ -95,108 +95,12 @@ impl From<Color> for gfx::Color {
     }
 }
 
-/// A point, in DIP (`PointF`).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct PointF {
-    pub x: f32,
-    pub y: f32,
-}
-
-impl PointF {
-    pub const fn new(x: f32, y: f32) -> Self {
-        Self { x, y }
-    }
-
-    /// The point moved by `(dx, dy)`.
-    pub fn offset(self, dx: f32, dy: f32) -> Self {
-        Self::new(self.x + dx, self.y + dy)
-    }
-
-    /// The distance to `other`.
-    pub fn distance(self, other: PointF) -> f32 {
-        ((self.x - other.x).powi(2) + (self.y - other.y).powi(2)).sqrt()
-    }
-}
-
-impl From<(f32, f32)> for PointF {
-    fn from((x, y): (f32, f32)) -> Self {
-        Self::new(x, y)
-    }
-}
-
-/// A size, in DIP (`SizeF`).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct SizeF {
-    pub width: f32,
-    pub height: f32,
-}
-
-impl SizeF {
-    pub const fn new(width: f32, height: f32) -> Self {
-        Self { width, height }
-    }
-}
-
-/// Helpers WinForms' `RectangleF` has, on the shared [`Rect`] (left/top/right/bottom).
-pub trait RectExt: Sized {
-    /// A rectangle from its origin and size (`new RectangleF(x, y, w, h)`).
-    fn from_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect;
-    fn width(&self) -> f32;
-    fn height(&self) -> f32;
-    fn center(&self) -> PointF;
-    fn location(&self) -> PointF;
-    fn size(&self) -> SizeF;
-    /// Grown by `dx` on the left and right and `dy` at the top and bottom (negative shrinks).
-    fn inflated(&self, dx: f32, dy: f32) -> Rect;
-    /// Moved by `(dx, dy)`.
-    fn offset(&self, dx: f32, dy: f32) -> Rect;
-    /// The overlap of two rectangles, `None` when they do not overlap.
-    fn intersect(&self, other: &Rect) -> Option<Rect>;
-    /// The smallest rectangle holding both.
-    fn union(&self, other: &Rect) -> Rect;
-    fn is_empty(&self) -> bool;
-    fn contains_point(&self, p: PointF) -> bool;
-}
-
-impl RectExt for Rect {
-    fn from_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect {
-        Rect::new(x, y, x + width, y + height)
-    }
-    fn width(&self) -> f32 {
-        self.right - self.left
-    }
-    fn height(&self) -> f32 {
-        self.bottom - self.top
-    }
-    fn center(&self) -> PointF {
-        PointF::new((self.left + self.right) / 2.0, (self.top + self.bottom) / 2.0)
-    }
-    fn location(&self) -> PointF {
-        PointF::new(self.left, self.top)
-    }
-    fn size(&self) -> SizeF {
-        SizeF::new(self.width(), self.height())
-    }
-    fn inflated(&self, dx: f32, dy: f32) -> Rect {
-        Rect::new(self.left - dx, self.top - dy, self.right + dx, self.bottom + dy)
-    }
-    fn offset(&self, dx: f32, dy: f32) -> Rect {
-        Rect::new(self.left + dx, self.top + dy, self.right + dx, self.bottom + dy)
-    }
-    fn intersect(&self, other: &Rect) -> Option<Rect> {
-        let r = Rect::new(self.left.max(other.left), self.top.max(other.top), self.right.min(other.right), self.bottom.min(other.bottom));
-        (r.right > r.left && r.bottom > r.top).then_some(r)
-    }
-    fn union(&self, other: &Rect) -> Rect {
-        Rect::new(self.left.min(other.left), self.top.min(other.top), self.right.max(other.right), self.bottom.max(other.bottom))
-    }
-    fn is_empty(&self) -> bool {
-        self.right <= self.left || self.bottom <= self.top
-    }
-    fn contains_point(&self, p: PointF) -> bool {
-        self.contains(p.x, p.y)
-    }
-}
+/// A point, in DIP (`PointF`): the portable [`kubuno_desktop_gfx::Point`] (same fields).
+pub use kubuno_desktop_gfx::Point as PointF;
+/// A size, in DIP (`SizeF`): the portable [`kubuno_desktop_gfx::Size`] (same fields).
+pub use kubuno_desktop_gfx::Size as SizeF;
+/// Helpers WinForms' `RectangleF` has, on the shared [`Rect`] - the portable trait.
+pub use kubuno_desktop_gfx::RectExt;
 
 /// Whether a transform change is combined before or after the current one (`MatrixOrder`).
 /// `Prepend` (WinForms' default) applies the new operation first, in the current local space.

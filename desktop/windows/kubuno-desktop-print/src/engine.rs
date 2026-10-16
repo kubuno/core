@@ -15,7 +15,7 @@ use kubuno_desktop_ui::graphics::Graphics;
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_PIXEL_FORMAT, D2D_SIZE_U};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap1, ID2D1CommandList, ID2D1Device, ID2D1Image, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_BITMAP_OPTIONS_NONE,
+    ID2D1Bitmap1, ID2D1CommandList, ID2D1Device, ID2D1Image, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ,
     D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_MAP_OPTIONS_READ,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -78,7 +78,7 @@ impl Surface {
             let result = (|| {
                 let painter = Painter::new(&self.renderer, &self.theme, &self.visuals, &self.parts).map_err(PrintError::com("Painter"))?;
                 painter.set_scale(device_scale.max(1.0));
-                painter.set_ground(WHITE);
+                painter.set_ground(WHITE.into());
                 let g = Graphics::new(&painter);
                 draw(&g);
                 Ok::<(), PrintError>(())
@@ -141,21 +141,13 @@ impl Surface {
     }
 }
 
-/// Uploads `page` into a bitmap of `renderer`'s device (a preview drawn in a window).
-pub(crate) fn upload(renderer: &Renderer, page: &PageBitmap) -> Option<ID2D1Bitmap1> {
-    let props = D2D1_BITMAP_PROPERTIES1 {
-        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-        dpiX: 96.0,
-        dpiY: 96.0,
-        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-        ..Default::default()
-    };
-    // SAFETY: `pixels` holds `height` rows of `width * 4` bytes, the pitch given.
-    unsafe {
-        renderer
-            .d2d_context
-            .CreateBitmap(D2D_SIZE_U { width: page.width, height: page.height }, Some(page.pixels.as_ptr().cast()), page.width * 4, &props)
-            .map_err(|e| tracing::warn!(target: "kubuno_desktop_print", "a preview page could not be uploaded: {e}"))
-            .ok()
+/// `page` as a portable image (premultiplied RGBA at 96 DPI), which the window's backend uploads
+/// once (a preview drawn in a window).
+pub(crate) fn upload(_renderer: &Renderer, page: &PageBitmap) -> Option<kubuno_desktop_gfx::Image> {
+    let rgba: Vec<u8> = page.pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+    let image = kubuno_desktop_gfx::Image::from_premultiplied_rgba(page.width, page.height, rgba);
+    if image.is_none() {
+        tracing::warn!(target: "kubuno_desktop_print", "a preview page could not be uploaded: {}x{} pixels expected", page.width, page.height);
     }
+    image
 }

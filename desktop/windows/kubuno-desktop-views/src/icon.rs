@@ -17,6 +17,7 @@
 //! options ([`with_options`], `kubuno_drive_desktop_app_controls::icon_source`), so every control that paints an
 //! icon honours them without code of its own.
 
+use kubuno_desktop_gfx::Color;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -148,7 +149,7 @@ pub fn resource_key(value: &str) -> Option<&str> {
 /// Teaches the painters this crate's colours: an `IconColor` naming a theme colour (`Accent`) or a
 /// web colour (`Red`) is resolved like `ForeColor`. Idempotent; the compiler calls it.
 pub fn install() {
-    fn tint(text: &str, theme: &kubuno_drive_desktop_app_controls::Theme) -> Option<windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F> {
+    fn tint(text: &str, theme: &kubuno_drive_desktop_app_controls::Theme) -> Option<Color> {
         crate::style::parse_color(text).ok().flatten().map(|c| c.resolve_with(theme, crate::style::high_contrast()))
     }
     kubuno_desktop_controls::icon_image::set_tint_resolver(tint);
@@ -343,7 +344,7 @@ pub fn render_json(value: &str, base_dir: Option<&Path>, size: u32, color: &str)
         return serde_json::json!({ "error": check(value).err().unwrap_or_else(|| "nothing to draw".to_string()) });
     };
     let [r, g, b, a] = icon_source::parse_hex_color(color).unwrap_or([0.13, 0.13, 0.14, 1.0]);
-    let color = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { r, g, b, a };
+    let color = Color { r, g, b, a };
     let size = size.clamp(1, 512);
     match kubuno_desktop_controls::icon_image::rasterize(resolved, size, size, color, Some(&kubuno_drive_desktop_app_controls::Theme::light())) {
         Some(raster) => serde_json::json!({ "width": raster.width, "height": raster.height, "bgra": base64(&raster.straight_alpha()) }),

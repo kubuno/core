@@ -7,6 +7,8 @@ license.workspace    = true
 repository.workspace = true
 
 [dependencies]
+# The portable paint vocabulary (Color, TextFormat, Image, ...) every paint signature speaks.
+kubuno-desktop-gfx = { workspace = true }
 # The lossless green/red syntax tree (rust-analyzer's own foundation). Chosen
 # over `quick-xml`/`roxmltree` per `vskubuno/docs/XML_VIEWS.md` §6: this crate
 # needs a tree that can be *edited* and *re-serialised byte-identically*, not

@@ -13,13 +13,13 @@
 //! so (`SignedOutText`). Every visible word is a property, so one element serves every editor.
 
 #[allow(unused_imports)] // Used by the `component!` invocation below.
+use kubuno_desktop_gfx::Color;
 use crate::registry::macros::component;
 
 use std::sync::Arc;
 
 use kubuno_desktop_controls::host;
 use kubuno_desktop_ui::{Canvas, Rect, Size};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::binding::{BindingSpec, PropSource, Value, ViewModel};
 use crate::events::StartCommandEventArgs;
@@ -146,8 +146,8 @@ pub fn max_scroll(rows: usize, row_h: f32, area: f32) -> f32 {
     (rows as f32 * row_h + 16.0 - area).max(0.0)
 }
 
-fn with_alpha(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a: c.a * a, ..c }
+fn with_alpha(c: Color, a: f32) -> Color {
+    Color { a: c.a * a, ..c }
 }
 
 /// The default short month names (`MonthsShort`).
@@ -454,7 +454,7 @@ impl ViewNode for StartPageNode {
         let vm: &dyn ViewModel = &*cx.vm;
         let t = c.theme();
         let at = |r: Rect| Rect::new(bounds.left + r.left, bounds.top + r.top, bounds.left + r.right, bounds.top + r.bottom);
-        let icon = |name: &'static str, x: f32, y: f32, size: f32, ink: &D2D1_COLOR_F| {
+        let icon = |name: &'static str, x: f32, y: f32, size: f32, ink: &Color| {
             c.vector_icon(name, &Rect::new(x - size / 2.0, y - size / 2.0, x + size / 2.0, y + size / 2.0), size, ink);
         };
         let item_icon = crate::icon::resolve_or(&self.item_icon.resolve(vm), "FileText");

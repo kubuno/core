@@ -16,6 +16,7 @@
 //! another module (`RibbonExtension`), the
 //! collapsed ribbon (Ctrl+F1 works too), the app tone, and the event log.
 
+use kubuno_desktop_gfx::Color;
 use std::cell::RefCell;
 
 use kubuno_drive_desktop_app_controls::Canvas;
@@ -26,7 +27,6 @@ use kubuno_desktop_ui::ribbon::{
     RibbonTheme,
 };
 use kubuno_desktop_ui::{Rect, Widget};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use super::interact::{self, Live};
 use super::sheet::{Page, MARGIN};
@@ -72,7 +72,7 @@ impl Default for Doc {
     }
 }
 
-const TONES: [(&str, D2D1_COLOR_F); 8] = [
+const TONES: [(&str, Color); 8] = [
     ("Documents", tone::DOCUMENTS),
     ("Tableur", tone::SPREADSHEET),
     ("Présentation", tone::PRESENTATION),

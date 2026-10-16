@@ -320,6 +320,7 @@ pub fn measure_items(graphics: &Graphics<'_>, control: &'static str, count: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graphics::RectExt;
 
     #[test]
     fn a_lent_handler_draws_items_and_can_ask_for_the_default() {

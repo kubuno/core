@@ -5,6 +5,7 @@
 //! device pixel, `widthIncludingTrailingWhitespace` measurement, character ellipsis), so the two
 //! backends agree on every box; only the rasteriser and the font differ.
 
+use kubuno_desktop_gfx::RectExt;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 

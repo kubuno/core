@@ -2,13 +2,13 @@
 //! directory's target audiences. [`load`] reads them (`GET /api/v1/admin/audiences`, off the UI
 //! thread); the search filters them here (a handful of entries).
 
+use kubuno_desktop_gfx::TextAlign;
 use kubuno_desktop::ui::buttons::IconButton;
 use kubuno_desktop::ui::{Canvas, Rect, Widget, WidgetState};
 use kubuno_desktop::views::component::Shared;
 use kubuno_desktop::views::events::{CellEventArgs, DrawItemEventArgs, TextChangedEventArgs};
 use kubuno_desktop::views::prelude::*;
 use kubuno_desktop::{Row, Rows, Value};
-use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING;
 
 use crate::admin::SectionState;
 use crate::model::events::ItemCommandEventArgs;
@@ -197,7 +197,7 @@ impl AudiencesSection {
                 c.text_ellipsis(&a.name, &Rect::new(globe.right + 4.0, cell.top, cell.right, cell.bottom), &f.body, &t.text_primary);
             }
             // Offered nowhere reads quieter than a real count.
-            APPLIED if a.applied == 0 => c.text_aligned(&applied_text(0), &cell, &f.body, &t.text_tertiary, DWRITE_TEXT_ALIGNMENT_TRAILING),
+            APPLIED if a.applied == 0 => c.text_aligned(&applied_text(0), &cell, &f.body, &t.text_tertiary, TextAlign::Trailing),
             EDIT => {
                 let cx = (cell.left + cell.right) / 2.0;
                 let cy = (cell.top + cell.bottom) / 2.0;

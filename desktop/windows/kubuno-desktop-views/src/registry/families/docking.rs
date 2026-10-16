@@ -29,6 +29,7 @@
 //! the panel shown in its group.
 
 #[allow(unused_imports)] // Used by the `component!` invocations below.
+use kubuno_desktop_gfx::Color;
 use crate::registry::macros::component;
 use crate::registry::{ComponentMeta, LayoutKind};
 
@@ -252,7 +253,7 @@ pub(crate) fn build_dock_area(props: &Props<'_>, cx: &mut crate::props::BuildCx)
 }
 
 /// `#RRGGBB` (or `RRGGBB`) as a colour.
-fn parse_colour(s: &str) -> Option<windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F> {
+fn parse_colour(s: &str) -> Option<Color> {
     let h = s.trim().trim_start_matches('#');
     if h.len() != 6 {
         return None;

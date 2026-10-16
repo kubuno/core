@@ -8,6 +8,7 @@
 //! It serves as the reference the portable raster canvas is compared with (spike S1), and as the
 //! starting point of the host painter's migration (M1).
 
+use kubuno_desktop_gfx::RectExt;
 use std::cell::{Cell, RefCell};
 
 use kubuno_desktop_gfx::{Color, Image, TextAlign, TextFormat};

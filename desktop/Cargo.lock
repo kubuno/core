@@ -2298,6 +2298,7 @@ name = "kubuno-desktop-gallery"
 version = "0.1.6-alpha"
 dependencies = [
  "kubuno-desktop-controls",
+ "kubuno-desktop-gfx",
  "kubuno-desktop-ui",
  "kubuno-drive-desktop-app-controls",
  "windows 0.62.2",
@@ -2337,6 +2338,7 @@ dependencies = [
  "kubuno-desktop-app-storage-components",
  "kubuno-desktop-controls",
  "kubuno-desktop-data",
+ "kubuno-desktop-gfx",
  "kubuno-desktop-ui",
  "kubuno-desktop-views",
  "kubuno-desktop-views-meta",
@@ -2428,6 +2430,7 @@ dependencies = [
  "kubuno-desktop",
  "kubuno-desktop-account",
  "kubuno-desktop-api-client",
+ "kubuno-desktop-gfx",
  "kubuno-desktop-header-data",
  "kubuno-desktop-secrets",
  "kubuno-desktop-shell-common",
@@ -2561,6 +2564,7 @@ name = "kubuno-desktop-views"
 version = "0.1.6-alpha"
 dependencies = [
  "kubuno-desktop-controls",
+ "kubuno-desktop-gfx",
  "kubuno-desktop-resources",
  "kubuno-desktop-ui",
  "kubuno-desktop-views-macros",

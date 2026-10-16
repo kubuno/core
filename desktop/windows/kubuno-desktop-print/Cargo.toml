@@ -7,6 +7,8 @@ license.workspace    = true
 repository.workspace = true
 
 [dependencies]
+# The portable paint vocabulary (Color, TextFormat, Image, ...) every paint signature speaks.
+kubuno-desktop-gfx = { workspace = true }
 # The component hierarchy, the registry (the Toolbox, the component tray), the `.kbview` runtime the
 # preview dialog is built with, `Event<A>` and the args derive, and the view scope whose `.kbview`
 # handlers a document raises its events to.

@@ -7,6 +7,7 @@
 //!   `OnBackstageClosed`;
 //! - `TitleBarInk` (the colour of the header's buttons) follows the band's ink of the frame.
 
+use kubuno_desktop_gfx::Color;
 use std::cell::RefCell;
 
 use kubuno_desktop_controls::host::{self, Frame, Modifiers};
@@ -119,7 +120,7 @@ fn title_bar_ink_follows_the_band() {
     // No coloured band: the theme's OnPrimary.
     assert_eq!(ink.resolve_with(&theme, false), theme.accent_foreground);
     // A ribbon recoloured the band this frame: its ink.
-    let dark_ink = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { r: 0.9, g: 0.9, b: 0.9, a: 1.0 };
-    host::set_caption_colors(windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { r: 0.1, g: 0.1, b: 0.1, a: 1.0 }, dark_ink);
+    let dark_ink = Color { r: 0.9, g: 0.9, b: 0.9, a: 1.0 };
+    host::set_caption_colors(Color { r: 0.1, g: 0.1, b: 0.1, a: 1.0 }, dark_ink);
     assert_eq!(ink.resolve_with(&theme, false), dark_ink);
 }

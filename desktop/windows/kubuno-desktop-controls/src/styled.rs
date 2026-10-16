@@ -12,15 +12,19 @@
 //! Also here: the named system colours (`SystemColors.Control`…) a colour property may name, whether
 //! Windows' high-contrast mode is on, and the loading and laying out of images.
 
-use kubuno_desktop_gfx::{Color, Image, TextAlign, TextFormat};
+use kubuno_desktop_gfx::{TextAlign, TextFormat};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use kubuno_drive_desktop_app_controls::{create_text_formats_styled, Canvas, Rect, Renderer, TextFormats, TextStyle, Theme};
-/// The colour type every drawing call takes, re-exported for the crates above (which do not name
-/// Direct2D themselves).
-/// A decoded image (see [`load_image`]).
+/// The colour type every drawing call takes (portable), re-exported for the crates above.
+pub use kubuno_desktop_gfx::Color;
+/// A decoded image (see [`load_image`]), portable.
+pub use kubuno_desktop_gfx::Image;
+/// TEMPORARY (M1, see `kubuno_drive_desktop_app_controls::compat`): the former names of the two
+/// types above, for code written against them - aliases of the portable types.
+pub use kubuno_drive_desktop_app_controls::compat::{D2D1_COLOR_F, ID2D1Bitmap1};
 
 use crate::control::ControlCanvas;
 use crate::enums::{ContentAlignment, ImageLayout};

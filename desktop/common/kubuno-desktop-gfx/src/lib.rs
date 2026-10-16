@@ -82,6 +82,22 @@ impl Point {
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
+
+    /// The point moved by `(dx, dy)`.
+    pub fn offset(self, dx: f32, dy: f32) -> Self {
+        Self::new(self.x + dx, self.y + dy)
+    }
+
+    /// The distance to `other`.
+    pub fn distance(self, other: Point) -> f32 {
+        ((self.x - other.x).powi(2) + (self.y - other.y).powi(2)).sqrt()
+    }
+}
+
+impl From<(f32, f32)> for Point {
+    fn from((x, y): (f32, f32)) -> Self {
+        Self::new(x, y)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -111,18 +127,6 @@ impl Rect {
         Self { left, top, right, bottom }
     }
 
-    pub fn from_xywh(x: f32, y: f32, width: f32, height: f32) -> Self {
-        Self::new(x, y, x + width, y + height)
-    }
-
-    pub fn width(&self) -> f32 {
-        self.right - self.left
-    }
-
-    pub fn height(&self) -> f32 {
-        self.bottom - self.top
-    }
-
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.left && x < self.right && y >= self.top && y < self.bottom
     }
@@ -132,18 +136,12 @@ impl Rect {
         Self::new(self.left + dx, self.top, self.right + dx, self.bottom)
     }
 
-    /// Same rect, moved by `(dx, dy)`.
-    pub fn offset(&self, dx: f32, dy: f32) -> Self {
-        Self::new(self.left + dx, self.top + dy, self.right + dx, self.bottom + dy)
-    }
-
     pub fn inflate(&self, dx: f32, dy: f32) -> Rect {
         Rect::new(self.left - dx, self.top - dy, self.right + dx, self.bottom + dy)
     }
 
     /// The overlap of two rects (possibly empty: right <= left or bottom <= top). Named apart from
-    /// the `RectExt::intersect` of `kubuno-desktop-ui` (which answers `None` when they do not
-    /// overlap): an inherent method of the same name would silently take its place.
+    /// [`RectExt::intersect`] (which answers `None` when they do not overlap).
     pub fn intersection(&self, other: &Rect) -> Rect {
         Rect::new(
             self.left.max(other.left),
@@ -153,13 +151,72 @@ impl Rect {
         )
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.right <= self.left || self.bottom <= self.top
-    }
-
     /// As a `kurbo` rect (f64), for building paths.
     pub fn to_kurbo(&self) -> kurbo::Rect {
         kurbo::Rect::new(self.left as f64, self.top as f64, self.right as f64, self.bottom as f64)
+    }
+}
+
+/// The helpers WinForms' `RectangleF` has, on [`Rect`] (left/top/right/bottom). A trait rather
+/// than inherent methods so the code that always imported it (as `kubuno_desktop_ui::graphics::
+/// RectExt`, a re-export of this one) keeps resolving every call the same way.
+pub trait RectExt: Sized {
+    /// A rectangle from its origin and size (`new RectangleF(x, y, w, h)`).
+    fn from_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect;
+    fn width(&self) -> f32;
+    fn height(&self) -> f32;
+    fn center(&self) -> Point;
+    fn location(&self) -> Point;
+    fn size(&self) -> Size;
+    /// Grown by `dx` on the left and right and `dy` at the top and bottom (negative shrinks).
+    fn inflated(&self, dx: f32, dy: f32) -> Rect;
+    /// Moved by `(dx, dy)`.
+    fn offset(&self, dx: f32, dy: f32) -> Rect;
+    /// The overlap of two rectangles, `None` when they do not overlap.
+    fn intersect(&self, other: &Rect) -> Option<Rect>;
+    /// The smallest rectangle holding both.
+    fn union(&self, other: &Rect) -> Rect;
+    fn is_empty(&self) -> bool;
+    fn contains_point(&self, p: Point) -> bool;
+}
+
+impl RectExt for Rect {
+    fn from_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect {
+        Rect::new(x, y, x + width, y + height)
+    }
+    fn width(&self) -> f32 {
+        self.right - self.left
+    }
+    fn height(&self) -> f32 {
+        self.bottom - self.top
+    }
+    fn center(&self) -> Point {
+        Point::new((self.left + self.right) / 2.0, (self.top + self.bottom) / 2.0)
+    }
+    fn location(&self) -> Point {
+        Point::new(self.left, self.top)
+    }
+    fn size(&self) -> Size {
+        Size::new(self.width(), self.height())
+    }
+    fn inflated(&self, dx: f32, dy: f32) -> Rect {
+        Rect::new(self.left - dx, self.top - dy, self.right + dx, self.bottom + dy)
+    }
+    fn offset(&self, dx: f32, dy: f32) -> Rect {
+        Rect::new(self.left + dx, self.top + dy, self.right + dx, self.bottom + dy)
+    }
+    fn intersect(&self, other: &Rect) -> Option<Rect> {
+        let r = Rect::new(self.left.max(other.left), self.top.max(other.top), self.right.min(other.right), self.bottom.min(other.bottom));
+        (r.right > r.left && r.bottom > r.top).then_some(r)
+    }
+    fn union(&self, other: &Rect) -> Rect {
+        Rect::new(self.left.min(other.left), self.top.min(other.top), self.right.max(other.right), self.bottom.max(other.bottom))
+    }
+    fn is_empty(&self) -> bool {
+        self.right <= self.left || self.bottom <= self.top
+    }
+    fn contains_point(&self, p: Point) -> bool {
+        self.contains(p.x, p.y)
     }
 }
 
@@ -448,6 +505,12 @@ impl Image {
         self.id
     }
 
+    /// A handle that does not keep the pixels alive: a backend cache keyed on [`Image::id`] uses it
+    /// to drop its copy once every clone of the image is gone.
+    pub fn downgrade(&self) -> WeakImage {
+        WeakImage(Arc::downgrade(&self.pixels))
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }
@@ -459,6 +522,17 @@ impl Image {
     /// Premultiplied RGBA8.
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
+    }
+}
+
+/// See [`Image::downgrade`].
+#[derive(Clone, Debug)]
+pub struct WeakImage(std::sync::Weak<[u8]>);
+
+impl WeakImage {
+    /// Whether some clone of the image still exists.
+    pub fn is_alive(&self) -> bool {
+        self.0.strong_count() > 0
     }
 }
 

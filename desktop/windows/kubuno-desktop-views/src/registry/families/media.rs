@@ -9,6 +9,8 @@
 //! (`kubuno_desktop_controls::styled::load_image` / `load_image_bytes`).
 
 #[allow(unused_imports)] // Used by the `component!` invocations below.
+use kubuno_desktop_gfx::Image;
+use kubuno_desktop_gfx as gfx;
 use crate::registry::macros::component;
 use crate::registry::ComponentMeta;
 
@@ -18,8 +20,6 @@ use crate::props::{BuildError, Props};
 
 use kubuno_desktop_controls::{styled, ImageLayout};
 use kubuno_desktop_ui::{Canvas, Rect, Size};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 /// `<SplashArtwork>`, the artwork of a splash screen (`kubuno_desktop_ui::splash`), in its own file.
 #[path = "splash.rs"]
@@ -38,7 +38,7 @@ impl ImageSource {
     }
 
     /// The bitmap to show this frame, if any.
-    fn bitmap(&self, c: &dyn kubuno_desktop_controls::ControlCanvas, vm: &dyn ViewModel) -> Option<ID2D1Bitmap1> {
+    fn bitmap(&self, c: &dyn kubuno_desktop_controls::ControlCanvas, vm: &dyn ViewModel) -> Option<Image> {
         if let Some(spec) = &self.data {
             if let Some(Value::Object(o)) = vm.get(&spec.path) {
                 if let Some(bytes) = o.downcast_ref::<Vec<u8>>() {
@@ -63,7 +63,7 @@ impl ImageSource {
 }
 
 /// Draws `bitmap` covering `dest` (cropped, never distorted: the web's `object-cover`).
-fn draw_cover(c: &dyn kubuno_desktop_controls::ControlCanvas, bitmap: &ID2D1Bitmap1, dest: Rect) {
+fn draw_cover(c: &dyn kubuno_desktop_controls::ControlCanvas, bitmap: &Image, dest: Rect) {
     let (w, h) = styled::image_size(bitmap);
     if w <= 0.0 || h <= 0.0 {
         return;
@@ -140,11 +140,11 @@ pub fn initials_of(name: &str) -> String {
 }
 
 /// The web's avatar palette (`ShareDialog.tsx`), picked by a hash of the name.
-fn tint_of(name: &str) -> D2D1_COLOR_F {
+fn tint_of(name: &str) -> gfx::Color {
     const PALETTE: [u32; 8] = [0x1a73e8, 0xd93025, 0x1e8e3e, 0xf9ab00, 0x9334e6, 0xe8710a, 0x12b5cb, 0xd01884];
     let h = name.chars().fold(0u32, |h, c| h.wrapping_mul(31).wrapping_add(c as u32));
     let rgb = PALETTE[(h as usize) % PALETTE.len()];
-    D2D1_COLOR_F { r: ((rgb >> 16) & 0xff) as f32 / 255.0, g: ((rgb >> 8) & 0xff) as f32 / 255.0, b: (rgb & 0xff) as f32 / 255.0, a: 1.0 }
+    gfx::Color { r: ((rgb >> 16) & 0xff) as f32 / 255.0, g: ((rgb >> 8) & 0xff) as f32 / 255.0, b: (rgb & 0xff) as f32 / 255.0, a: 1.0 }
 }
 
 impl ViewNode for AvatarNode {
@@ -178,7 +178,7 @@ impl ViewNode for AvatarNode {
                 let (fill, ink) = match self.accent.resolve(vm).as_str() {
                     "Accent" => (theme.accent_light, theme.accent),
                     "Primary" => (theme.accent, theme.accent_foreground),
-                    _ => (tint_of(&name), D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }),
+                    _ => (tint_of(&name), gfx::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }),
                 };
                 c.fill_rounded(&rect, radius, &fill);
                 let own = self.initials.resolve(vm);
@@ -309,12 +309,12 @@ impl AvatarStackNode {
 }
 
 /// `color` (`#rrggbb`) as a Direct2D colour.
-fn hex_color(color: &str) -> Option<D2D1_COLOR_F> {
+fn hex_color(color: &str) -> Option<gfx::Color> {
     kubuno_desktop_ui::graphics::Color::from_hex(color).map(|c| c.to_d2d())
 }
 
-fn rgb(rgb: u32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { r: ((rgb >> 16) & 0xff) as f32 / 255.0, g: ((rgb >> 8) & 0xff) as f32 / 255.0, b: (rgb & 0xff) as f32 / 255.0, a: 1.0 }
+fn rgb(rgb: u32) -> gfx::Color {
+    gfx::Color { r: ((rgb >> 16) & 0xff) as f32 / 255.0, g: ((rgb >> 8) & 0xff) as f32 / 255.0, b: (rgb & 0xff) as f32 / 255.0, a: 1.0 }
 }
 
 impl ViewNode for AvatarStackNode {

@@ -25,6 +25,7 @@
 //! When there is none yet (a broken file opened), the elements the error-tolerant parser recovered
 //! are rebuilt into a well-formed text first ([`recover_text`]).
 
+use kubuno_desktop_gfx::Color;
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -544,7 +545,7 @@ impl ViewNode for PlaceholderNode {
 }
 
 /// Faint diagonal stripes over `bounds` (the placeholder's hatching).
-fn paint_hatch(c: &dyn kubuno_desktop_controls::ControlCanvas, bounds: Rect, color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F) {
+fn paint_hatch(c: &dyn kubuno_desktop_controls::ControlCanvas, bounds: Rect, color: Color) {
     let mut stripe = color;
     stripe.a = 0.10;
     c.push_clip(&bounds);

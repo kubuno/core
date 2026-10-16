@@ -19,6 +19,7 @@
 //! canvas (`e.canvas()`), or whose `Paint` event has handlers (they may draw anything), is not kept.
 //! `set_style(OPTIMIZED_DOUBLE_BUFFER, false)` (or `set_double_buffered(false)`) repaints every frame.
 
+use kubuno_desktop_gfx as gfx;
 use kubuno_desktop_controls::host::paint_debug;
 use kubuno_desktop_controls::ControlCanvas;
 use kubuno_desktop_ui::graphics::{DisplayList, Graphics};
@@ -68,7 +69,7 @@ impl PaintBuffer {
 
 fn theme_key(canvas: &dyn ControlCanvas) -> [u32; 3] {
     let t = canvas.theme();
-    let c = |v: &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F| (v.r * 255.0) as u32 | ((v.g * 255.0) as u32) << 8 | ((v.b * 255.0) as u32) << 16;
+    let c = |v: &gfx::Color| (v.r * 255.0) as u32 | ((v.g * 255.0) as u32) << 8 | ((v.b * 255.0) as u32) << 16;
     [c(&t.window_background), c(&t.accent), c(&t.text_primary)]
 }
 

@@ -15,6 +15,7 @@
 //!   every item selectable, with the « Type Here » slots the designer types new items into
 //!   ([`TypeSlot`]).
 
+use kubuno_desktop_gfx::{Color, TextAlign};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -869,7 +870,7 @@ impl ViewNode for MenuBarNode {
         let c = cx.canvas;
         let t = c.theme();
         let dark = t.mode == kubuno_drive_desktop_app_controls::ThemeMode::Dark;
-        let rgba = |r: u8, g: u8, b: u8, a: f32| kubuno_desktop_controls::styled::D2D1_COLOR_F { r: f32::from(r) / 255.0, g: f32::from(g) / 255.0, b: f32::from(b) / 255.0, a };
+        let rgba = |r: u8, g: u8, b: u8, a: f32| Color { r: f32::from(r) / 255.0, g: f32::from(g) / 255.0, b: f32::from(b) / 255.0, a };
         let (bg, rule, ink, open_fill, hover_fill) = match (self.compact, dark) {
             (false, true) => (rgba(0x1c, 0x1c, 0x1e, 1.0), rgba(255, 255, 255, 0.08), rgba(0xcc, 0xcc, 0xcc, 1.0), rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.08)),
             (false, false) => (rgba(255, 255, 255, 1.0), t.divider, t.text_primary, rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.06)),
@@ -889,10 +890,10 @@ impl ViewNode for MenuBarNode {
                 c.fill_rounded(r, radius, &hover_fill);
             }
             let (text, mnemonic) = crate::common::mnemonic(&labels[i]);
-            let ink = if enabled[i] { ink } else { kubuno_desktop_controls::styled::D2D1_COLOR_F { a: ink.a * 0.45, ..ink } };
+            let ink = if enabled[i] { ink } else { Color { a: ink.a * 0.45, ..ink } };
             c.text(&text, r, f, &ink, true);
             if let (true, Some((_, at))) = (cues, mnemonic) {
-                kubuno_desktop_ui::mnemonic::underline(c, &text, at, r, f, &ink, windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_CENTER);
+                kubuno_desktop_ui::mnemonic::underline(c, &text, at, r, f, &ink, TextAlign::Center);
             }
         }
         if !design {
@@ -1124,7 +1125,7 @@ impl ViewNode for DropDownButtonNode {
                 // The button's ground (fill, border, focus ring), then its icon, label and chevron laid out here.
                 kubuno_desktop_ui::buttons::Button::new("").variant(crate::node::parse_variant(&self.variant.resolve(&*cx.vm))).size(crate::node::parse_button_size(&self.size.resolve(&*cx.vm))).paint(c, bounds, st);
                 let ink = foreground_of(&self.variant.resolve(&*cx.vm), c);
-                let ink = if st.disabled { kubuno_desktop_controls::styled::D2D1_COLOR_F { a: ink.a * 0.5, ..ink } } else { ink };
+                let ink = if st.disabled { Color { a: ink.a * 0.5, ..ink } } else { ink };
                 paint_drop_down_face(c, bounds, &face, underline, &ink);
             } else {
                 face.paint(c, bounds, st);
@@ -1149,7 +1150,7 @@ const CHEVRON_GAP: f32 = 6.0;
 
 /// A drop-down button's content, centred in `bounds`: its icon, its label (its mnemonic underlined
 /// when `underline` says), then the chevron.
-fn paint_drop_down_face(c: &dyn kubuno_desktop_controls::ControlCanvas, bounds: Rect, face: &kubuno_desktop_ui::buttons::Button, underline: Option<usize>, ink: &kubuno_desktop_controls::styled::D2D1_COLOR_F) {
+fn paint_drop_down_face(c: &dyn kubuno_desktop_controls::ControlCanvas, bounds: Rect, face: &kubuno_desktop_ui::buttons::Button, underline: Option<usize>, ink: &Color) {
     let f = &c.formats().body;
     let label_w = if face.text.is_empty() { 0.0 } else { c.measure(&face.text, f).ceil() };
     let icon = face.icon.map(|_| face.icon_px());
@@ -1165,7 +1166,7 @@ fn paint_drop_down_face(c: &dyn kubuno_desktop_controls::ControlCanvas, bounds: 
         let band = Rect::new(x - 1.0, cy - 10.0, x + label_w + 1.0, cy + 10.0);
         c.text_ellipsis(&face.text, &band, f, ink);
         if let Some(at) = underline {
-            kubuno_desktop_ui::mnemonic::underline(c, &face.text, at, &band, f, ink, windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_LEADING);
+            kubuno_desktop_ui::mnemonic::underline(c, &face.text, at, &band, f, ink, TextAlign::Leading);
         }
         x += label_w;
     }
@@ -1174,11 +1175,11 @@ fn paint_drop_down_face(c: &dyn kubuno_desktop_controls::ControlCanvas, bounds: 
 }
 
 /// The ink of a button's label for `variant` (the chevron takes it).
-fn foreground_of(variant: &str, c: &dyn Canvas) -> kubuno_desktop_controls::styled::D2D1_COLOR_F {
+fn foreground_of(variant: &str, c: &dyn Canvas) -> Color {
     let t = c.theme();
     match variant {
         "Primary" | "" => t.accent_foreground,
-        "Danger" => kubuno_desktop_controls::styled::D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 },
+        "Danger" => Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 },
         "TextDanger" => t.danger,
         _ => t.text_primary,
     }

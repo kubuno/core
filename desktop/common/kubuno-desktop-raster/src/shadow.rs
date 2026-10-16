@@ -12,6 +12,7 @@
 //! only blends. Arithmetic is plain IEEE (`sqrt` is exactly rounded) and integer blending: identical
 //! on every OS.
 
+use kubuno_desktop_gfx::RectExt;
 use std::collections::HashMap;
 use std::rc::Rc;
 

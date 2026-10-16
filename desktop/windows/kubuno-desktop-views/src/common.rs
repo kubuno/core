@@ -26,10 +26,11 @@
 //!   the tooltip of the deepest hovered element that has one, the accessibility tree, the mnemonics
 //!   (`&Save`) and the context menus.
 
+use kubuno_desktop_gfx::Color;
 use std::cell::Cell;
 
 use kubuno_desktop_controls::host::{self, Cursor, Frame};
-use kubuno_desktop_controls::styled::{StyledCanvas, D2D1_COLOR_F};
+use kubuno_desktop_controls::styled::StyledCanvas;
 use kubuno_desktop_controls::ControlCanvas;
 use kubuno_desktop_ui::{Padding, Rect, Size, Theme, WidgetState};
 
@@ -545,10 +546,10 @@ fn away(frame: &Frame) -> Frame {
 }
 
 /// A colour a little darker (or lighter, for a dark colour): the hover/pressed steps of a face.
-fn shade(c: D2D1_COLOR_F, amount: f32) -> D2D1_COLOR_F {
+fn shade(c: Color, amount: f32) -> Color {
     let light = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.5;
     let k = if light { 1.0 - amount } else { 1.0 + amount };
-    D2D1_COLOR_F { r: (c.r * k).clamp(0.0, 1.0), g: (c.g * k).clamp(0.0, 1.0), b: (c.b * k).clamp(0.0, 1.0), a: c.a }
+    Color { r: (c.r * k).clamp(0.0, 1.0), g: (c.g * k).clamp(0.0, 1.0), b: (c.b * k).clamp(0.0, 1.0), a: c.a }
 }
 
 /// The theme tokens a `BackColor` replaces: the surfaces, and for a control that paints its own
@@ -558,14 +559,14 @@ fn shade(c: D2D1_COLOR_F, amount: f32) -> D2D1_COLOR_F {
 /// A theme surface (`Background`, `Surface`…) on a container is a ground the design system's own
 /// surfaces compose with: a card or a white panel on it keeps its own colour, and only the ground
 /// itself changes. A free colour is the Windows Forms ambient `BackColor`: the children take it.
-fn apply_back_value(theme: &mut Theme, value: &ColorValue, c: D2D1_COLOR_F, face: Face) {
+fn apply_back_value(theme: &mut Theme, value: &ColorValue, c: Color, face: Face) {
     match value {
         ColorValue::Token(_) if face == Face::Fill => theme.window_background = c,
         _ => apply_back(theme, c, face),
     }
 }
 
-fn apply_back(theme: &mut Theme, c: D2D1_COLOR_F, face: Face) {
+fn apply_back(theme: &mut Theme, c: Color, face: Face) {
     theme.window_background = c;
     theme.layer_background = c;
     theme.card_background = c;
@@ -582,7 +583,7 @@ fn apply_back(theme: &mut Theme, c: D2D1_COLOR_F, face: Face) {
 }
 
 /// The theme tokens a `ForeColor` replaces: every text colour, including the text on the accent.
-fn apply_fore(theme: &mut Theme, c: D2D1_COLOR_F) {
+fn apply_fore(theme: &mut Theme, c: Color) {
     theme.text_primary = c;
     theme.text_secondary = c;
     theme.accent_foreground = c;
@@ -1169,7 +1170,7 @@ mod tests {
 
     #[test]
     fn a_back_colour_replaces_the_faces_of_a_button_and_the_surfaces_of_the_rest() {
-        let red = D2D1_COLOR_F { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+        let red = Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
         let mut t = Theme::light();
         apply_back(&mut t, red, Face::Own);
         assert_eq!((t.accent.r, t.card_background.r, t.window_background.r), (1.0, 1.0, 1.0));

@@ -9,6 +9,7 @@
 
 #![allow(dead_code)] // Each page uses a subset; the helper set is shared.
 
+use kubuno_desktop_gfx::Color;
 use kubuno_drive_desktop_app_controls::themes::shape::{space, text as text_size};
 use kubuno_desktop_ui::{Canvas, Rect};
 
@@ -72,7 +73,7 @@ impl Drop for Page<'_> {
     /// panel's scroll area measures, so a page scrolled to its end does not
     /// stop flush on its last control.
     fn drop(&mut self) {
-        let clear = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+        let clear = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
         self.c.fill_rounded(&Rect::new(0.0, self.y, 1.0, self.y + MARGIN), 0.0, &clear);
     }
 }
