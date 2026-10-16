@@ -414,6 +414,8 @@ fn cursor_icon(c: Cursor) -> CursorIcon {
         Cursor::SizeNESW => CursorIcon::NeswResize,
         Cursor::Move => CursorIcon::Move,
         Cursor::Wait => CursorIcon::Wait,
+        Cursor::NotAllowed => CursorIcon::NotAllowed,
+        Cursor::Crosshair => CursorIcon::Crosshair,
     }
 }
 
@@ -665,6 +667,12 @@ impl Backend for WaylandBackend {
             Placement::Below => (xdg_positioner::Anchor::BottomLeft, xdg_positioner::Gravity::BottomRight, xdg_positioner::ConstraintAdjustment::FlipY | xdg_positioner::ConstraintAdjustment::SlideX | xdg_positioner::ConstraintAdjustment::SlideY),
             Placement::Above => (xdg_positioner::Anchor::TopLeft, xdg_positioner::Gravity::TopRight, xdg_positioner::ConstraintAdjustment::FlipY | xdg_positioner::ConstraintAdjustment::SlideX | xdg_positioner::ConstraintAdjustment::SlideY),
             Placement::Right => (xdg_positioner::Anchor::TopRight, xdg_positioner::Gravity::BottomRight, xdg_positioner::ConstraintAdjustment::FlipX | xdg_positioner::ConstraintAdjustment::SlideY | xdg_positioner::ConstraintAdjustment::SlideX),
+            // Exactly where the caller put it: a one-pixel anchor at the popup's top-left corner, slid
+            // back on screen by the compositor if the caller's guess of the work area was wrong.
+            Placement::At => {
+                positioner.set_anchor_rect(a.x.round() as i32, a.y.round() as i32, 1, 1);
+                (xdg_positioner::Anchor::TopLeft, xdg_positioner::Gravity::BottomRight, xdg_positioner::ConstraintAdjustment::SlideX | xdg_positioner::ConstraintAdjustment::SlideY)
+            }
         };
         positioner.set_anchor(anchor);
         positioner.set_gravity(gravity);

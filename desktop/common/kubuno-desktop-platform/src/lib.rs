@@ -76,11 +76,13 @@ pub struct WindowSpec {
     pub owner: Option<WindowId>,
     /// Modal for its owner chain: input to the other windows is dropped until it closes.
     pub modal: bool,
+    /// Shown at once (`false`: created hidden, shown later with [`Platform::set_visible`]).
+    pub visible: bool,
 }
 
 impl WindowSpec {
     pub fn new(title: impl Into<String>, width: f32, height: f32) -> Self {
-        Self { title: title.into(), width, height, min_width: 200.0, min_height: 120.0, resizable: true, owner: None, modal: false }
+        Self { title: title.into(), width, height, min_width: 200.0, min_height: 120.0, resizable: true, owner: None, modal: false, visible: true }
     }
 }
 
@@ -91,6 +93,10 @@ pub enum Placement {
     Below,
     Above,
     Right,
+    /// Exactly at the anchor's top-left corner: the caller already placed the popup against the
+    /// work area ([`Platform::screen_geometry`]). Where the window system knows better (Wayland,
+    /// which tells no global position), it may still slide it to stay on screen.
+    At,
 }
 
 /// A popup (menu, tooltip, combo list): a separate surface placed against `anchor`, free to
@@ -103,6 +109,66 @@ pub struct PopupSpec {
     pub width: f32,
     pub height: f32,
     pub placement: Placement,
+    /// A menu (`true`): takes the pointer, and a press outside it dismisses it
+    /// ([`Event::PopupDismissed`]). A tooltip (`false`): the pointer goes through it to what is
+    /// underneath, and it never dismisses on its own.
+    pub grab: bool,
+}
+
+/// A rectangle of physical pixels: `x0 <= x < x1`, `y0 <= y < y1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct PixelRect {
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub y1: i32,
+}
+
+impl PixelRect {
+    pub const fn new(x0: i32, y0: i32, x1: i32, y1: i32) -> Self {
+        Self { x0, y0, x1, y1 }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.x1 <= self.x0 || self.y1 <= self.y0
+    }
+
+    /// Cut to `0..width` x `0..height`.
+    pub fn clamped(&self, width: u32, height: u32) -> Self {
+        Self::new(self.x0.max(0), self.y0.max(0), self.x1.min(width as i32), self.y1.min(height as i32))
+    }
+
+    /// The smallest rectangle holding both.
+    pub fn union(&self, other: &PixelRect) -> Self {
+        Self::new(self.x0.min(other.x0), self.y0.min(other.y0), self.x1.max(other.x1), self.y1.max(other.y1))
+    }
+}
+
+/// The pixels of a window as its backend lends them for one frame: premultiplied alpha, top-down
+/// rows of `stride` bytes. The paint callback of [`Backend::draw`] writes into it and returns the
+/// rectangles it changed, which the backend then shows.
+pub struct FrameBuffer<'a> {
+    pub data: &'a mut [u8],
+    pub width: u32,
+    pub height: u32,
+    /// Bytes per row (at least `width * 4`).
+    pub stride: usize,
+    /// The bytes of a pixel are B, G, R, A (`true`: Win32, X11, Wayland `argb8888`, macOS BGRA
+    /// surfaces) or R, G, B, A (`false`).
+    pub bgra: bool,
+    /// The buffer does not hold the window's previous frame (the first frame, a new size, a buffer
+    /// the window system handed back with other content): every pixel must be drawn.
+    pub fresh: bool,
+}
+
+/// Where a window is on screen, when the window system tells (Wayland tells no global position).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct ScreenGeometry {
+    /// The client area's top-left corner in screen DIP; `None` where unknown (Wayland).
+    pub client_origin: Option<(f32, f32)>,
+    /// The work area (screen less panels and docks) of the monitor the window is on, in screen DIP;
+    /// on Wayland the output's logical size at the origin.
+    pub work_area: RectD,
 }
 
 /// A border or corner of a window, for interactive resizing.
@@ -130,6 +196,8 @@ pub enum Cursor {
     SizeNESW,
     Move,
     Wait,
+    NotAllowed,
+    Crosshair,
 }
 
 impl Edge {
@@ -276,6 +344,51 @@ pub trait Backend {
     /// Shows a premultiplied RGBA8 frame of `width` x `height` physical pixels.
     fn present(&self, id: WindowId, width: u32, height: u32, rgba: &[u8]);
 
+    /// Lends the window's frame buffer at `width` x `height` physical pixels to `paint`, which
+    /// draws into it and returns the rectangles it changed; the backend then shows those. ONE
+    /// buffer per window where the window system allows it (a DIB section, a MIT-SHM segment, an
+    /// IOSurface): what was not repainted keeps the previous frame, unless the buffer says it is
+    /// `fresh`. `paint` must not call back into the platform (it only rasterises).
+    ///
+    /// The provided version serves a backend that can only present whole RGBA frames: a buffer
+    /// of the frame's size is allocated, painted in full and presented.
+    fn draw(&self, id: WindowId, width: u32, height: u32, paint: &mut dyn FnMut(FrameBuffer<'_>) -> Vec<PixelRect>) {
+        let mut rgba = vec![0u8; width as usize * height as usize * 4];
+        let _ = paint(FrameBuffer { data: &mut rgba, width, height, stride: width as usize * 4, bgra: false, fresh: true });
+        self.present(id, width, height, &rgba);
+    }
+
+    /// Shows or hides a top-level window (a window created with `visible: false` appears).
+    fn set_visible(&self, _id: WindowId, _visible: bool) {
+        tracing::debug!("{}: set_visible is not supported", self.name());
+    }
+
+    /// Brings a window to the front and gives it the keyboard focus, where the window system lets
+    /// an application do it.
+    fn activate(&self, _id: WindowId) {
+        tracing::debug!("{}: activate is not supported", self.name());
+    }
+
+    /// Resizes a top-level window's client area to `width` x `height` DIP.
+    fn set_size(&self, _id: WindowId, _width: f32, _height: f32) {
+        tracing::debug!("{}: set_size is not supported", self.name());
+    }
+
+    /// The smallest client size the user may resize the window to, in DIP.
+    fn set_min_size(&self, _id: WindowId, _width: f32, _height: f32) {
+        tracing::debug!("{}: set_min_size is not supported", self.name());
+    }
+
+    /// Full screen on (`true`) or off.
+    fn set_fullscreen(&self, _id: WindowId, _on: bool) {
+        tracing::debug!("{}: set_fullscreen is not supported", self.name());
+    }
+
+    /// Where the window is on screen; `None` when the backend cannot tell at all.
+    fn screen_geometry(&self, _id: WindowId) -> Option<ScreenGeometry> {
+        None
+    }
+
     fn set_title(&self, id: WindowId, title: &str);
     fn begin_move(&self, id: WindowId);
     fn begin_resize(&self, id: WindowId, edge: Edge);
@@ -318,6 +431,8 @@ pub type Handler = Box<dyn FnMut(&Platform, &Event)>;
 struct WindowState {
     handler: Rc<RefCell<Handler>>,
     popup_parent: Option<WindowId>,
+    /// A popup that takes the pointer and is dismissed by a press outside it (a menu).
+    grab: bool,
     owner: Option<WindowId>,
     chrome: Option<Chrome>,
     resizable: bool,
@@ -428,6 +543,7 @@ pub fn place_popup(anchor: RectD, w: f32, h: f32, placement: Placement, work: Re
             };
             (slide(anchor.x, w, work.x, work.right()), y)
         }
+        Placement::At => (anchor.x, anchor.y),
         Placement::Right => {
             let right = anchor.right();
             let left = anchor.x - w;
@@ -490,12 +606,13 @@ impl Platform {
         id
     }
 
-    fn register(&self, id: WindowId, handler: Handler, popup_parent: Option<WindowId>, owner: Option<WindowId>, resizable: bool) {
+    fn register(&self, id: WindowId, handler: Handler, popup_parent: Option<WindowId>, owner: Option<WindowId>, resizable: bool, grab: bool) {
         self.0.windows.borrow_mut().insert(
             id,
             WindowState {
                 handler: Rc::new(RefCell::new(handler)),
                 popup_parent,
+                grab,
                 owner,
                 chrome: None,
                 resizable,
@@ -510,7 +627,7 @@ impl Platform {
     /// Creates a top-level window; `handler` receives its events (the first is `Configured`).
     pub fn create_window(&self, spec: &WindowSpec, handler: impl FnMut(&Platform, &Event) + 'static) -> Result<WindowId, String> {
         let id = self.alloc();
-        self.register(id, Box::new(handler), None, spec.owner, spec.resizable);
+        self.register(id, Box::new(handler), None, spec.owner, spec.resizable, false);
         if let Err(e) = self.0.backend.create_window(id, spec) {
             self.0.windows.borrow_mut().remove(&id);
             return Err(e);
@@ -529,7 +646,7 @@ impl Platform {
     /// final position, then `Configured`, input, and `PopupDismissed` when it loses its grab.
     pub fn create_popup(&self, spec: &PopupSpec, handler: impl FnMut(&Platform, &Event) + 'static) -> Result<WindowId, String> {
         let id = self.alloc();
-        self.register(id, Box::new(handler), Some(spec.parent), None, false);
+        self.register(id, Box::new(handler), Some(spec.parent), None, false, spec.grab);
         if let Err(e) = self.0.backend.create_popup(id, spec) {
             self.0.windows.borrow_mut().remove(&id);
             return Err(e);
@@ -654,6 +771,53 @@ impl Platform {
 
     pub fn begin_resize(&self, id: WindowId, edge: Edge) {
         self.0.backend.begin_resize(id, edge);
+    }
+
+    /// Paints the window through its backend's frame buffer (see [`Backend::draw`]).
+    pub fn draw(&self, id: WindowId, width: u32, height: u32, paint: &mut dyn FnMut(FrameBuffer<'_>) -> Vec<PixelRect>) {
+        if self.is_open(id) {
+            self.0.backend.draw(id, width, height, paint);
+        }
+    }
+
+    pub fn set_visible(&self, id: WindowId, visible: bool) {
+        self.0.backend.set_visible(id, visible);
+    }
+
+    pub fn activate(&self, id: WindowId) {
+        self.0.backend.activate(id);
+    }
+
+    /// Resizes a window's client area (DIP).
+    pub fn set_size(&self, id: WindowId, width: f32, height: f32) {
+        self.0.backend.set_size(id, width, height);
+    }
+
+    pub fn set_min_size(&self, id: WindowId, width: f32, height: f32) {
+        self.0.backend.set_min_size(id, width, height);
+    }
+
+    pub fn set_fullscreen(&self, id: WindowId, on: bool) {
+        self.0.backend.set_fullscreen(id, on);
+    }
+
+    pub fn show_window_menu(&self, id: WindowId, x: f32, y: f32) {
+        self.0.backend.show_window_menu(id, x, y);
+    }
+
+    /// Where the window is on screen (see [`ScreenGeometry`]).
+    pub fn screen_geometry(&self, id: WindowId) -> Option<ScreenGeometry> {
+        self.0.backend.screen_geometry(id)
+    }
+
+    /// The window a popup belongs to (`None` for a top-level window).
+    pub fn popup_parent(&self, id: WindowId) -> Option<WindowId> {
+        self.0.windows.borrow().get(&id).and_then(|s| s.popup_parent)
+    }
+
+    /// The system's double-click interval.
+    pub fn double_click_time(&self) -> Duration {
+        self.0.backend.double_click_time()
     }
 
     /// Delivers `Event::Timer { window, token }` after `after`.
@@ -786,8 +950,9 @@ impl Platform {
         id
     }
 
+    /// The open popups that grab (menus): what a press elsewhere dismisses. Tooltips stay.
     fn open_popups(&self) -> Vec<WindowId> {
-        self.0.windows.borrow().iter().filter(|(_, s)| s.popup_parent.is_some()).map(|(k, _)| *k).collect()
+        self.0.windows.borrow().iter().filter(|(_, s)| s.popup_parent.is_some() && s.grab).map(|(k, _)| *k).collect()
     }
 
     fn deliver(&self, mut event: Event) {

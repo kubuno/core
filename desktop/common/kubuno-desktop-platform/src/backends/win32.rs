@@ -17,8 +17,9 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, EndPaint, GetDC, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, DIB_RGB_COLORS, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
+    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EndPaint, GdiFlush, GetDC, GetMonitorInfoW, MonitorFromWindow,
+    ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
@@ -30,7 +31,10 @@ use windows::Win32::UI::Input::Ime::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetDoubleClickTime, IsWindowEnabled, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::{chrome_hit, place_popup, Backend, Capabilities, Chrome, ChromeHit, LivePump, Cursor, Edge, Event, Modifiers, MouseButton, PopupSpec, RectD, WindowId, WindowSpec};
+use crate::{
+    chrome_hit, place_popup, Backend, Capabilities, Chrome, ChromeHit, Cursor, Edge, Event, FrameBuffer, LivePump, Modifiers, MouseButton, PixelRect, PopupSpec, RectD,
+    ScreenGeometry, WindowId, WindowSpec,
+};
 
 const WM_KUBUNO_WAKE: u32 = WM_APP + 1;
 const WM_MOUSELEAVE_: u32 = 0x02A3;
@@ -42,15 +46,78 @@ struct Win {
     hwnd: HWND,
     popup: bool,
     resizable: bool,
-    min: (f32, f32),
+    min: Cell<(f32, f32)>,
     chrome: RefCell<Chrome>,
     cursor: Cell<Cursor>,
     tracking: Cell<bool>,
     maximized: Cell<bool>,
-    /// The last presented frame (BGRA, top-down), repainted on WM_PAINT without the app: a window
-    /// under a modal dialog keeps its last frame.
-    frame: RefCell<(u32, u32, Vec<u8>)>,
+    /// The window's frame (BGRA, top-down DIB section), kept between frames: ONE buffer per window,
+    /// copied again on WM_PAINT without the app (a window under a modal dialog keeps its last frame).
+    dib: RefCell<Option<Dib>>,
+    /// A popup (a layered window): where it is on screen (px), and where and at which size its
+    /// frame was last handed over (a move or a resize hands the whole frame over).
+    origin: Cell<(i32, i32)>,
+    placed: Cell<Option<(i32, i32, u32, u32)>>,
     ime_area: Cell<Option<RectD>>,
+    /// Full screen: where the window was before.
+    restore: Cell<Option<WINDOWPLACEMENT>>,
+}
+
+/// A top-down 32-bit DIB section selected into a memory DC.
+struct Dib {
+    bitmap: HBITMAP,
+    dc: HDC,
+    old: HGDIOBJ,
+    bits: *mut u8,
+    width: u32,
+    height: u32,
+}
+
+impl Dib {
+    fn new(width: u32, height: u32) -> Option<Self> {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: a DIB section of the given size; `bits` is its pixel memory, owned by the bitmap until
+        // `DeleteObject`. The memory DC is ours and released in `Drop`.
+        unsafe {
+            let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+            if bits.is_null() {
+                let _ = DeleteObject(bitmap.into());
+                return None;
+            }
+            let dc = CreateCompatibleDC(None);
+            let old = SelectObject(dc, bitmap.into());
+            Some(Self { bitmap, dc, old, bits: bits.cast(), width, height })
+        }
+    }
+
+    fn pixels(&mut self) -> &mut [u8] {
+        // SAFETY: `width * height * 4` bytes alive as long as `self`; GDI is done reading them
+        // (`GdiFlush` before every frame).
+        unsafe { std::slice::from_raw_parts_mut(self.bits, self.width as usize * self.height as usize * 4) }
+    }
+}
+
+impl Drop for Dib {
+    fn drop(&mut self) {
+        // SAFETY: undoes `new`.
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteDC(self.dc);
+            let _ = DeleteObject(self.bitmap.into());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -109,26 +176,70 @@ fn work_area(hwnd: HWND) -> RECT {
     info.rcWork
 }
 
-fn blit(hwnd: HWND, hdc: HDC, frame: &(u32, u32, Vec<u8>)) {
-    let (w, h, ref bgra) = *frame;
-    if w == 0 || h == 0 || bgra.len() < (w * h * 4) as usize {
+/// Copies the rectangles `rects` of the window's frame (its DIB) into `hdc`.
+fn blit(dib: &Dib, hdc: HDC, rects: &[PixelRect]) {
+    for r in rects {
+        let r = r.clamped(dib.width, dib.height);
+        if r.is_empty() {
+            continue;
+        }
+        // SAFETY: plain GDI copy from our memory DC into a live window DC.
+        unsafe {
+            let _ = BitBlt(hdc, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, Some(dib.dc), r.x0, r.y0, SRCCOPY);
+        }
+    }
+}
+
+/// Hands a popup's frame to its layered window at screen pixel `origin`: the union of `dirty`
+/// when the window neither moved nor changed size since the last time, else everything.
+fn update_layered(win: &Win, dib: &Dib, dirty: &[PixelRect]) {
+    use windows::Win32::Foundation::SIZE;
+    let (x, y) = win.origin.get();
+    let place = (x, y, dib.width, dib.height);
+    let same = win.placed.get() == Some(place);
+    let union = dirty.iter().fold(None::<PixelRect>, |acc, r| Some(acc.map_or(*r, |a| a.union(r))));
+    if same && union.is_none() {
         return;
     }
-    let _ = hwnd;
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w as i32,
-            biHeight: -(h as i32),
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
+    let dirty_rect = union.filter(|_| same).map(|r| RECT { left: r.x0, top: r.y0, right: r.x1, bottom: r.y1 });
+    let dst = POINT { x, y };
+    let size = SIZE { cx: dib.width as i32, cy: dib.height as i32 };
+    let src = POINT { x: 0, y: 0 };
+    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+    let info = UPDATELAYEREDWINDOWINFO {
+        cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+        hdcDst: HDC::default(),
+        pptDst: &dst,
+        psize: &size,
+        hdcSrc: dib.dc,
+        pptSrc: &src,
+        crKey: windows::Win32::Foundation::COLORREF(0),
+        pblend: &blend,
+        dwFlags: ULW_ALPHA,
+        prcDirty: dirty_rect.as_ref().map_or(std::ptr::null(), |r| r as *const RECT),
     };
-    unsafe {
-        SetDIBitsToDevice(hdc, 0, 0, w, h, 0, 0, 0, h, bgra.as_ptr() as *const _, &info, DIB_RGB_COLORS);
+    // SAFETY: every pointer in `info` points at a local that outlives the call.
+    let ok = unsafe { UpdateLayeredWindowIndirect(win.hwnd, &info) }.as_bool();
+    win.placed.set(ok.then_some(place));
+}
+
+impl Win {
+    fn new(hwnd: HWND, popup: bool, resizable: bool, min: (f32, f32)) -> Self {
+        Self {
+            hwnd,
+            popup,
+            resizable,
+            min: Cell::new(min),
+            chrome: RefCell::new(Chrome::default()),
+            cursor: Cell::new(Cursor::Arrow),
+            tracking: Cell::new(false),
+            maximized: Cell::new(false),
+            dib: RefCell::new(None),
+            origin: Cell::new((0, 0)),
+            placed: Cell::new(None),
+            ime_area: Cell::new(None),
+            restore: Cell::new(None),
+        }
     }
 }
 
@@ -210,21 +321,7 @@ impl Backend for Win32Backend {
             )
         }
         .map_err(|e| e.to_string())?;
-        self.register(
-            id,
-            Win {
-                hwnd,
-                popup: false,
-                resizable: spec.resizable,
-                min: (spec.min_width, spec.min_height),
-                chrome: RefCell::new(Chrome::default()),
-                cursor: Cell::new(Cursor::Arrow),
-                tracking: Cell::new(false),
-                maximized: Cell::new(false),
-                frame: RefCell::new((0, 0, Vec::new())),
-                ime_area: Cell::new(None),
-            },
-        );
+        self.register(id, Win::new(hwnd, false, spec.resizable, (spec.min_width, spec.min_height)));
         unsafe {
             // The shadow and snap animations stay the system's: one DIP of frame extended.
             let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 });
@@ -232,23 +329,24 @@ impl Backend for Win32Backend {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const _, std::mem::size_of_val(&pref) as u32);
             let s = scale_of(hwnd);
             let (w, h) = ((spec.width * s).round() as i32, (spec.height * s).round() as i32);
-            // Centre on the owner, else on the work area.
+            // Centre on the owner, else on the work area; never larger than the work area.
+            let wa = work_area(hwnd);
+            let (w, h) = (w.min(wa.right - wa.left), h.min(wa.bottom - wa.top));
             let (x, y) = match owner {
                 Some(o) => {
                     let mut rc = RECT::default();
                     let _ = GetWindowRect(o, &mut rc);
                     ((rc.left + rc.right - w) / 2, (rc.top + rc.bottom - h) / 2)
                 }
-                None => {
-                    let wa = work_area(hwnd);
-                    ((wa.left + wa.right - w) / 2, (wa.top + wa.bottom - h) / 2)
-                }
+                None => ((wa.left + wa.right - w) / 2, (wa.top + wa.bottom - h) / 2),
             };
             // SWP_FRAMECHANGED: WM_NCCALCSIZE runs again with the frame removed.
             let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_FRAMECHANGED);
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            // Best effort: Windows only grants it when this process may take the foreground.
-            let _ = SetForegroundWindow(hwnd);
+            if spec.visible {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                // Best effort: Windows only grants it when this process may take the foreground.
+                let _ = SetForegroundWindow(hwnd);
+            }
         }
         self.configured(id, hwnd);
         Ok(())
@@ -263,14 +361,21 @@ impl Backend for Win32Backend {
         let work = RectD::new(wa.left as f32 / s, wa.top as f32 / s, (wa.right - wa.left) as f32 / s, (wa.bottom - wa.top) as f32 / s);
         let (ox, oy) = (origin.x as f32 / s, origin.y as f32 / s);
         let (x, y) = place_popup(spec.anchor.offset(ox, oy), spec.width, spec.height, spec.placement, work);
+        // A layered window (per-pixel alpha: the popup draws its own rounded corners and shadow); a
+        // tooltip lets the pointer through (`WS_EX_TRANSPARENT`). It is shown by its first frame.
+        let mut ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED;
+        if !spec.grab {
+            ex |= WS_EX_TRANSPARENT;
+        }
+        let (px, py) = ((x * s).round() as i32, (y * s).round() as i32);
         let hwnd = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                ex,
                 CLASS_POPUP,
                 w!(""),
                 WS_POPUP,
-                (x * s).round() as i32,
-                (y * s).round() as i32,
+                px,
+                py,
                 (spec.width * s).round() as i32,
                 (spec.height * s).round() as i32,
                 Some(parent.hwnd),
@@ -280,26 +385,8 @@ impl Backend for Win32Backend {
             )
         }
         .map_err(|e| e.to_string())?;
-        self.register(
-            id,
-            Win {
-                hwnd,
-                popup: true,
-                resizable: false,
-                min: (0.0, 0.0),
-                chrome: RefCell::new(Chrome::default()),
-                cursor: Cell::new(Cursor::Arrow),
-                tracking: Cell::new(false),
-                maximized: Cell::new(false),
-                frame: RefCell::new((0, 0, Vec::new())),
-                ime_area: Cell::new(None),
-            },
-        );
-        unsafe {
-            let pref: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
-            let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const _, std::mem::size_of_val(&pref) as u32);
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        }
+        let win = self.register(id, Win::new(hwnd, true, false, (0.0, 0.0)));
+        win.origin.set((px, py));
         self.shared.queue.borrow_mut().push_back(Event::PopupPlaced { window: id, x: x - ox, y: y - oy });
         self.configured(id, hwnd);
         Ok(())
@@ -325,24 +412,123 @@ impl Backend for Win32Backend {
     }
 
     fn present(&self, id: WindowId, width: u32, height: u32, rgba: &[u8]) {
+        let n = width as usize * height as usize * 4;
+        if rgba.len() < n {
+            return;
+        }
+        self.draw(id, width, height, &mut |fb| {
+            for (row, src) in fb.data.chunks_mut(fb.stride).zip(rgba.chunks(width as usize * 4)) {
+                for (d, s) in row.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+                    *d = [s[2], s[1], s[0], s[3]];
+                }
+            }
+            vec![PixelRect::new(0, 0, width as i32, height as i32)]
+        });
+    }
+
+    fn draw(&self, id: WindowId, width: u32, height: u32, paint: &mut dyn FnMut(FrameBuffer<'_>) -> Vec<PixelRect>) {
         let Some(win) = self.win(id) else { return };
-        {
-            let mut frame = win.frame.borrow_mut();
-            frame.0 = width;
-            frame.1 = height;
-            frame.2.resize(rgba.len(), 0);
-            for (d, s) in frame.2.as_chunks_mut::<4>().0.iter_mut().zip(rgba.as_chunks::<4>().0) {
-                d[0] = s[2];
-                d[1] = s[1];
-                d[2] = s[0];
-                d[3] = 255;
+        let (width, height) = (width.max(1), height.max(1));
+        let dirty = {
+            let mut slot = win.dib.borrow_mut();
+            let fresh = slot.as_ref().is_none_or(|d| (d.width, d.height) != (width, height));
+            if fresh {
+                *slot = None;
+                *slot = Dib::new(width, height);
+            }
+            let Some(dib) = slot.as_mut() else { return };
+            // SAFETY: plain call; GDI is done reading the DIB before it is written.
+            unsafe {
+                let _ = GdiFlush();
+            }
+            let stride = width as usize * 4;
+            let dirty = paint(FrameBuffer { data: dib.pixels(), width, height, stride, bgra: true, fresh });
+            if fresh {
+                vec![PixelRect::new(0, 0, width as i32, height as i32)]
+            } else {
+                dirty
+            }
+        };
+        let slot = win.dib.borrow();
+        let Some(dib) = slot.as_ref() else { return };
+        if win.popup {
+            update_layered(&win, dib, &dirty);
+            // A popup appears with its first frame (never empty).
+            unsafe {
+                if !IsWindowVisible(win.hwnd).as_bool() {
+                    let _ = ShowWindow(win.hwnd, SW_SHOWNOACTIVATE);
+                }
+            }
+        } else {
+            unsafe {
+                let hdc = GetDC(Some(win.hwnd));
+                blit(dib, hdc, &dirty);
+                ReleaseDC(Some(win.hwnd), hdc);
             }
         }
-        unsafe {
-            let hdc = GetDC(Some(win.hwnd));
-            blit(win.hwnd, hdc, &win.frame.borrow());
-            ReleaseDC(Some(win.hwnd), hdc);
+    }
+
+    fn set_visible(&self, id: WindowId, visible: bool) {
+        if let Some(win) = self.win(id) {
+            let _ = unsafe { ShowWindow(win.hwnd, if visible { SW_SHOW } else { SW_HIDE }) };
         }
+    }
+
+    fn activate(&self, id: WindowId) {
+        if let Some(win) = self.win(id) {
+            unsafe {
+                if IsIconic(win.hwnd).as_bool() {
+                    let _ = ShowWindow(win.hwnd, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(win.hwnd);
+            }
+        }
+    }
+
+    fn set_size(&self, id: WindowId, width: f32, height: f32) {
+        let Some(win) = self.win(id) else { return };
+        let s = scale_of(win.hwnd);
+        // The whole window is client area (`WM_NCCALCSIZE`): the window's size is the client's.
+        let _ = unsafe { SetWindowPos(win.hwnd, None, 0, 0, (width * s).round() as i32, (height * s).round() as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+
+    fn set_min_size(&self, id: WindowId, width: f32, height: f32) {
+        if let Some(win) = self.win(id) {
+            win.min.set((width, height));
+        }
+    }
+
+    fn set_fullscreen(&self, id: WindowId, on: bool) {
+        let Some(win) = self.win(id) else { return };
+        unsafe {
+            if on {
+                if win.restore.get().is_none() {
+                    let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                    if GetWindowPlacement(win.hwnd, &mut wp).is_ok() {
+                        win.restore.set(Some(wp));
+                    }
+                }
+                let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+                if GetMonitorInfoW(MonitorFromWindow(win.hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                    let r = info.rcMonitor;
+                    let _ = SetWindowPos(win.hwnd, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+                }
+            } else if let Some(wp) = win.restore.take() {
+                let _ = SetWindowPlacement(win.hwnd, &wp);
+            }
+        }
+    }
+
+    fn screen_geometry(&self, id: WindowId) -> Option<ScreenGeometry> {
+        let win = self.win(id)?;
+        let s = scale_of(win.hwnd);
+        let mut origin = POINT { x: 0, y: 0 };
+        let _ = unsafe { ClientToScreen(win.hwnd, &mut origin) };
+        let wa = work_area(win.hwnd);
+        Some(ScreenGeometry {
+            client_origin: Some((origin.x as f32 / s, origin.y as f32 / s)),
+            work_area: RectD::new(wa.left as f32 / s, wa.top as f32 / s, (wa.right - wa.left) as f32 / s, (wa.bottom - wa.top) as f32 / s),
+        })
     }
 
     fn set_title(&self, id: WindowId, title: &str) {
@@ -511,6 +697,8 @@ fn apply_cursor(cursor: Cursor) {
         Cursor::SizeNESW => IDC_SIZENESW,
         Cursor::Move => IDC_SIZEALL,
         Cursor::Wait => IDC_WAIT,
+        Cursor::NotAllowed => IDC_NO,
+        Cursor::Crosshair => IDC_CROSS,
     };
     unsafe {
         if let Ok(c) = LoadCursorW(None, id) {
@@ -643,8 +831,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_MOUSEACTIVATE if win.popup => LRESULT(MA_NOACTIVATE as isize),
         WM_GETMINMAXINFO => {
             let info = &mut *(lparam.0 as *mut MINMAXINFO);
-            info.ptMinTrackSize.x = (win.min.0 * s) as i32;
-            info.ptMinTrackSize.y = (win.min.1 * s) as i32;
+            let (mw, mh) = win.min.get();
+            info.ptMinTrackSize.x = (mw * s) as i32;
+            info.ptMinTrackSize.y = (mh * s) as i32;
             LRESULT(0)
         }
         WM_SIZE => {
@@ -679,9 +868,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(hwnd, &mut ps);
-            blit(hwnd, hdc, &win.frame.borrow());
+            let painted = match win.dib.try_borrow() {
+                Ok(dib) => match dib.as_ref() {
+                    Some(dib) => {
+                        let r = ps.rcPaint;
+                        blit(dib, hdc, &[PixelRect::new(r.left, r.top, r.right, r.bottom)]);
+                        true
+                    }
+                    None => false,
+                },
+                Err(_) => true,
+            };
             let _ = EndPaint(hwnd, &ps);
-            if win.frame.borrow().0 == 0 {
+            if !painted {
                 push(Event::Redraw { window: id });
             }
             live();

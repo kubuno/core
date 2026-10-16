@@ -407,6 +407,8 @@ impl Backend for WinitBackend {
             Cursor::SizeNESW => CursorIcon::NeswResize,
             Cursor::Move => CursorIcon::Move,
             Cursor::Wait => CursorIcon::Wait,
+            Cursor::NotAllowed => CursorIcon::NotAllowed,
+            Cursor::Crosshair => CursorIcon::Crosshair,
         };
         if let Some(w) = self.win(id) {
             w.window.set_cursor(icon);

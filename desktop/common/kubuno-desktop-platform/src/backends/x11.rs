@@ -310,6 +310,8 @@ impl X11Backend {
             Cursor::SizeNESW => "bottom_left_corner",
             Cursor::Move => "fleur",
             Cursor::Wait => "watch",
+            Cursor::NotAllowed => "crossed_circle",
+            Cursor::Crosshair => "crosshair",
         };
         if let Some(c) = self.cursors.borrow().get(name) {
             return *c;

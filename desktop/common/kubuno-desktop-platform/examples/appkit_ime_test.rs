@@ -310,7 +310,7 @@ mod mac {
                     }
                     p.set_ime_area(id, Some(RectD::new(36.0 + ctx.measure(&text, &TextFormat::new("Segoe UI Variable Text", 13.5, 400)), 108.0, 1.0, 28.0)));
                     p.present(id, w, h, pixmap.data());
-                    let names: Vec<String> = s.captures.drain(..).collect();
+                    let names: Vec<String> = std::mem::take(&mut s.captures);
                     if let (Some(dir), Some(pixmap)) = (&capture_dir, s.pixmap.as_ref()) {
                         for n in names {
                             if let Ok(png) = encode_png(w, h, pixmap.data()) {

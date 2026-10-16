@@ -740,6 +740,8 @@ impl Backend for AppKitBackend {
             Cursor::SizeNWSE => NSCursor::frameResizeCursorFromPosition_inDirections(NSCursorFrameResizePosition::TopLeft, NSCursorFrameResizeDirections::All),
             Cursor::SizeNESW => NSCursor::frameResizeCursorFromPosition_inDirections(NSCursorFrameResizePosition::TopRight, NSCursorFrameResizeDirections::All),
             Cursor::Move => NSCursor::openHandCursor(),
+            Cursor::NotAllowed => NSCursor::operationNotAllowedCursor(),
+            Cursor::Crosshair => NSCursor::crosshairCursor(),
         };
         c.set();
     }

@@ -412,6 +412,7 @@ fn open_dialog(p: &Platform, ui: &Rc<Ui>, owner: WindowId, level: u32) -> Option
         resizable: false,
         owner: Some(owner),
         modal: true,
+        visible: true,
     };
     struct Dialog {
         surface: Surface,
@@ -589,7 +590,7 @@ fn open_menu(p: &Platform, ui: &Rc<Ui>, main: &Rc<RefCell<Main>>, parent: Window
     let ui2 = ui.clone();
     let main2 = Rc::downgrade(main);
     let choice = main.borrow().menu_choice.clone();
-    let spec = PopupSpec { parent, anchor, width: MENU_W, height: menu_height(), placement: Placement::Below };
+    let spec = PopupSpec { parent, anchor, width: MENU_W, height: menu_height(), placement: Placement::Below, grab: true };
     let (parent_w_px, parent_h_px, parent_scale) = p.size(parent);
     let (parent_w, parent_h) = (parent_w_px as f32 / parent_scale, parent_h_px as f32 / parent_scale);
     let result = p.create_popup(&spec, move |p, e| {
