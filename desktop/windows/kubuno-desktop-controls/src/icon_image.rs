@@ -314,13 +314,12 @@ fn decode_raster(bytes: &[u8]) -> windows::core::Result<Vec<Frame>> {
 /// `viewBox`, else `width`/`height`) - what an image property (`Image`, `BackgroundImage`) shows
 /// for an SVG resource. `currentColor` is the theme's text colour.
 #[cfg(windows)]
-pub fn decode_svg_bytes(renderer: &kubuno_drive_desktop_app_controls::Renderer, bytes: &[u8]) -> windows::core::Result<Image> {
+pub fn decode_svg_bytes(bytes: &[u8]) -> windows::core::Result<Image> {
     let fail = || windows::core::Error::new(windows::core::HRESULT(0x8007_000D_u32 as i32), "not an SVG document Direct2D can render");
     let (w, h) = svg_intrinsic_size(bytes).ok_or_else(fail)?;
     let source = Source::Svg(bytes.to_vec());
     let ink = kubuno_drive_desktop_app_controls::Theme::light().text_primary;
     let raster = with_offscreen(|o| render_source(o, Some(&source), &IconSpec::default(), w.ceil() as u32, h.ceil() as u32, ink, None)).ok_or_else(fail)?;
-    let _ = renderer;
     raster.to_image().ok_or_else(fail)
 }
 

@@ -29,7 +29,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 /// the only long-lived thing the host owns.
 struct Host {
     hwnd:       HWND,
+    /// The Direct2D device of the window: its swap chain under Direct2D, a floating panel's or a
+    /// host-rounded window's composition target under the portable renderer. `None` for a window
+    /// the portable renderer presents with GDI (the default): no device at all.
     renderer:   Option<Renderer>,
+    /// The text formats the page paints with (the renderer's own when there is one).
+    formats:    kubuno_drive_desktop_app_controls::TextFormats,
     theme:      Theme,
     /// The system's colours, metrics and UI font, read at [`Host::dpi`] and
     /// rebuilt whenever that changes. Owned here rather than by the `Painter`
@@ -262,7 +267,10 @@ struct OverlayWindow {
     visible:  bool,
     /// Where it was last placed, in screen pixels `(x, y, w, h)`.
     placed:   (i32, i32, i32, i32),
-    renderer: Renderer,
+    /// Direct2D: the popup's own swap chain (`None` under the portable renderer).
+    renderer: Option<Renderer>,
+    /// The portable renderer: the layered window's frame (`None` under Direct2D).
+    layered:  Option<raster_present::LayeredSurface>,
     /// Its own themed-part cache: the surface's `Painter` cannot borrow the
     /// host's, whose bitmaps belong to the main window's device.
     parts:    ThemeRenderer,
@@ -550,9 +558,11 @@ fn create(opts: HostOptions, on_paint: PaintFn, role: Role) -> Result<Created> {
         let instance = GetModuleHandleW(None).ok();
 
         let accent = theme.accent;
+        let formats = kubuno_drive_desktop_app_controls::TextFormats::new(font_override.as_deref());
         let mut host = Box::new(Host {
             hwnd: HWND::default(),
             renderer: None,
+            formats,
             theme,
             visuals: None,
             parts: ThemeRenderer::new(),
@@ -970,6 +980,7 @@ impl Host {
         }
         if let Some(font) = PENDING_FONT.with(|f| f.borrow_mut().take()) {
             CURRENT_FONT.with(|f| *f.borrow_mut() = font.clone());
+            self.formats = kubuno_drive_desktop_app_controls::TextFormats::new(font.as_deref());
             self.font_override = font;
             // Same as a DPI change: the popups' renderers carry the old text
             // formats, so they are rebuilt on demand.
@@ -1316,13 +1327,9 @@ impl Host {
             r.present_everything();
         }
         if gdi {
-            match Renderer::new_offscreen(self.dpi, self.font_override.as_deref(), kubuno_drive_desktop_app_controls::renderer::Device::Hardware) {
-                Ok(r) => self.renderer = Some(r),
-                Err(e) => {
-                    self.renderer = None;
-                    eprintln!("[host] renderer @ {} dpi: {e}", self.dpi);
-                }
-            }
+            // No Direct2D device at all: the frame is rasterised on the CPU and copied with GDI;
+            // the text formats and the system visuals are values.
+            self.renderer = None;
         } else if self.panel_backdrop.is_none() {
             match Renderer::new(self.hwnd, w, h, self.dpi, self.font_override.as_deref()) {
                 Ok(r) => self.renderer = Some(r),
@@ -1353,20 +1360,19 @@ impl Host {
         // part drawn from the 96 DPI bitmaps and stretched. Kept next to the
         // metrics and the font because all three go stale at the same instant.
         self.parts.set_dpi(self.dpi);
-        let Some(renderer) = self.renderer.as_ref() else {
+        if !self.can_paint() {
             self.visuals = None;
             return;
-        };
-        match Visuals::read(&renderer.dwrite, self.dpi) {
-            Ok(v) => self.visuals = Some(v),
-            Err(e) => {
-                // Without the system font there is nothing honest to paint a
-                // control with, so this is reported rather than papered over
-                // with the design system's own face.
-                self.visuals = None;
-                eprintln!("[host] system visuals @ {} dpi: {e}", self.dpi);
-            }
         }
+        // Values read from the system (colours, metrics, the message font as a `TextFormat`): no
+        // device involved.
+        self.visuals = Some(Visuals::current(self.dpi));
+    }
+
+    /// Whether a frame can be painted: a Direct2D device, or the portable renderer presenting with
+    /// GDI (which needs none).
+    fn can_paint(&self) -> bool {
+        self.renderer.is_some() || self.raster.as_ref().is_some_and(|r| r.gdi)
     }
 
     /// Keeps where the window is (its restore rectangle and whether it is maximised) for the end of
@@ -1616,7 +1622,13 @@ impl Host {
             // Borrow the fields directly (not through `&self` helpers) so the
             // immutable borrows of `renderer`/`theme`/`visuals`/`parts` and the
             // mutable borrow of `on_paint` are disjoint and all allowed at once.
-            let Some(renderer) = self.renderer.as_ref() else { return };
+            // The GDI presenter of the portable renderer has no device: `renderer` is `None`.
+            let gdi = self.raster.as_ref().is_some_and(|r| r.gdi);
+            let renderer = self.renderer.as_ref();
+            if renderer.is_none() && !gdi {
+                return;
+            }
+            let formats = renderer.map_or(&self.formats, |r| &r.formats);
             let parts = &self.parts;
             // No visuals means the system font could not be read, which
             // `rebuild_visuals` has already reported. Painting anyway would paint
@@ -1664,16 +1676,15 @@ impl Host {
                 click_count: self.click_count,
                 window_focused: self.window_focused,
             };
-            let ctx = &renderer.d2d_context;
+            // The Direct2D context of the frame: none for the GDI presenter.
+            let ctx = renderer.filter(|_| !gdi).map(|r| &r.d2d_context);
             self.drawing = true;
             // The portable renderer's surface is taken out for the frame (the painter borrows its
             // buffer while the page's paint code borrows the host) and put back after the present.
             let mut raster = self.raster.take();
-            // The GDI presenter has no swap chain: no Direct2D frame at all.
-            let gdi = raster.as_ref().is_some_and(|r| r.gdi);
             let paint_started = std::time::Instant::now();
             unsafe {
-                if !gdi {
+                if let Some(ctx) = ctx {
                     ctx.BeginDraw();
                 }
                 // The page background is painted OPAQUELY: an unpainted pixel comes
@@ -1702,7 +1713,7 @@ impl Host {
                 let rounded = self.rounded.filter(|_| self.parent.is_none());
                 let clear_colour = if rounded.is_some() { TRANSPARENT } else { ground };
                 let clear = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F::from(clear_colour);
-                if !gdi {
+                if let Some(ctx) = ctx {
                     ctx.Clear(Some(&clear));
                 }
                 // The portable renderer (`KUBUNO_RENDERER=raster`): the frame is recorded, then the
@@ -1717,7 +1728,7 @@ impl Host {
                 let raster_painter;
                 let painter: Option<&dyn ControlCanvas> = match raster_frame {
                     Some((rctx, damage, surface)) => {
-                        let p = crate::raster::RasterPainter::with_surface(rctx, surface, scale, &self.theme, &renderer.formats, visuals)
+                        let p = crate::raster::RasterPainter::with_surface(rctx, surface, scale, &self.theme, formats, visuals)
                             .with_parts(parts)
                             .with_damage(damage);
                         p.clear(clear_colour);
@@ -1725,8 +1736,8 @@ impl Host {
                         raster_painter = p;
                         Some(&raster_painter)
                     }
-                    _ => match Painter::new(renderer, &self.theme, visuals, parts) {
-                        Ok(p) => {
+                    _ => match renderer.map(|r| Painter::new(r, &self.theme, visuals, parts)) {
+                        Some(Ok(p)) => {
                             p.set_scale(scale);
                             // A widget's opaque-ground preamble reads `current_bg()`;
                             // with nothing pushed it must be exactly this clear
@@ -1736,7 +1747,7 @@ impl Host {
                             d2d_painter = p;
                             Some(&d2d_painter)
                         }
-                        Err(_) => None,
+                        _ => None,
                     },
                 };
                 if let Some(painter) = painter {
@@ -1838,19 +1849,18 @@ impl Host {
                 }
                 if let Some(r) = raster.as_mut() {
                     let present_started = std::time::Instant::now();
-                    if r.gdi {
-                        r.present_gdi(self.hwnd);
-                    } else {
-                        r.present_composition(ctx, self.dpi);
+                    match ctx {
+                        Some(ctx) if !r.gdi => r.present_composition(ctx, self.dpi),
+                        _ => r.present_gdi(self.hwnd),
                     }
                     r.present_ms = present_started.elapsed().as_secs_f64() * 1000.0;
                     r.frame_ms = paint_started.elapsed().as_secs_f64() * 1000.0;
                 }
-                if !gdi {
+                if let Some(ctx) = ctx {
                     let _ = ctx.EndDraw(None, None);
                 }
             }
-            if !gdi {
+            if let Some(renderer) = renderer.filter(|_| !gdi) {
                 let _ = renderer.present();
             }
             if raster.is_some() {
@@ -2101,7 +2111,7 @@ impl Host {
     /// Clearing the pointer then would show the page a press and a release nowhere, and the click
     /// would be lost.
     fn settle_pointer(&mut self) -> bool {
-        if self.renderer.is_none() || self.visuals.is_none() {
+        if !self.can_paint() || self.visuals.is_none() {
             // No frame can be painted (it would be skipped): nothing to wait for.
             return false;
         }
@@ -2224,7 +2234,12 @@ impl Host {
             // "already registered" failure is not fatal.
             RegisterClassExW(&wc);
 
-            let mut ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
+            // The portable renderer hands a popup's pixels to a layered window (`LayeredSurface`):
+            // the system keeps them, so the window shows its first frame as soon as it is shown.
+            // Direct2D presents through a composition swap chain instead.
+            let raster = self.raster.is_some();
+            let mut ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+            ex |= if raster { WS_EX_LAYERED } else { WS_EX_NOREDIRECTIONBITMAP };
             if !interactive {
                 // Pass-through: a tooltip must never eat the click meant for
                 // what it describes; a menu must.
@@ -2251,7 +2266,8 @@ impl Host {
             // the pointer stays valid as long as the popup does.
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, self as *mut Host as isize);
 
-            match Renderer::new(hwnd, w.max(1), h.max(1), self.dpi, self.font_override.as_deref()) {
+            let renderer = if raster { Ok(None) } else { Renderer::new(hwnd, w.max(1), h.max(1), self.dpi, self.font_override.as_deref()).map(Some) };
+            match renderer {
                 Ok(renderer) => {
                     self.popups.push(OverlayWindow {
                         hwnd,
@@ -2259,6 +2275,7 @@ impl Host {
                         visible: false,
                         placed: (0, 0, 0, 0),
                         renderer,
+                        layered: raster.then(raster_present::LayeredSurface::new),
                         parts: ThemeRenderer::new(),
                         size_px: (w.max(1), h.max(1)),
                     });
@@ -2342,8 +2359,10 @@ impl Host {
                     ov.visible = false;
                 }
                 if resized {
-                    if let Err(e) = ov.renderer.resize(w, h, dpi) {
-                        eprintln!("[host] popup resize {w}x{h}: {e}");
+                    if let Some(renderer) = ov.renderer.as_mut() {
+                        if let Err(e) = renderer.resize(w, h, dpi) {
+                            eprintln!("[host] popup resize {w}x{h}: {e}");
+                        }
                     }
                     ov.size_px = (w, h);
                 }
@@ -2351,31 +2370,43 @@ impl Host {
             };
 
             let Some(visuals) = self.visuals.as_ref() else { break };
-            let ov = &self.popups[i];
-            unsafe {
-                let ctx = &ov.renderer.d2d_context;
-                ctx.BeginDraw();
-                // Cleared to fully transparent: only what the surface paints
-                // shows, so every other pixel lets whatever is behind it - the
-                // host window, another app, the desktop - through.
-                ctx.Clear(None);
-                match self.raster.as_mut() {
-                    // The portable renderer: the surface rasterised on the CPU, then presented.
-                    Some(raster) => {
-                        // A popup's frame lives as long as the frame: rasterised in BGRA, uploaded, freed.
-                        let (pw, ph) = (w.max(1), h.max(1));
-                        let mut pixels = vec![0u8; pw as usize * ph as usize * 4];
-                        {
-                            let surface = kubuno_desktop_raster::Surface { data: &mut pixels, width: pw, height: ph, stride: pw as usize * 4, bgra: true };
-                            let painter = crate::raster::RasterPainter::with_surface(&raster.ctx, surface, scale, &self.theme, &ov.renderer.formats, visuals)
-                                .with_parts(&ov.parts);
-                            painter.set_ground(TRANSPARENT);
-                            (req.paint)(&painter);
-                        }
-                        raster_present::draw_pixels(ctx, &pixels, pw, ph, self.dpi);
+            let raster_ctx = self.raster.as_ref().map(|r| &r.ctx);
+            let formats = &self.formats;
+            let theme = &self.theme;
+            let ov = &mut self.popups[i];
+            match (raster_ctx, ov.layered.as_mut()) {
+                // The portable renderer: the tiles of the surface that changed are rasterised into
+                // the popup's own frame and handed to its layered window, which the system shows
+                // with that frame the moment it appears - no swap chain, no wait.
+                (Some(rctx), Some(layered)) => {
+                    if let Some((damage, surface)) = layered.frame(w, h) {
+                        let painter = crate::raster::RasterPainter::with_surface(rctx, surface, scale, theme, formats, visuals)
+                            .with_parts(&ov.parts)
+                            .with_damage(damage);
+                        // Cleared to fully transparent: only what the surface paints shows.
+                        painter.clear(TRANSPARENT);
+                        painter.set_ground(TRANSPARENT);
+                        (req.paint)(&painter);
                     }
-                    None => {
-                        if let Ok(painter) = Painter::new(&ov.renderer, &self.theme, visuals, &ov.parts) {
+                    if !layered.present(ov.hwnd, x, y) {
+                        tracing::warn!("a popup's frame could not be shown (UpdateLayeredWindowIndirect)");
+                    }
+                    // SAFETY: plain window calls on the popup's own window. Raised to the top of
+                    // the topmost band in request order, so a later surface stacks over an earlier.
+                    unsafe {
+                        let _ = SetWindowPos(ov.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                    }
+                }
+                _ => {
+                    let Some(renderer) = ov.renderer.as_ref() else { continue };
+                    unsafe {
+                        let ctx = &renderer.d2d_context;
+                        ctx.BeginDraw();
+                        // Cleared to fully transparent: only what the surface paints
+                        // shows, so every other pixel lets whatever is behind it - the
+                        // host window, another app, the desktop - through.
+                        ctx.Clear(None);
+                        if let Ok(painter) = Painter::new(renderer, theme, visuals, &ov.parts) {
                             painter.set_scale(scale);
                             // The window is cleared to transparent, so an unpushed
                             // `current_bg()` is transparent too: a widget's
@@ -2384,30 +2415,30 @@ impl Host {
                             painter.set_ground(TRANSPARENT);
                             (req.paint)(&painter);
                         }
+                        let _ = ctx.EndDraw(None, None);
+                        let _ = renderer.present();
+                        // A window about to appear or to change size waits until the
+                        // compositor has latched the frame just presented; otherwise
+                        // it can be shown (or grown) one refresh early, with whatever
+                        // its swap chain held before.
+                        if fresh || resized {
+                            let _ = DwmFlush();
+                        }
+                        // Position and show last, so the first frame a surface appears
+                        // on is already painted rather than flashing an empty window.
+                        // Each is raised to the top of the topmost band in request
+                        // order, so a later surface stacks over an earlier.
+                        let _ = SetWindowPos(
+                            ov.hwnd,
+                            Some(HWND_TOPMOST),
+                            x,
+                            y,
+                            w as i32,
+                            h as i32,
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
                     }
                 }
-                let _ = ctx.EndDraw(None, None);
-                let _ = ov.renderer.present();
-                // A window about to appear or to change size waits until the
-                // compositor has latched the frame just presented; otherwise
-                // it can be shown (or grown) one refresh early, with whatever
-                // its swap chain held before.
-                if fresh || resized {
-                    let _ = DwmFlush();
-                }
-                // Position and show last, so the first frame a surface appears
-                // on is already painted rather than flashing an empty window.
-                // Each is raised to the top of the topmost band in request
-                // order, so a later surface stacks over an earlier.
-                let _ = SetWindowPos(
-                    ov.hwnd,
-                    Some(HWND_TOPMOST),
-                    x,
-                    y,
-                    w as i32,
-                    h as i32,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
             }
             let ov = &mut self.popups[i];
             ov.visible = true;
@@ -2420,6 +2451,10 @@ impl Host {
                     let _ = ShowWindow(ov.hwnd, SW_HIDE);
                 }
                 ov.visible = false;
+                // A hidden popup keeps no frame: the next surface it shows is painted afresh anyway.
+                if let Some(layered) = ov.layered.as_mut() {
+                    layered.release();
+                }
             }
         }
     }

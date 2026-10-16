@@ -25,8 +25,8 @@ number at release time, and CI publishes that section as the GitHub Release note
   gradients or missing paths). Document fonts (Arial, Times New Roman...) come from the fonts installed on each OS;
   characters the interface font lacks (arrows, symbols) fall back to the system's symbol fonts
   (`KUBUNO_FONT_FALLBACK=none` turns that off).
-- **Any window can be painted by the portable renderer: `KUBUNO_RENDERER=raster`.** The frame is drawn on the CPU and
-  shown through the window's swap chain; menus, tooltips and popovers too.
+- **Any window can be painted by the portable renderer** (the default on Windows since, see "Changed"). The frame
+  is drawn on the CPU and shown with GDI; menus, tooltips and popovers too.
 - **Offscreen renders of any window: `KUBUNO_OFFSCREEN=<file.png>`.** Instead of opening its main window, an
   application paints it offscreen (`KUBUNO_OFFSCREEN_SIZE`, `_SCALE`, `_BACKEND` = `raster`, `d2d` or `d2d-gpu`,
   `_FRAMES`) at a fixed clock, so the same screen gives the same pixels on every run; the frame times are written next
@@ -64,6 +64,21 @@ number at release time, and CI publishes that section as the GitHub Release note
     (`KUBUNO_OFFSCREEN_DAMAGE=1`, gallery `--damage`); the PNG is the same.
 
 ### Changed
+- **Windows draws every Kubuno window with the portable renderer by default** (the same renderer as Linux and
+  macOS). A window no longer creates a Direct3D or Direct2D device: its frame is rasterised on the CPU into the
+  window's own bitmap and only the changed parts are copied to the screen. The gallery takes 16.5 MB of private
+  memory and 28 MB of working set instead of 24 / 34 MB with the previous raster presenter (Direct2D: 12 / 47 MB);
+  Kubuno Documents with a 34-page document 65 / 88 MB (Direct2D: 49 / 92 MB). Text and shapes look as before within
+  the tolerance of the parity tests (SSIM >= 0.99 against Direct2D on every gallery page and Documents screen).
+  - **Direct2D stays available for this release**: `KUBUNO_RENDERER=d2d` in the environment, or
+    `host::prefer_direct2d(true)` called by an application before it opens its first window. An application whose
+    own painters still draw with raw Direct2D through `Canvas::graphics_renderer()` or `ControlCanvas::renderer()`
+    (they return `None` under the portable renderer) must call it until those painters are ported to `Canvas`.
+  - **Menus, combo lists, tooltips and popovers open faster**: they are layered windows the renderer hands its
+    frame to, instead of composition swap chains that waited for the compositor before showing. The first frame of
+    a menu now takes about 2 ms (4 ms for the very first menu of a window) instead of 23.5 ms, and moving over its
+    items redraws only the items that change.
+  - Fonts are listed (font pickers) without creating a graphics device.
 - **The portable renderer's memory is bounded.** Every cache has a byte budget with least-recently-used eviction and
   is given back when a window is minimised, hidden or idle for 10 seconds: glyph masks 2 MB, shaped text 2 MB,
   flattened shapes 1 MB, shadows 1 MB (stored as the bands along their edges: a dialog's shadow takes kilobytes, not
@@ -111,6 +126,8 @@ number at release time, and CI publishes that section as the GitHub Release note
 - The focus ring of rich-text toolbar buttons is now drawn outside the button (`ring-2`), as on the web, instead of
   inside it.
 - The raster `canvas-viewer` example now closes itself after `--seconds` even when no input arrives.
+- Under the portable renderer, SVG images from resources (`kbres:`), the pages of a print preview and the
+  `<SplashArtwork>` element are drawn again: they waited for a Direct2D device the window no longer has.
 
 ## [0.1.6-alpha] - 2026-10-16
 

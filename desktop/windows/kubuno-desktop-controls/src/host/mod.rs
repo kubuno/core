@@ -70,7 +70,7 @@ pub mod paint_debug;
 pub mod painter;
 /// Offscreen renders of a page, by the portable raster backend or by Direct2D (milestone M2).
 pub mod offscreen;
-/// A window painted by the portable renderer, presented through its Direct2D swap chain.
+/// A window painted by the portable renderer (the default): GDI, composition and layered presenters.
 #[cfg(windows)]
 mod raster_present;
 /// Several host windows on one UI thread: each window's thread-local state, swapped in and out.
@@ -559,6 +559,33 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::new());
     /// Run once the window exists, right before the message loop (see [`on_ready`]).
     static ON_READY: std::cell::RefCell<Option<ReadyFn>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Set by [`prefer_direct2d`].
+static PREFER_DIRECT2D: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Asks for Direct2D instead of the portable renderer for the windows this process opens from now
+/// on (Windows only; the portable renderer is the default, PORTABLE-DESKTOP.md M7). For an
+/// application whose own painters still draw with Direct2D through `Canvas::graphics_renderer` or
+/// `ControlCanvas::renderer`, until they are ported: under the portable renderer those return
+/// `None`. `KUBUNO_RENDERER=raster|d2d` in the environment wins over this call. Kept for one
+/// release, like the Direct2D backend itself.
+pub fn prefer_direct2d(prefer: bool) {
+    PREFER_DIRECT2D.store(prefer, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the application asked for Direct2D ([`prefer_direct2d`]).
+pub(crate) fn direct2d_preferred() -> bool {
+    PREFER_DIRECT2D.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the windows this process opens now paint with the portable renderer (always off
+/// Windows; on Windows unless Direct2D was asked for, see [`prefer_direct2d`]).
+pub fn portable_renderer() -> bool {
+    #[cfg(windows)]
+    return raster_present::raster_wanted();
+    #[cfg(not(windows))]
+    true
 }
 
 /// The application's font override in force ([`HostOptions::font_override`], [`set_font_override`]):

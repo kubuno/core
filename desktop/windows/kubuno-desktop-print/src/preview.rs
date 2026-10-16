@@ -328,15 +328,15 @@ impl PrintPreviewControl {
         self.stale = false;
     }
 
-    /// The bitmap of page `index` at `size` pixels for `renderer`'s device (cached).
-    fn page_bitmap(&self, renderer: &kubuno_drive_desktop_app_controls::Renderer, index: usize, size: (u32, u32)) -> Option<gfx::Image> {
+    /// The bitmap of page `index` at `size` pixels (cached). Plain pixels: any surface draws them
+    /// (`device` keys the cache: the window's Direct2D device, 0 for the portable renderer).
+    fn page_bitmap(&self, device: usize, index: usize, size: (u32, u32)) -> Option<gfx::Image> {
         let preview = self.preview.as_ref()?;
-        let device = windows::core::Interface::as_raw(&renderer.d2d_context) as usize;
         if let Some(u) = self.uploaded.borrow().iter().find(|u| u.device == device && u.index == index && u.size == size && u.revision == preview.revision) {
             return Some(u.bitmap.clone());
         }
         let page = preview.rasterize(index, size.0, size.1).map_err(|e| tracing::warn!(target: "kubuno_desktop_print", "{e}")).ok()?;
-        let bitmap = engine::upload(renderer, &page)?;
+        let bitmap = engine::upload(&page)?;
         let mut cache = self.uploaded.borrow_mut();
         cache.retain(|u| !(u.index == index && u.device == device));
         // A handful of pages at a handful of sizes: keep it small.
@@ -403,13 +403,13 @@ impl Control for PrintPreviewControl {
             let layout = self.layout(bounds);
             self.last_view = bounds;
             self.last_content = layout.content;
-            let renderer = g.renderer();
+            let device = g.renderer().map_or(0, |r| windows::core::Interface::as_raw(&r.d2d_context) as usize);
             let scale = g.dpi_scale().max(1.0);
             for (index, rect) in &layout.pages {
                 g.draw_card_shadow(rect, 2.0);
                 g.fill_rectangle(Color::WHITE, *rect);
                 let size = (((rect.right - rect.left) * scale).round().max(1.0) as u32, ((rect.bottom - rect.top) * scale).round().max(1.0) as u32);
-                if let Some(bitmap) = renderer.and_then(|r| self.page_bitmap(r, *index, size)) {
+                if let Some(bitmap) = self.page_bitmap(device, *index, size) {
                     g.draw_image(&Image::from_bitmap(bitmap), *rect);
                 }
             }

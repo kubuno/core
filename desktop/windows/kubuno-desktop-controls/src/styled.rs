@@ -575,14 +575,13 @@ fn load_svg_bytes(_c: &dyn ControlCanvas, _key: u64, _bytes: &[u8]) -> Option<Im
 
 #[cfg(windows)]
 fn load_svg_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option<Image> {
-    // An SVG is rendered by Direct2D's own SVG renderer: only a surface with a device draws one.
-    let renderer = c.renderer()?;
-    let device = windows::core::Interface::as_raw(&renderer.d2d_context) as usize;
-    let cache_key = (device, format!("svg:{key:x}"));
+    // An SVG is rendered into plain pixels by Direct2D's SVG renderer on a software target of its
+    // own (`icon_image`): any surface draws it, the portable renderer's included.
+    let cache_key = (device_key(c), format!("svg:{key:x}"));
     if let Some(found) = IMAGES.with(|m| m.borrow_mut().get(&cache_key)) {
         return found;
     }
-    let bitmap = match crate::icon_image::decode_svg_bytes(renderer, bytes) {
+    let bitmap = match crate::icon_image::decode_svg_bytes(bytes) {
         Ok(b) => Some(b),
         Err(error) => {
             tracing::warn!("an SVG of {} bytes could not be rendered: {error}", bytes.len());

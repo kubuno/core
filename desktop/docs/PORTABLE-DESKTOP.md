@@ -1112,10 +1112,43 @@ widgets, by detecting a clip whose content hashes the same as last frame at anot
 hashes relative to the integer offset); scroll offsets must then be whole device pixels. No content-space tile cache
 (memory). (2) *Application cost*: in Kubuno Documents most of an interactive frame is the application's own paint
 and layout code, not the renderer (above): caching its layout instead of cloning it per frame is the next win there,
-outside the renderer. (3) Popups still use a composition swap
-chain per open popup and wait for `DwmFlush` when they appear (16 ms at 60 Hz); a layered window updated with
-`UpdateLayeredWindowIndirect` would remove both. (4) The D2D backend stays the default until the owner's review of
-the switch.
+outside the renderer. (3) ~~Popups use a composition swap chain and wait for `DwmFlush`~~: done, see below.
+(4) ~~The D2D backend stays the default~~: switched, see below.
+
+**Windows switched to the portable renderer (2026-10-16, step 0 of the M3/M4 work, part of M7 pulled forward).**
+`host::raster_present::raster_wanted()`: the portable renderer is the default; `KUBUNO_RENDERER=d2d` (environment,
+wins) or `host::prefer_direct2d(true)` (application, before its first window) bring Direct2D back for one release.
+
+- *No device for a usual window*: the GDI presenter needs none, so the host no longer builds an offscreen Direct2D
+  renderer just for the text formats (they are `TextFormat` values kept by the host) and the system visuals
+  (`Visuals::current`). Floating panels and host-rounded windows keep their composition swap chain (per-pixel
+  alpha, the panel's blurred backdrop).
+- *Popups*: layered windows (`WS_EX_LAYERED`) with their own DIB section and tile damage, handed over with
+  `UpdateLayeredWindowIndirect` (dirty rectangle only when the popup neither moved nor changed size); the system keeps
+  the pixels, so a popup shows its frame the moment it is shown - no swap chain, no `DwmFlush`. A hidden popup gives
+  its frame back. Measured (gallery `composition`, combo list, 4 vCPU, `KUBUNO_RASTER_STATS`): first frame of the
+  first popup of a window 7.3 ms including 2.5 ms of main-window present and the window creation (the popup's own
+  part about 4 ms), a popup opened again 4.3 ms of which 2.3 ms is the main window (popup about 2 ms), hover inside
+  the open list 0.6-2.4 ms with 10 of 18 tiles redrawn (before: 23.5 ms first frame, every tile on every hover).
+- *What still needed Direct2D implicitly, and its answer*: SVG images from resources (`styled::load_svg_bytes`)
+  render through `icon_image`'s software Direct2D target (no window device; the gate removed); the print preview's
+  pages are plain pixels (`page_bitmap` keyed by device 0); `<SplashArtwork>` draws `splash::render_still` as an
+  image when the canvas has no Direct2D renderer; the font picker enumerates through a DirectWrite factory only
+  (`renderer::installed_font_families`). Unchanged and device-independent: WIC decoding (`Renderer::decode_image_file`,
+  `styled::decode_bytes`, `icon_image`), UxTheme parts (`ThemeRenderer::draw_part_pixels`, CPU pixels). Printing keeps
+  its own Direct2D device (`kubuno-desktop-print::engine::Surface`, XPS) until the PDF backend (M5).
+- *Escape hatches*: `Canvas::graphics_renderer()` and `ControlCanvas::renderer()` return `None` under the portable
+  renderer. In the framework, `Graphics` then runs its portable mode (Canvas v2), `color::raster` keys its cache by
+  0. In the office apps, Kubuno Documents is fully on `Canvas` (scratch port), but **Presentations (slide canvas,
+  slide panel, slide show), Diagrams (diagram canvas, shape gallery, stencil palette, templates dialog), Whiteboard
+  (board canvas) and Spreadsheets (grid objects)** still draw raw Direct2D through `renderer()` and paint nothing
+  there under the portable renderer: each needs `host::prefer_direct2d(true)` (one line in its `main`) when it moves
+  to this framework version, until its painter is ported (M7).
+- *Acceptance*: gallery and Kubuno Documents run visibly with the new default (`C:\kubuno-build\ui\m34\step0`);
+  SSIM against Direct2D WARP: the 80 gallery renders >= 0.9914 (`dialogs-dark-2.0`), the 8 Documents renders >= 0.9944;
+  memory (Private Bytes / Working Set, MB): gallery 16.5 / 27.8 (Direct2D 11.8 / 47.0; the raster presenter of the
+  perf pass 24.0 / 33.9), Documents 34 pages after 200 notches 66.3 / 89.3 (Direct2D 49.8 / 93.7; perf pass 73.7 /
+  94.0).
 
 **Shared with the mobile renderer (`core/mobile/common/kubuno-mobile-render`).** Everything below the `Canvas`
 implementation is independent of the desktop framework and could move to a `kubuno-render-core` crate used by both:

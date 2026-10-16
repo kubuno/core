@@ -143,7 +143,7 @@ impl Surface {
 
 /// `page` as a portable image (premultiplied RGBA at 96 DPI), which the window's backend uploads
 /// once (a preview drawn in a window).
-pub(crate) fn upload(_renderer: &Renderer, page: &PageBitmap) -> Option<kubuno_desktop_gfx::Image> {
+pub(crate) fn upload(page: &PageBitmap) -> Option<kubuno_desktop_gfx::Image> {
     let rgba: Vec<u8> = page.pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
     let image = kubuno_desktop_gfx::Image::from_premultiplied_rgba(page.width, page.height, rgba);
     if image.is_none() {

@@ -56,6 +56,9 @@ pub struct SplashArtworkNode {
     progress: PropSource<f32>,
     license: PropSource<String>,
     credits: PropSource<String>,
+    /// The artwork rendered into pixels for a surface without Direct2D (the portable renderer): the
+    /// key it was rendered for (scale and content) and the image.
+    still: Option<(String, kubuno_desktop_gfx::Image)>,
 }
 
 impl SplashArtworkNode {
@@ -69,7 +72,38 @@ impl SplashArtworkNode {
             progress: props.f32("Progress", -1.0)?,
             license: props.str("License", "AGPL-3.0-or-later")?,
             credits: props.str("Credits", "")?,
+            still: None,
         })
+    }
+
+    /// The artwork for a surface without Direct2D (the portable renderer): the splash rendered off
+    /// screen at the device size (`render_still`, the same drawing the splash window shows), its
+    /// shadow margin cut off, drawn as an image. Kept until the scale or the content changes.
+    fn paint_still(&mut self, c: &dyn Canvas, origin: (f32, f32), scale: f32, content: &SplashContent) -> bool {
+        if !c.has_canvas_v2() {
+            return false;
+        }
+        let device = scale * c.scale().max(0.1);
+        let key = format!("{device:.4}|{content:?}");
+        if self.still.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.still = None;
+            let Ok(still) = kubuno_desktop_ui::splash::render_still(content, device) else { return false };
+            let m = still.margin as usize;
+            let (w, h) = (still.width as usize, still.height as usize);
+            let (cw, ch) = (w.saturating_sub(2 * m), h.saturating_sub(2 * m));
+            let mut rgba = Vec::with_capacity(cw * ch * 4);
+            for y in m..m + ch {
+                let row = &still.pixels[(y * w + m) * 4..(y * w + m + cw) * 4];
+                rgba.extend(row.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]));
+            }
+            let Some(image) = kubuno_desktop_gfx::Image::from_premultiplied_rgba(cw as u32, ch as u32, rgba) else { return false };
+            self.still = Some((key, image));
+        }
+        let Some((_, image)) = self.still.as_ref() else { return false };
+        let art = (kubuno_desktop_ui::splash::art::WIDTH, kubuno_desktop_ui::splash::art::HEIGHT);
+        let dest = Rect::new(origin.0, origin.1, origin.0 + art.0 * scale, origin.1 + art.1 * scale);
+        c.draw_image(image, &dest, None, 1.0, None);
+        true
     }
 
     /// What the splash shows, from the element's properties.
@@ -132,6 +166,7 @@ impl ViewNode for SplashArtworkNode {
                 let rt: &windows::Win32::Graphics::Direct2D::ID2D1RenderTarget = &renderer.d2d_context;
                 kubuno_desktop_ui::splash::art::paint(rt, origin, scale, &content, Parts::All { progress: content.progress, phase: 0.45 }).is_ok()
             }
+            _ if scale > 0.0 => self.paint_still(c, origin, scale, &content),
             _ => false,
         };
         if painted {

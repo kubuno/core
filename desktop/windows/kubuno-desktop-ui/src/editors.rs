@@ -592,12 +592,9 @@ fn paint_caret(c: &dyn Canvas, cell: Rect, size: f32, colour: &Color) {
 
 /// The installed font families, enumerated **once** per process.
 ///
-/// This is [`kubuno_drive_desktop_app_controls::Renderer::system_font_families`] - the very
-/// function the shell's appearance settings already list fonts with - reached
-/// through a detached renderer, because that method needs a `Renderer` and a
-/// [`Canvas`] does not expose one. The renderer is dropped as soon as the names
-/// are read; the `OnceLock` is what keeps a paint body from building a D3D
-/// device per frame.
+/// On Windows the system collection read through a DirectWrite factory
+/// (`renderer::installed_font_families`, what the shell's appearance settings list too): no
+/// device is created. The `OnceLock` keeps a paint body from enumerating per frame.
 ///
 /// An empty slice means the enumeration failed (no device, no font
 /// collection). Callers show what they are given - a picker with no families is
@@ -612,9 +609,7 @@ pub fn system_font_families() -> &'static [String] {
     // caching that failure would leave every font list empty for the life of
     // the process.
     #[cfg(windows)]
-    let found = kubuno_drive_desktop_app_controls::Renderer::new_detached(1, 1, 96.0, None)
-        .map(|r| r.system_font_families())
-        .unwrap_or_default();
+    let found = kubuno_drive_desktop_app_controls::renderer::installed_font_families();
     // Off Windows: the bundled interface family (the system font list comes with M5).
     #[cfg(not(windows))]
     let found = vec![kubuno_desktop_fonts::UI_FAMILY.to_string()];

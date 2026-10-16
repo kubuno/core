@@ -1,18 +1,21 @@
-//! A window painted by the portable renderer (`KUBUNO_RENDERER=raster`): the frame is rasterised
-//! on the CPU by [`crate::raster::RasterPainter`], straight in the BGRA order Windows wants, into
-//! ONE buffer per window, and only the tiles that changed since the last frame are rasterised and
-//! presented (PORTABLE-DESKTOP.md 4.4 and M7).
+//! A window painted by the portable renderer (the default; `KUBUNO_RENDERER=d2d` or
+//! `host::prefer_direct2d` bring Direct2D back): the frame is rasterised on the CPU by
+//! [`crate::raster::RasterPainter`], straight in the BGRA order Windows wants, into ONE buffer per
+//! window, and only the tiles that changed since the last frame are rasterised and presented
+//! (PORTABLE-DESKTOP.md 4.4 and M7).
 //!
-//! Two presenters:
+//! Three presenters:
 //!
 //! * **GDI** (the usual window, redirected by DWM): the buffer IS a DIB section; presenting is a
-//!   `BitBlt` of the damaged rectangles into the window. No swap chain, no GPU copy: the only
-//!   full-frame memory of the process is the DIB.
+//!   `BitBlt` of the damaged rectangles into the window. No device, no swap chain, no GPU copy: the
+//!   only full-frame memory of the process is the DIB.
 //! * **Composition** (a floating panel or a host-rounded window, `WS_EX_NOREDIRECTIONBITMAP`, which
 //!   need per-pixel transparency): the damaged rectangles are copied into a Direct2D bitmap kept
 //!   between frames, then drawn into the window's swap chain.
+//! * **Layered** ([`LayeredSurface`], a menu, a tooltip, a popover): the popup's own DIB section
+//!   handed to its layered window with `UpdateLayeredWindowIndirect`; the system keeps the pixels.
 //!
-//! Everything else about the window (chrome, input, popups) is unchanged.
+//! Everything else about the window (chrome, input) is unchanged.
 
 use kubuno_desktop_raster::{Damage, IRect, RasterContext, Surface};
 use windows::Win32::Foundation::{HWND, RECT};
@@ -106,11 +109,21 @@ pub(super) struct RasterSurface {
     pub present_ms: f64,
 }
 
+/// Whether windows paint with the portable renderer: the default. `KUBUNO_RENDERER=d2d` (or
+/// `direct2d`) brings Direct2D back for this release, as does an application that asks for it
+/// ([`super::prefer_direct2d`]) - the environment wins over the application.
+pub(super) fn raster_wanted() -> bool {
+    match std::env::var("KUBUNO_RENDERER").ok().map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if v == "d2d" || v == "direct2d" => false,
+        Some(v) if v == "raster" || v == "portable" => true,
+        _ => !super::direct2d_preferred(),
+    }
+}
+
 impl RasterSurface {
-    /// A surface when the environment asks for the portable renderer (`KUBUNO_RENDERER=raster`).
+    /// A surface unless the window paints with Direct2D (see [`raster_wanted`]).
     pub fn from_env() -> Option<Self> {
-        let wanted = std::env::var("KUBUNO_RENDERER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("raster"));
-        wanted.then(|| Self {
+        raster_wanted().then(|| Self {
             ctx: RasterContext::new(),
             damage: Damage::new(),
             dib: None,
@@ -238,6 +251,96 @@ impl RasterSurface {
     }
 }
 
+/// A floating surface's frame (a menu, a tooltip, a popover) painted by the portable renderer: a
+/// layered window (`WS_EX_LAYERED`) updated with `UpdateLayeredWindowIndirect` from its own DIB
+/// section (premultiplied BGRA, per-pixel alpha). Like the main window, only the tiles that changed
+/// are rasterised and handed over; the system keeps the window's pixels, so a popup shows its first
+/// frame the moment it is shown, without a swap chain or a wait for the compositor.
+pub(super) struct LayeredSurface {
+    dib: Option<Dib>,
+    damage: Damage,
+    /// Where the window was last placed (screen px) and at which size: a move or a resize hands
+    /// the whole frame over.
+    placed: Option<(i32, i32, u32, u32)>,
+}
+
+impl LayeredSurface {
+    pub fn new() -> Self {
+        Self { dib: None, damage: Damage::new(), placed: None }
+    }
+
+    /// The frame to paint, `w` x `h` device pixels (BGRA), with its damage tracking.
+    pub fn frame(&mut self, w: u32, h: u32) -> Option<(&mut Damage, Surface<'_>)> {
+        let (w, h) = (w.max(1), h.max(1));
+        if self.dib.as_ref().is_none_or(|d| (d.width, d.height) != (w, h)) {
+            self.dib = None;
+            self.dib = Some(Dib::new(w, h)?);
+            self.damage.invalidate();
+            self.placed = None;
+        }
+        // SAFETY: plain call; makes sure GDI is done reading the DIB before it is written.
+        unsafe {
+            let _ = GdiFlush();
+        }
+        let dib = self.dib.as_mut()?;
+        let surface = Surface { data: dib.pixels(), width: w, height: h, stride: w as usize * 4, bgra: true };
+        Some((&mut self.damage, surface))
+    }
+
+    /// Hands the frame to the layered window `hwnd` at screen pixel `(x, y)`: the dirty tiles only
+    /// when the window neither moved nor changed size, else everything. Returns whether it worked.
+    pub fn present(&mut self, hwnd: HWND, x: i32, y: i32) -> bool {
+        use windows::Win32::Foundation::{POINT, SIZE};
+        use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
+        use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindowIndirect, UPDATELAYEREDWINDOWINFO, ULW_ALPHA};
+        let Some(dib) = self.dib.as_ref() else { return false };
+        let place = (x, y, dib.width, dib.height);
+        let same_place = self.placed == Some(place);
+        let dirty = same_place.then(|| {
+            self.damage.dirty.iter().fold(None::<RECT>, |acc, r| {
+                let r = RECT { left: r.x0, top: r.y0, right: r.x1, bottom: r.y1 };
+                Some(match acc {
+                    None => r,
+                    Some(a) => RECT { left: a.left.min(r.left), top: a.top.min(r.top), right: a.right.max(r.right), bottom: a.bottom.max(r.bottom) },
+                })
+            })
+        });
+        // Nothing changed and nothing moved: nothing to hand over.
+        if matches!(dirty, Some(None)) {
+            return true;
+        }
+        let dst = POINT { x, y };
+        let size = SIZE { cx: dib.width as i32, cy: dib.height as i32 };
+        let src = POINT { x: 0, y: 0 };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        let dirty_rect = dirty.flatten();
+        let info = UPDATELAYEREDWINDOWINFO {
+            cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+            hdcDst: HDC::default(),
+            pptDst: &dst,
+            psize: &size,
+            hdcSrc: dib.dc,
+            pptSrc: &src,
+            crKey: windows::Win32::Foundation::COLORREF(0),
+            pblend: &blend,
+            dwFlags: ULW_ALPHA,
+            prcDirty: dirty_rect.as_ref().map_or(std::ptr::null(), |r| r as *const RECT),
+        };
+        // SAFETY: every pointer in `info` points at a local that outlives the call; the source DC
+        // holds the DIB of the window's size.
+        let ok = unsafe { UpdateLayeredWindowIndirect(hwnd, &info) }.as_bool();
+        self.placed = ok.then_some(place);
+        ok
+    }
+
+    /// Gives back the frame (a popup hidden for a while, or dropped).
+    pub fn release(&mut self) {
+        self.dib = None;
+        self.damage.invalidate();
+        self.placed = None;
+    }
+}
+
 impl RasterSurface {
     /// Appends the last frame's numbers to the file `KUBUNO_RASTER_STATS` names (one line per
     /// frame: the time (Unix ms), total paint-to-present, record, raster and present ms, tiles
@@ -313,18 +416,5 @@ unsafe fn draw_bitmap(ctx: &ID2D1DeviceContext, bitmap: &ID2D1Bitmap1, w: u32, h
             None,
             None,
         );
-    }
-}
-
-/// Draws BGRA `pixels` (`w` x `h`) 1:1 over the target of `ctx` with a bitmap made for this draw (a
-/// popup's frame).
-pub(super) fn draw_pixels(ctx: &ID2D1DeviceContext, pixels: &[u8], w: u32, h: u32, dpi: f32) {
-    let Some(bitmap) = create_bitmap(ctx, w, h, dpi) else { return };
-    // SAFETY: `pixels` holds `w * h * 4` bytes with that pitch; inside the caller's BeginDraw.
-    unsafe {
-        if bitmap.CopyFromMemory(None, pixels.as_ptr().cast(), w * 4).is_err() {
-            return;
-        }
-        draw_bitmap(ctx, &bitmap, w, h, dpi);
     }
 }

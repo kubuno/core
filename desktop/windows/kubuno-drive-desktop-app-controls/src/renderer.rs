@@ -497,10 +497,26 @@ impl Renderer {
 
     /// Installed font family names (AppearanceViewModel's font options).
     pub fn system_font_families(&self) -> Vec<String> {
+        font_families_of(&self.dwrite)
+    }
+}
+
+/// The installed font family names, sorted, without a device: a DirectWrite factory is all it
+/// takes (what a font picker lists under the portable renderer, which has no Direct2D device).
+pub fn installed_font_families() -> Vec<String> {
+    // SAFETY: plain factory creation.
+    match unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) } {
+        Ok(dwrite) => font_families_of(&dwrite),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn font_families_of(dwrite: &IDWriteFactory) -> Vec<String> {
+    {
         let mut names = Vec::new();
         unsafe {
             let mut collection = None;
-            if self.dwrite.GetSystemFontCollection(&mut collection, false).is_err() {
+            if dwrite.GetSystemFontCollection(&mut collection, false).is_err() {
                 return names;
             }
             let Some(collection) = collection else { return names };

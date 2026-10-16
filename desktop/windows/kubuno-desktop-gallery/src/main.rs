@@ -17,8 +17,8 @@
 //! ```
 //!
 //! `KUBUNO_UI_DARK=1` opens in the dark palette - several tokens differ, and a
-//! primitive that hard-codes a colour shows up immediately. `KUBUNO_RENDERER=raster`
-//! paints the window with the portable CPU renderer instead of Direct2D.
+//! primitive that hard-codes a colour shows up immediately. The window is painted by the portable
+//! CPU renderer; `KUBUNO_RENDERER=d2d` paints it with Direct2D instead (Windows, for one release).
 //!
 //! Offscreen renders (no window; the portable renderer on every OS, Direct2D on Windows),
 //! milestone M2 of PORTABLE-DESKTOP.md:
