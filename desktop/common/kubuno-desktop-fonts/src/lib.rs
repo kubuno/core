@@ -34,13 +34,33 @@ pub const UI_FACES: &[Face] = &[
     Face { file: "selawkb.ttf", family: "Selawik", weight: 700, italic: false, data: include_bytes!("../fonts/selawik/selawkb.ttf") },
 ];
 
+/// The slant of a synthesised italic, in degrees (Selawik has no italic face): the 14° every
+/// browser and the portable text stack (fontique) use, so an italic reads the same on the desktop
+/// and on the web.
+pub const SYNTHETIC_OBLIQUE_DEGREES: f32 = 14.0;
+
 /// The licence the font files are distributed under (to ship next to a binary or show in an About box).
 pub const UI_FONT_LICENSE: &str = include_str!("../fonts/selawik/OFL.txt");
 
-/// The bundled face closest to `weight`, by the CSS font matching rule (section 5.2 of CSS Fonts 4):
-/// for 400..=500 try up to 500 first, then lighter, then heavier; below 400 lighter first; above 500
-/// heavier first. Deterministic, so every backend picks the same face.
+/// Selawik has no medium (500) face: a medium weight is set in the Semibold face (owner decision,
+/// 2026-10-16). The UI asks for medium for its emphasised labels (tabs, headings, strong body), which
+/// Segoe UI Variable draws visibly heavier than regular; CSS matching would fall back to Regular and
+/// lose that emphasis.
+pub const MEDIUM_RANGE: std::ops::Range<u16> = 500..600;
+
+/// The bundled face for `weight`: a medium weight ([`MEDIUM_RANGE`]) takes the Semibold face;
+/// every other weight follows the CSS font matching rule (section 5.2 of CSS Fonts 4): for 400..=500
+/// try up to 500 first, then lighter, then heavier; below 400 lighter first; above 500 heavier
+/// first. Deterministic, so every backend picks the same face.
+///
+/// There is no italic face either: italics are synthesised (an oblique, see
+/// `SYNTHETIC_OBLIQUE_DEGREES`).
 pub fn ui_face_for_weight(weight: u16) -> &'static Face {
+    if MEDIUM_RANGE.contains(&weight) {
+        if let Some(semibold) = UI_FACES.iter().find(|f| f.weight == 600) {
+            return semibold;
+        }
+    }
     let exact = UI_FACES.iter().find(|f| f.weight == weight);
     if let Some(f) = exact {
         return f;
@@ -78,8 +98,10 @@ mod tests {
     #[test]
     fn weight_matching_follows_css() {
         assert_eq!(ui_face_for_weight(400).weight, 400);
-        // 500 (medium) has no face: CSS falls back to the lighter 400 first.
-        assert_eq!(ui_face_for_weight(500).weight, 400);
+        // 500 (medium) has no face: the owner's rule sets it in Semibold (CSS would pick Regular).
+        assert_eq!(ui_face_for_weight(500).weight, 600);
+        assert_eq!(ui_face_for_weight(550).weight, 600);
+        assert_eq!(ui_face_for_weight(450).weight, 400);
         assert_eq!(ui_face_for_weight(600).weight, 600);
         assert_eq!(ui_face_for_weight(650).weight, 700);
         assert_eq!(ui_face_for_weight(200).weight, 300);

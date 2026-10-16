@@ -64,6 +64,74 @@ mod tests {
         assert!(engine.measure("Kubuno Documents", &bold) > engine.measure("Kubuno Documents", &regular));
     }
 
+    /// The faces and synthesis the runs of `text` in `format` are shaped with: (font weight from the
+    /// face's OS/2 table, synthetic skew in degrees).
+    fn shaped_with(format: &kubuno_desktop_gfx::TextFormat) -> Vec<(u16, Option<f32>)> {
+        use skrifa::raw::TableProvider;
+        let mut engine = TextEngine::new();
+        let layout = engine.layout("Kubuno Documents", format, None);
+        let mut out = Vec::new();
+        for line in layout.lines() {
+            for item in line.items() {
+                let parley::PositionedLayoutItem::GlyphRun(run) = item else { continue };
+                let font = run.run().font();
+                let face = skrifa::FontRef::from_index(font.data.data(), font.index).expect("font");
+                let weight = face.os2().expect("OS/2").us_weight_class();
+                out.push((weight, run.run().synthesis().skew()));
+            }
+        }
+        out
+    }
+
+    /// Owner decision (2026-10-16): Selawik has no medium face, so a medium weight is set in the
+    /// Semibold face - never synthesised, never the Regular one.
+    #[test]
+    fn medium_is_set_in_the_semibold_face() {
+        use kubuno_desktop_gfx::{weight, TextFormat};
+        for w in [weight::MEDIUM, 550] {
+            let runs = shaped_with(&TextFormat::new("Segoe UI Variable Text", 13.5, w));
+            assert!(!runs.is_empty() && runs.iter().all(|(face, skew)| *face == 600 && skew.is_none()), "{w}: {runs:?}");
+        }
+        let regular = shaped_with(&TextFormat::new("Segoe UI Variable Text", 13.5, weight::NORMAL));
+        assert!(regular.iter().all(|(face, _)| *face == 400), "{regular:?}");
+        let mut engine = TextEngine::new();
+        let medium = engine.measure("Kubuno Documents", &TextFormat::new("x", 13.5, weight::MEDIUM));
+        let semibold = engine.measure("Kubuno Documents", &TextFormat::new("x", 13.5, weight::SEMI_BOLD));
+        assert_eq!(medium, semibold);
+    }
+
+    /// Selawik has no italic face either: an italic is the upright face slanted by
+    /// `SYNTHETIC_OBLIQUE_DEGREES`, and the canvas shears its outlines.
+    #[test]
+    fn italics_are_a_synthesised_oblique() {
+        use kubuno_desktop_gfx::{weight, FontStyle, TextFormat};
+        for style in [FontStyle::Italic, FontStyle::Oblique] {
+            for w in [weight::NORMAL, weight::MEDIUM, weight::BOLD] {
+                let format = TextFormat::new("Segoe UI Variable Text", 13.5, w).with_style(style);
+                let runs = shaped_with(&format);
+                let face = kubuno_desktop_fonts::ui_face_for_weight(w).weight;
+                assert!(!runs.is_empty(), "{style:?} {w}");
+                for (shaped_face, skew) in runs {
+                    assert_eq!(shaped_face, face, "{style:?} {w}");
+                    assert_eq!(skew, Some(kubuno_desktop_fonts::SYNTHETIC_OBLIQUE_DEGREES), "{style:?} {w}");
+                }
+            }
+        }
+        let upright = shaped_with(&TextFormat::new("Segoe UI Variable Text", 13.5, weight::NORMAL));
+        assert!(upright.iter().all(|(_, skew)| skew.is_none()));
+    }
+
+    /// A synthesised oblique only shears the outlines: the advances, hence the layout, stay those of
+    /// the upright face.
+    #[test]
+    fn an_oblique_keeps_the_upright_advances() {
+        use kubuno_desktop_gfx::{weight, FontStyle, TextFormat};
+        let mut engine = TextEngine::new();
+        let upright = TextFormat::new("Segoe UI Variable Text", 13.5, weight::NORMAL);
+        let italic = upright.clone().with_style(FontStyle::Italic);
+        assert_eq!(engine.measure("Kubuno", &upright), engine.measure("Kubuno", &italic));
+    }
+
     /// Prints the family names declared by the bundled files (they key the DirectWrite lookup).
     #[test]
     fn bundled_face_names() {

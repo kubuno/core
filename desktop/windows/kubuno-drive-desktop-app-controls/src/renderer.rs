@@ -279,11 +279,12 @@ impl Renderer {
 
     fn create_dwrite_format(&self, format: &TextFormat) -> Result<IDWriteTextFormat> {
         let (family, weight, collection) = if &*format.family == kubuno_desktop_fonts::UI_FAMILY {
-            // Pick the face as the portable backend does (CSS matching), then ask DirectWrite for
-            // exactly its weight. DirectWrite's font set groups the five files under one WWS family
-            // "Selawik" (it parses "Semibold"/"Light" out of the name-table family), so the bundled
-            // family name with the face's weight resolves to that very face - asking for
-            // "Selawik Semibold" would miss and fall back to a simulated weight.
+            // Pick the face as the portable backend does (`ui_face_for_weight`: a medium takes the
+            // Semibold face), then ask DirectWrite for exactly its weight. DirectWrite's font set
+            // groups the five files under one WWS family "Selawik" (it parses "Semibold"/"Light"
+            // out of the name-table family), so the bundled family name with the face's weight
+            // resolves to that very face - asking for "Selawik Semibold" would miss and fall back
+            // to a simulated weight.
             let face = kubuno_desktop_fonts::ui_face_for_weight(format.weight);
             (kubuno_desktop_fonts::UI_FAMILY.to_string(), face.weight, self.bundled_collection())
         } else {

@@ -91,11 +91,17 @@ impl TextEngine {
         // family (owner decision D1); documents are not drawn through this path.
         builder.push_default(StyleProperty::FontFamily(FontFamily::named(kubuno_desktop_fonts::UI_FAMILY)));
         builder.push_default(StyleProperty::FontSize(format.size));
-        builder.push_default(StyleProperty::FontWeight(FontWeight::new(format.weight as f32)));
+        // The face the bundled family has for this weight (a medium takes the Semibold face, owner
+        // decision): asked for by its exact weight so fontique matches it without synthesis.
+        let face_weight = kubuno_desktop_fonts::ui_face_for_weight(format.weight).weight;
+        builder.push_default(StyleProperty::FontWeight(FontWeight::new(face_weight as f32)));
+        // No italic face is bundled: an italic or oblique is synthesised by slanting the upright face
+        // (fontique reports the skew, the canvas shears the outlines).
         builder.push_default(StyleProperty::FontStyle(match format.style {
             FontStyle::Normal => parley::FontStyle::Normal,
-            FontStyle::Italic => parley::FontStyle::Italic,
-            FontStyle::Oblique => parley::FontStyle::Oblique(None),
+            FontStyle::Italic | FontStyle::Oblique => {
+                parley::FontStyle::Oblique(Some(kubuno_desktop_fonts::SYNTHETIC_OBLIQUE_DEGREES))
+            }
         }));
         builder.push_default(StyleProperty::LineHeight(LineHeight::MetricsRelative(1.0)));
         if let Ok(lang) = parley::fontique::Language::parse(&format.locale) {
