@@ -895,7 +895,10 @@ surface-sized mask), a fifth into large opaque fills streamed through 16 MB of m
 tenth into tiny-skia's supersampled scan conversion, the rest into glyph and shadow blending; the widgets' own code
 was about 1 %. Documents: the same masks, bicubic image sampling (~8 %), masked path fills. Build settings changed
 nothing measurable on that code (fat LTO with one codegen unit, `x86-64-v2`, `x86-64-v3`: within the noise of this
-4-vCPU machine): the costs were memory traffic and algorithms, not instruction selection.
+4-vCPU machine): the costs were memory traffic and algorithms, not instruction selection. On the final code
+`x86-64-v3` is still within the noise (with the same bytes) and fat LTO with one codegen unit is 6 % slower (17 of 20
+gallery pages): both rejected; the kernels are written so the baseline SSE2/NEON vectorises them, and no runtime
+CPU detection is needed.
 
 **What the renderer does now** (`common/kubuno-desktop-raster`):
 
@@ -945,7 +948,151 @@ nested rounded clips, scaled and 1:1 images, shadows, erasing, scroll offsets, t
 128, 256 and 300 px and 1, 2, 3, 4, 8, 16 and the machine's number of threads, and incrementally (only the damaged
 tiles of a sequence of frames): every result is byte-identical to the single-threaded whole-surface render; the BGRA
 render is the RGBA render swapped. The 80 gallery renders (light/dark, scale 1 and 2) are byte-identical between
-the single-threaded whole-surface render and tiles + damage on 1, 2, 3, 4 and 8 threads, and odd tiles (61 px).
+the single-threaded whole-surface render and tiles + damage on 1, 2, 3, 4 and 8 threads, and odd tiles (61 px), on
+Windows, Linux and macOS; the 8 Kubuno Documents renders likewise on 1, 2, 4 and 8 threads with damage. Across
+systems (`KUBUNO_FONT_FALLBACK=none`) Linux and macOS give the same 80 PNGs, Windows the same 72 of them: the 8
+others are again `editors` and `richtext`, which show OS fonts (as in M2, decision D2).
+
+##### Results
+
+Release builds, 2560 x 1600 (scale 2), medians of steady frames. Windows: the M2 machine, a 4-vCPU VM on a Ryzen 9
+5900X, interleaved A/B runs (3 rounds, noise about 10 %). Linux: .100, 8 logical CPUs, x86_64. macOS: .23, MacBook Air,
+8 cores, aarch64 (shared with another build job during the runs: an upper bound). "Now" is commit `e10d18f5` + the
+present fix below. D2D WARP is Direct2D on the WARP software device, which also uses several cores.
+
+*Full repaint, Windows, gallery pages and Kubuno Documents (ms):*
+
+| Screen | M2, 1 thread | Now, 1 thread | Now, 4 threads (default) | D2D WARP | D2D GPU |
+|---|---:|---:|---:|---:|---:|
+| buttons | 8.31 | 3.92 | 1.49 | 6.77 | |
+| color | 22.45 | 9.27 | 2.61 | 8.23 | |
+| composition | 12.65 | 5.12 | 1.60 | 4.83 | |
+| containers | 15.61 | 5.26 | 1.65 | 6.03 | |
+| datetime | 8.61 | 4.99 | 1.34 | 4.34 | |
+| dialogs | 15.98 | 5.67 | 1.67 | 7.37 | |
+| display | 9.86 | 3.99 | 1.26 | 6.12 | |
+| docking | 32.29 | 6.44 | 2.12 | 7.33 | |
+| editors | 13.18 | 5.01 | 1.63 | 7.87 | |
+| feedback | 11.99 | 5.11 | 1.82 | 8.88 | |
+| fields | 9.91 | 4.05 | 1.48 | 9.20 | |
+| lists | 13.73 | 4.66 | 1.71 | 5.17 | |
+| navigation | 10.23 | 3.73 | 1.23 | 4.80 | |
+| range | 9.09 | 4.05 | 1.35 | 4.51 | |
+| ribbon | 18.81 | 5.50 | 1.78 | 6.62 | |
+| richtext | 15.69 | 5.60 | 1.72 | 6.69 | |
+| tables | 18.55 | 6.30 | 2.03 | 5.22 | |
+| text | 8.30 | 3.65 | 1.29 | 7.32 | |
+| titlebars | 8.49 | 2.89 | 0.89 | 2.23 | |
+| views | 10.42 | 4.25 | 1.38 | 3.24 | |
+| **20 pages** | **274.2** | **99.5** | **32.1** | **122.8** | |
+| Documents rich fixture | 23.4 | 13.8 | 7.9 (7.1 on 3) | 8.8 | 8.4 |
+| Documents three pages | 15.4 | 5.5 | 3.0 | 4.4 | 4.6 |
+
+Every gallery page is faster than Direct2D WARP with the default thread count (2.6 ms at most); on one thread, six
+pages (color, composition, datetime, tables, titlebars, views) are 0.3-1.1 ms slower than WARP. A Documents frame
+includes Documents' own paint code (about 4.5 ms for the rich fixture, single-threaded): the rich page is 7.9 ms, under
+the 11 ms target, with two threads or more, not on one (13.8 ms).
+
+*Scaling (sum of the 20 gallery pages, ms, and speed-up over one thread):*
+
+| Threads | Windows (4 vCPU) | Linux (8 CPUs) | macOS (8 cores) |
+|---:|---:|---:|---:|
+| M2, 1 | 274.2 | 286.3 | (buttons 5.7, composition 8.0, lists 12.5 ms) |
+| 1 | 99.5 (1.00) | 116.7 (1.00) | 82.0 (1.00) |
+| 2 | 52.0 (1.91) | 60.4 (1.93) | 43.8 (1.87) |
+| 3 | 39.5 (2.52) | | |
+| 4 | 32.1 (3.10) | 36.6 (3.19) | 31.7 (2.59) |
+| 8 | | 27.3 (4.28) | 25.1 (3.27) |
+| slowest page at the maximum | color 2.61 ms | color 2.23 ms | color 2.20 ms |
+
+Documents on Windows: rich fixture 13.8 / 8.8 / 7.1 / 7.9 ms on 1 / 2 / 3 / 4 threads, three pages 5.5 / 3.5 / 3.7 /
+3.0 ms (the application's paint code is serial). Per page on Linux, M2 -> now (1 thread) -> now (8 threads): buttons
+7.65 -> 3.88 -> 1.42, composition 11.14 -> 5.67 -> 1.10, lists 13.45 -> 5.91 -> 1.52, docking 31.49 -> 7.95 -> 1.61; on
+macOS (now, 1 -> 8 threads) buttons 3.43 -> 1.05, composition 4.83 -> 1.40, lists 3.63 -> 1.28, docking 4.63 -> 1.45.
+
+*What paid (Windows, one thread, sum of the 20 pages; one interleaved run on a busier machine, so the absolute
+numbers are higher than above):* M2 329 ms -> display list, exact-area scan converter, integer blending, images as
+paints 154 ms (-53 %) -> compact shadow maps and the reworked blend kernels 112 ms (-27 %; dialogs 13.4 -> 5.3,
+titlebars 7.7 -> 2.8) -> mask row summaries and span-wise clipping 113 ms (overall within the noise, but docking
+13.7 -> 7.0 and ribbon 7.4 -> 5.6: they pay on clip-heavy screens) -> presenter, threads and memory work 108 ms; then
+all cores divide by 3.1 (4 vCPU) to 4.3 (8 CPUs). Damage makes most interactive frames rasterise 0-2 tiles of about
+250.
+
+*Interactive frames, Windows, live window 2216 x 1668, 4 threads, paint-to-present median / p90
+(`KUBUNO_RASTER_STATS`):*
+
+| Action | Frame | Of which: app paint + recording / rasterise / present | Tiles redrawn |
+|---|---:|---|---:|
+| gallery: caret blinking in a text field | 1.03 / 1.41 ms | 0.75 / 0.11 / 0.12 ms | 1 |
+| gallery: typing a character | 1.11 / 1.16 ms | 0.85 / 0.10 / 0.13 ms | 2 |
+| gallery: pointer moving (no visual change) | 0.87 / 0.95 ms | 0.81 / 0.01 / 0.00 ms | 0 |
+| gallery: opening a combo menu (main window) | 0.72 / 1.89 ms | 0.68 / 0.01 / 0.00 ms | 0-14 |
+| gallery: menu popup, hover inside it | 1.86 / 1.97 ms | 0.02 / 0.20 / - ms | 18 |
+| gallery: menu popup, first frame | 23.5 ms | window creation + `DwmFlush` | 18 |
+| Documents (34 pages): caret blinking | 5.30 / 5.63 ms | 5.09 / 0.08 / 0.11 ms | 1 |
+| Documents: typing a character | 12.19 / 14.95 ms | 11.94 / 0.09 / 0.12 ms | 2 |
+| Documents: a wheel-scroll frame | 7.53 ms | 4.47 / 1.26 / 1.42 ms | 134 of 234 |
+
+The 2 ms target is met in the gallery except the first frame of a popup (the popup path, not the renderer), and missed
+in Documents: the renderer's share of a caret or typing frame is 0.2 ms, the rest is Documents' paint code (in a
+profile of typing, cloning and dropping its `LayoutSpan`s every frame and the heap traffic it causes take about half
+of the busy time, the raster crate about 5 %).
+
+*Scrolling.* A Documents wheel-scroll frame spends 1.26 ms rasterising the 134 moved tiles (4 threads; about 3-4 ms
+on one) and 1.42 ms copying them to the window. An in-place scroll blit would save most of the 1.26 ms (about 3 ms on
+one thread) and part of the present; the frame stays bound by the 4.5 ms of Documents' own paint code. Not
+implemented (see the M7 notes).
+
+*Memory.* Windows, live windows (client 2216 x 1668: the frame buffer is 14.8 MB), Private Bytes / Working Set in MB:
+
+| Window | Renderer | Idle | After scrolling | After the idle trim |
+|---|---|---:|---:|---:|
+| Documents, 34-page file, 200 wheel notches | M2 raster | 103.2 / 150.5 | 100.5 / 149.5 | 100.5 / 149.5 |
+| | now | 72.3 / 92.4 | 73.7 / 94.0 | 73.7 / 94.0 |
+| | Direct2D | 49.1 / 97.1 | 50.3 / 99.1 | 50.3 / 99.1 |
+| Gallery, 30 wheel notches | M2 raster | 55.1 / 93.7 | 51.6 / 90.5 | 51.6 / 90.5 |
+| | now | 24.0 / 33.9 | 24.8 / 34.6 | 24.5 / 34.4 |
+| | Direct2D | 11.6 / 49.7 | 11.8 / 50.6 | 11.8 / 50.6 |
+
+Peak resident memory of an offscreen render of the 20 gallery pages at 2560 x 1600 (16 MB frame included):
+
+| | M2 | now, 1 thread | now, all cores | now, all cores + damage |
+|---|---:|---:|---:|---:|
+| Linux (.100) | 120.3 MB | 103.7 MB | 104.5 MB | 104.5 MB |
+| macOS (.23) | 296.2 MB | 273.2 MB | 273.8 MB | 273.9 MB |
+
+Against M2 the renderer uses about 30 MB less private memory and 55-60 MB less working set on Windows, 16-23 MB less
+peak RSS on Linux and macOS: the 8 MB budget for additions is not used, the masks and full-size layer pixmaps it
+removed outweigh what it added. All cores cost 0.6-0.8 MB over one thread (tile-sized scratch and stacks). The caches
+after a Documents session hold a few hundred KB (glyphs 81 KB, shaped text 53 KB, shapes 122 KB, shadows 1 KB) under
+their caps. Direct2D's private bytes leave out its swap chain and driver memory. Off Windows there is no live window
+yet (M4) and Documents does not build (M6), so idle/scrolled figures exist on Windows only.
+
+*Regression checks.* SSIM against Direct2D WARP: the 80 gallery renders are all at or above 0.99 (lowest 0.9926 at
+1.0, `text-dark`; 0.9907 at 2.0, `dialogs-dark`; M2: 0.9933 and 0.9913), the 8 Documents renders too (lowest 0.9944,
+`rich-1.0`; M2: 0.9939). Raster and Direct2D are rendered in separate processes (rendered in one process, a global
+dock group counter made `docking` differ between them).
+
+*Research digest.* Adopted: integer kernels vectorised at the baseline instead of tiny-skia's compile-time SIMD
+pipelines, and exact-area anti-aliasing instead of supersampling (together with the display list: -53 %, see above);
+the tile model with INK bounds (hashes only between frames; interactive frames redraw 0-2 tiles); parallel bands
+(contiguous strips, -68 % on 4 vCPU, -77 % on 8 CPUs), with global coordinates instead of a band-local translate so
+the bytes do not depend on the bands; a byte-capped glyph cache (2 MB); no scaled image cache at all (images are
+sampled per pixel, separably for axis-aligned draws: a bounded `SampleScratch` per thread), which also meets the
+"never cache a once-drawn or > 1 MB scaled image" rule trivially; a 256-entry gradient LUT; rendering in the
+presenter's byte order (the R/B swap is a property of the target: no conversion pass). Rejected: content-space scroll
+caching (memory; the in-place scroll blit is the plan instead), `x86-64-v3` and LTO builds (no gain or slower, above),
+DXGI flip model for now (+32-48 MB, see the M4 notes). Not spiked: `vello_cpu` - the in-house rasteriser already
+beats Direct2D WARP and gives tiles that are byte-identical for any thread count and tile size, which damage relies
+on; a replacement would have to pass the same determinism, cross-OS and SSIM gates and have its per-thread buffers
+measured against the 8 MB budget. It stays an option if path-heavy apps (diagrams, whiteboard) turn out slow.
+
+*Present fix found by the live tests.* Windows clips GDI output to the screen: a window opened partly off screen
+(the default cascade does that) and then moved back showed white where it had been cut off, because the paint
+Windows asks for then brings no damage. The presenter now copies the whole frame while any of it is cut off, and a
+paint whose update region is smaller than the window (an exposure, since the host's own requests cover the whole
+window) also copies everything; a window shown again or a display change does the same. Covered windows are not
+affected (DWM does not clip them).
 
 **Notes for M4 (presenters).** Render straight into the buffer the presenter hands over, in its byte order: the
 renderer writes RGBA or BGRA rows with any stride (`Surface`), so no conversion pass is needed anywhere.
@@ -957,12 +1104,15 @@ renderer writes RGBA or BGRA rows with any stride (`Surface`), so no conversion 
 | X11 | 32-bit visual, BGRA bytes (little-endian `ZPixmap`) | MIT-SHM `XShmPutImage` per dirty rectangle (plain `XPutImage` fallback); Present extension for pacing |
 | macOS | `IOSurface` (or `CGBitmapContext`) with `kCGImageAlphaPremultipliedFirst` + `kCGBitmapByteOrder32Little` (BGRA bytes), or `PremultipliedLast` + `ByteOrder32Big` (RGBA bytes) | a `CALayer` whose contents is the IOSurface, locked and updated over the dirty rectangles in place (no new CGImage per frame) |
 
-**Notes for M7 (what is left).** (1) *Scrolling*: see the measurements below; the coordinates are already
-translation-exact (whole-pixel moves give identical pixels), so an in-place scroll blit (memmove the rows inside the
-scroll clip, rasterise the exposed strip and what is drawn over the scrolled content) can be added without changing
+**Notes for M7 (what is left).** (1) *Scrolling*: see the measurements above (about 1 ms to gain per scroll frame on
+4 threads, 3 ms on one); the coordinates are already translation-exact (whole-pixel moves give identical pixels), so
+an in-place scroll blit (memmove the rows inside the scroll clip in the one frame buffer, `ScrollDC`/`BitBlt` within
+the window, rasterise the exposed strip and what is drawn over the scrolled content) can be added without changing
 widgets, by detecting a clip whose content hashes the same as last frame at another whole-pixel offset (per-op
-hashes relative to the integer offset). (2) *Application cost*: in Kubuno Documents most of an interactive frame is
-the application's own paint and layout code, not the renderer (below). (3) Popups still use a composition swap
+hashes relative to the integer offset); scroll offsets must then be whole device pixels. No content-space tile cache
+(memory). (2) *Application cost*: in Kubuno Documents most of an interactive frame is the application's own paint
+and layout code, not the renderer (above): caching its layout instead of cloning it per frame is the next win there,
+outside the renderer. (3) Popups still use a composition swap
 chain per open popup and wait for `DwmFlush` when they appear (16 ms at 60 Hz); a layered window updated with
 `UpdateLayeredWindowIndirect` would remove both. (4) The D2D backend stays the default until the owner's review of
 the switch.

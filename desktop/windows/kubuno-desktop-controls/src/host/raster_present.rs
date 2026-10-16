@@ -15,15 +15,15 @@
 //! Everything else about the window (chrome, input, popups) is unchanged.
 
 use kubuno_desktop_raster::{Damage, IRect, RasterContext, Surface};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap1, ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC, SelectObject, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, SRCCOPY,
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetClipBox, GetDC, ReleaseDC, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, SIMPLEREGION, SRCCOPY,
 };
 
 /// A top-down 32-bit DIB section selected into a memory DC.
@@ -186,13 +186,23 @@ impl RasterSurface {
                 let _ = std::fs::write(std::path::PathBuf::from(path).with_extension("png"), png);
             }
         }
+        let (w, h) = (dib.width as i32, dib.height as i32);
         // SAFETY: the window's own DC, released below; the source is our memory DC.
-        unsafe {
+        let whole = unsafe {
             let dc = GetDC(Some(hwnd));
             for r in rects {
                 let _ = BitBlt(dc, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, Some(dib.dc), r.x0, r.y0, SRCCOPY);
             }
+            // Windows cuts a window's drawing to the screen (a hidden window's to nothing). What
+            // was cut off is lost, and when it shows again the paint Windows asks for brings no
+            // damage: while anything is cut off, every present copies the whole frame.
+            let mut clip = RECT::default();
+            let kind = GetClipBox(dc, &mut clip);
             ReleaseDC(Some(hwnd), dc);
+            kind == SIMPLEREGION && clip.left <= 0 && clip.top <= 0 && clip.right >= w && clip.bottom >= h
+        };
+        if !whole {
+            self.present_all = true;
         }
     }
 

@@ -339,6 +339,9 @@ impl ApplicationHandler for App {
                 w.request_redraw();
             }
             event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(33)));
+        } else if let Some(limit) = self.options.seconds {
+            // Wake up at the time limit even when no input arrives.
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.start + Duration::from_secs_f64(limit.max(0.0))));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
         }

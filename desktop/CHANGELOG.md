@@ -39,9 +39,10 @@ number at release time, and CI publishes that section as the GitHub Release note
 - `KUBUNO_UI_FONT=bundled`: Direct2D sets every interface family in the bundled Selawik too, as the portable renderer
   does (what the parity comparisons use).
 - **The portable renderer is fast (the performance part of milestone M7).** A full repaint of a 2560 x 1600 window
-  now takes 1-3 ms for a gallery page and about 8 ms for a rich Kubuno Documents page on a 4-core PC (faster than
-  Direct2D on WARP, and than Direct2D on the GPU for most pages), and a typical interactive frame (a caret blinking, a
-  hover, a typed character in a text field) about 1 ms from paint to present:
+  now takes 0.9-2.6 ms for a gallery page and about 8 ms for a rich Kubuno Documents page on a 4-core PC (Direct2D on
+  WARP: 2.2-9.2 ms and 8.8 ms; the renderer of the previous milestone: 8-32 ms and 23 ms), 1.0-2.2 ms per gallery page
+  on 8-core Linux and macOS machines, and a typical interactive frame (a caret blinking, a hover, a typed character in
+  a text field) about 1 ms from paint to present:
   - **Only what changed is redrawn.** Each frame is recorded as a list of drawing commands; the window is cut into
     128-pixel tiles and a tile is rasterised again only when the commands that touch it changed. Between frames the
     renderer keeps one 64-bit hash per tile, nothing else.
@@ -53,8 +54,9 @@ number at release time, and CI publishes that section as the GitHub Release note
     layers are tile-sized instead of window-sized; images are sampled on the fly (no scaled copies kept).
   - **Windows presents with GDI.** A window painted with `KUBUNO_RENDERER=raster` is rasterised straight into its
     DIB section in the order Windows wants (BGRA, no conversion pass), and only the changed rectangles are copied to
-    the window: no swap chain and no second copy of the frame. Floating panels and host-rounded windows keep their
-    composition swap chain but upload only the changed rectangles.
+    the window: no swap chain and no second copy of the frame. Parts of a window that come back from off screen are
+    copied again. Floating panels and host-rounded windows keep their composition swap chain but upload only the
+    changed rectangles.
   - `KUBUNO_RASTER_OVERLAY=1` shows the last frame's paint-to-present, rasterisation and present times and the tiles
     it redrew in the corner of the window; `KUBUNO_RASTER_STATS=<file>` appends them to a file, one line per frame.
     `KUBUNO_RENDER_THREADS=<n>` sets the number of threads (1 = the window's thread only).
@@ -65,7 +67,9 @@ number at release time, and CI publishes that section as the GitHub Release note
 - **The portable renderer's memory is bounded.** Every cache has a byte budget with least-recently-used eviction and
   is given back when a window is minimised, hidden or idle for 10 seconds: glyph masks 2 MB, shaped text 2 MB,
   flattened shapes 1 MB, shadows 1 MB (stored as the bands along their edges: a dialog's shadow takes kilobytes, not
-  megabytes), image icons 1 MB. A window uses one frame buffer; the threads use tile-sized scratch only.
+  megabytes), image icons 1 MB. A window uses one frame buffer; the threads use tile-sized scratch only. A Kubuno
+  Documents window with a 34-page document uses about 30 MB less private memory and 55 MB less working set than with
+  the renderer of the previous milestone (74 / 94 MB after scrolling through it; Direct2D: 50 / 99 MB).
 - **Anti-aliased edges are computed exactly** (area coverage instead of 4x supersampling): edge pixels of shapes may
   differ by a few levels from before; the comparison with Direct2D is unchanged or better.
 - **`kubuno-drive-desktop-app-controls` builds on Windows, Linux and macOS.** The `Canvas` trait, `Theme`,
@@ -106,6 +110,7 @@ number at release time, and CI publishes that section as the GitHub Release note
   (`kubuno_desktop_ui::focus::paint_field_outline`).
 - The focus ring of rich-text toolbar buttons is now drawn outside the button (`ring-2`), as on the web, instead of
   inside it.
+- The raster `canvas-viewer` example now closes itself after `--seconds` even when no input arrives.
 
 ## [0.1.6-alpha] - 2026-10-16
 

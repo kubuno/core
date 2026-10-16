@@ -11,7 +11,7 @@ use kubuno_drive_desktop_app_controls::{Rect, Renderer, Theme};
 use windows::core::{w, Result, HSTRING};
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, GetMonitorInfoW, InvalidateRect, MonitorFromWindow, ScreenToClient, ValidateRect,
+    ClientToScreen, GetMonitorInfoW, GetUpdateRect, InvalidateRect, MonitorFromWindow, ScreenToClient, ValidateRect,
     MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -2783,6 +2783,13 @@ unsafe extern "system" fn wndproc(
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
+            // A window shown again, or a display that changed, shows the whole frame again.
+            WM_SHOWWINDOW | WM_DISPLAYCHANGE | WM_DWMCOMPOSITIONCHANGED => {
+                if let Some(r) = host.raster.as_mut() {
+                    r.present_everything();
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
             WM_TIMER if wparam.0 == RASTER_IDLE_TIMER_ID => {
                 let _ = KillTimer(Some(hwnd), RASTER_IDLE_TIMER_ID);
                 if let Some(r) = host.raster.as_mut() {
@@ -2857,6 +2864,18 @@ unsafe extern "system" fn wndproc(
                 LRESULT(0)
             }
             WM_PAINT => {
+                // The host's own repaint requests invalidate the whole client area: a smaller
+                // update region is Windows exposing a part that lost its pixels (a part that was
+                // off screen coming back), which the GDI raster presenter must copy again although
+                // nothing changed in the frame.
+                if let Some(r) = host.raster.as_mut().filter(|r| r.gdi) {
+                    let mut update = RECT::default();
+                    let (w, h) = client_px(hwnd);
+                    let any = GetUpdateRect(hwnd, Some(&mut update), false).as_bool();
+                    if any && (update.left > 0 || update.top > 0 || update.right < w as i32 || update.bottom < h as i32) {
+                        r.present_everything();
+                    }
+                }
                 host.render();
                 let _ = ValidateRect(Some(hwnd), None);
                 // A theme or font asked for DURING this paint was invalidated
