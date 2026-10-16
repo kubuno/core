@@ -32,6 +32,16 @@ features = [
     "Win32_Globalization",
 ]
 
+# The AppKit backend (objc2 family: MIT; framework bindings Zlib OR Apache-2.0 OR MIT).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2               = "0.6"
+objc2-foundation    = "0.3"
+objc2-app-kit       = "0.3"
+objc2-quartz-core   = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-foundation = "0.3"
+dispatch2           = "0.3"
+
 [dev-dependencies]
 kubuno-desktop-gfx.workspace                = true
 kubuno-desktop-raster.workspace             = true
@@ -40,3 +50,8 @@ kubuno-drive-desktop-app-controls.workspace = true
 [[example]]
 name = "s2-demo"
 path = "examples/s2_demo/main.rs"
+
+# macOS: a real Japanese IME check (Kotoeri through TIS, keys posted in-process).
+[[example]]
+name = "appkit-ime-test"
+path = "examples/appkit_ime_test.rs"

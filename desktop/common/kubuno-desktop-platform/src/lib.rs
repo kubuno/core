@@ -683,6 +683,7 @@ impl Platform {
             let next = self.0.queue.borrow_mut().pop_front();
             if let Some(event) = next {
                 self.deliver(event);
+                self.requeue_free_deferred();
                 continue;
             }
             if self.redraw_one() {
@@ -697,6 +698,30 @@ impl Platform {
         let deferred: Vec<Event> = self.0.deferred.borrow_mut().drain(..).collect();
         let mut queue = self.0.queue.borrow_mut();
         for e in deferred.into_iter().rev() {
+            queue.push_front(e);
+        }
+    }
+
+    /// Events deferred because their handler was running - not only in a nested loop, but also
+    /// when the backend's live pump delivered them from inside that handler (AppKit's animated
+    /// `zoom:` reports the new size while the handler that asked for it is still running) - go
+    /// back to the queue as soon as the handler is free again, instead of waiting for a nested
+    /// loop to end (the main loop's own deferrals would otherwise wait until the app exits).
+    fn requeue_free_deferred(&self) {
+        if self.0.deferred.borrow().is_empty() {
+            return;
+        }
+        let free: Vec<Event> = {
+            let windows = self.0.windows.borrow();
+            let mut deferred = self.0.deferred.borrow_mut();
+            let (free, busy): (Vec<Event>, Vec<Event>) = deferred
+                .drain(..)
+                .partition(|e| windows.get(&e.window()).is_none_or(|s| s.handler.try_borrow_mut().is_ok()));
+            *deferred = busy;
+            free
+        };
+        let mut queue = self.0.queue.borrow_mut();
+        for e in free.into_iter().rev() {
             queue.push_front(e);
         }
     }
