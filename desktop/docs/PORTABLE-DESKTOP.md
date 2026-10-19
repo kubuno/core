@@ -964,13 +964,45 @@ bar, identical rendering, input and a combo popup overflowing the card, ~0.5 ms 
 
 **M4 backends.** The platform layer gained `Backend::draw` (lend the window buffer), `Placement::At`,
 `PopupSpec::grab`, `set_visible`/`activate`/`set_size`/`set_min_size`/`set_fullscreen`/`screen_geometry`,
-`WindowSpec::visible`, the `NotAllowed`/`Crosshair` cursors and `Capabilities::native_caption_buttons`. The wheel sign
-is the web convention on every backend (`dy > 0` = down). The X11 backend (MIT-SHM present, 32-bit visual, an IBus
-client over D-Bus replacing the `xim` crate) and the AppKit backend (IOSurface present, the native traffic lights and
-a native menu bar per D3's exception) are merged. Not done: the first live X11 run on .100 hit two bugs in the
-never-run X11 code (the IBus connect blocks window creation; the window does not appear with the IME off) - under
-repair on `wip/m4-linux2`; Wayland is still the S2 stub; the macOS chrome and keyboard/IME need a live run (the test
-Mac is locked).
+`WindowSpec::visible`, the `NotAllowed`/`Crosshair` cursors and two capabilities: `native_caption_buttons` (macOS
+traffic lights, D3's exception) and `transparent_windows` (per-pixel alpha shown through; `false` on X11 without a
+compositing manager, where the page draws square, opaque windows). The wheel sign is the web convention on every
+backend (`dy > 0` = down).
+
+*X11 - done, verified live.* MIT-SHM presenter (one segment per window = the buffer `Backend::draw` lends,
+`XShmPutImage` per dirty rect, `ShmCompletion` wait with a 100 ms round-trip fallback, `PutImage` strip fallback),
+a 32-bit ARGB visual when a compositor is present (opaque otherwise), a self-contained IBus D-Bus IME client
+replacing the `xim` crate, layout-aware VK mapping, XInput2 smooth wheel, XSETTINGS scale/double-click, and the full
+window-op set. Three blocking start-up bugs were found and fixed on the first live run: x11rb's `connect()` blocked
+forever on this box's dead abstract socket (added a bounded abstract-then-filesystem connect, shared with the IBus
+client); every `Shm` field being `Copy` meant `Shm { seg, ..shm }` left a temporary whose `Drop` ran `munmap`, so the
+window painted into freed memory (rebuilt with a map guard); and the first frame was not mapped before the put.
+Measured on .100 at scale 1.25: 30.7 us per dirty rect, idle RSS 53.7 MB, 0 round-trip fallbacks.
+
+*Wayland - done, verified live.* `wl_shm` argb8888 presenter (one buffer per window, reused on release, a second
+only while the first is held, then a full redraw), `damage_buffer` per rect, frame-callback pacing,
+fractional-scale-v1 + viewporter, cursor-shape-v1, xdg-activation/xdg-dialog, text-input-v3, and the window-op set.
+Measured: all five protocols bound, 0% of frames needed a second buffer, RSS 78.7 MB.
+
+*AppKit - coded, cross-compiles, live run still blocked.* IOSurface present, the native traffic lights and a native
+menu bar per D3's exception.
+
+*Live verification (.100, GNOME 46).* The box is a **Wayland** session now (not Xorg as the plan assumed); X11 apps
+run under **Xwayland :1**. The documented `XAUTHORITY=/run/user/1000/gdm/Xauthority` is stale (live cookie
+`/run/user/1000/.mutter-Xwaylandauth.*`), and `xwininfo`/`xdotool`/`import` all **hang** because this box's abstract
+X socket `@/tmp/.X11-unix/X1` is a dead, non-accepting listener (the same thing that first hung window creation). So
+X11 and Wayland were each verified by the app's own presented-frame PNGs (`KUBUNO_CAPTURE_FRAME`, 9 captures each:
+title bar, nested modal depth 3, menu popup overflowing by 201 DIP, maximise, tooltip), not by `xwininfo`. The
+`transparent_windows` fallback is verified both ways: X11 reports `false` here (no compositor under Xwayland) and
+draws opaque square popups, Wayland reports `true` and draws real transparent rounded corners. **Not verified live:**
+real OS key/wheel/drag injection on X11 (no `ydotool`/`wtype`, `/dev/uinput` is root-only, `xdotool` hangs) - those
+paths are unit-tested and reviewed only; Wayland fractional scale values 1.25/1.5 (the output is at 100%); and the
+whole macOS path (the test Mac is at the login window). Captures in `C:\kubuno-build\ui\m34\linux-backend\`.
+
+*Raster fix found during Linux bring-up.* `render_region` now clamps the dirty rectangle to the pixels the view
+actually backs (`View::bounds()`). A rect larger than the window (DIP-to-pixel rounding) previously indexed past the
+buffer: harmless slack on a heap `Vec`, but a fault past the last page on the page-exact SHM / `wl_shm` mappings the
+new backends present from.
 
 #### 5.3.1 Renderer performance (M7, pulled forward, 2026-10-16)
 

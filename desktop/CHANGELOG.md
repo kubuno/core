@@ -20,7 +20,11 @@ number at release time, and CI publishes that section as the GitHub Release note
   document date, the UI culture and the splash content are portable). A new **portable host**
   (`kubuno_desktop_controls::host`, on `kubuno-desktop-platform`) opens real windows with the framework's own title
   bar, input, popups that overflow the window and nested modal dialogs, on the X11, Wayland and AppKit backends, and on
-  Windows too with `KUBUNO_HOST=platform`. The control gallery runs in a real window on every OS.
+  Windows too with `KUBUNO_HOST=platform`. The control gallery runs in a real window on every OS. On Linux the X11 and
+  Wayland windows are verified running live (GNOME): the title bar, nested modal dialogs, a menu overflowing the
+  window, a tooltip and maximise all render correctly, and windows draw with transparent rounded corners where the
+  desktop composites and fall back to opaque square corners where it does not. The macOS window is built but has not
+  yet been run on a Mac.
 - **Portable rendering spike (S1, work in progress on a branch).** Three new crates: `kubuno-desktop-gfx` (the
   backend-neutral graphics vocabulary: `Color` with the fields of `D2D1_COLOR_F`, `Rect`, `Point`, `Affine`, `Path`,
   `TextFormat`, `TextAlign`, `Image`, `Brush`, `Pen`), `kubuno-desktop-fonts` (the bundled UI font Selawik, SIL Open
@@ -147,6 +151,10 @@ number at release time, and CI publishes that section as the GitHub Release note
 - The raster `canvas-viewer` example now closes itself after `--seconds` even when no input arrives.
 - Under the portable renderer, SVG images from resources (`kbres:`), the pages of a print preview and the
   `<SplashArtwork>` element are drawn again: they waited for a Direct2D device the window no longer has.
+- **A window could crash when its repaint region reached past its own edge.** A dirty rectangle wider or taller than
+  the window (as display-scale rounding can produce) made the renderer write past the end of the frame buffer. It was
+  silently absorbed on Windows but faults on the Linux backends, whose buffers end exactly on a memory page. The
+  renderer now clamps every repaint to the window's real size.
 
 ## [0.1.6-alpha] - 2026-10-16
 
