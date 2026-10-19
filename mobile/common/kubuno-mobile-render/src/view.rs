@@ -121,7 +121,7 @@ pub fn render_view(
     // Keep fractional positions: everything is drawn anti-aliased, and rounding a text box down by a fraction
     // of a pixel would make it ellipsize text that fits.
     tree.disable_rounding();
-    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new() };
+    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new(), item_roots: HashMap::new() };
     let root_node = b.build_el(&root, Slot::Flow)?;
     // The root fills the safe area.
     if let Ok(style) = b.tree.style(root_node) {
@@ -160,6 +160,9 @@ pub struct Hit {
     pub field: Option<FieldSpec>,
     /// For an editable field, its static `Text` (resolved): its value until something is typed.
     pub text: Option<String>,
+    /// The index of the `Repeater` item this element was expanded for, if any (the innermost repeater when nested):
+    /// what tells an app which row of a bound list was tapped. `None` for an element outside any repeater.
+    pub item: Option<usize>,
 }
 
 /// The editable-field declaration of an input control, from the shared vocabulary's attributes: `InputType="Password"`
@@ -211,7 +214,7 @@ pub fn view_hits(src: &str, width: u32, height: u32, font: Option<&FontHandle>, 
     let safe_h = (height as f32 - top - bottom).max(1.0);
     let mut tree = TaffyTree::new();
     tree.disable_rounding();
-    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new() };
+    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new(), item_roots: HashMap::new() };
     let Some(root_node) = b.build_el(&root, Slot::Flow) else {
         return Vec::new();
     };
@@ -222,7 +225,7 @@ pub fn view_hits(src: &str, width: u32, height: u32, font: Option<&FontHandle>, 
     }
     b.compute(root_node, width as f32, safe_h);
     let mut out = Vec::new();
-    b.collect_hits(root_node, 0.0, top, &mut out);
+    b.collect_hits(root_node, 0.0, top, None, &mut out);
     out
 }
 
@@ -249,6 +252,9 @@ struct Builder<'a> {
     /// The resolved text of each text node (its `{Bind …}` evaluated at build time, with the item scope then active),
     /// used at paint time when the item scope is gone.
     texts: HashMap<NodeId, String>,
+    /// For each node that is a top-level child of a `Repeater` template expansion, the item index it was built for.
+    /// The index flows down to its descendants during hit collection, so a tap on any part of a row knows its row.
+    item_roots: HashMap<NodeId, usize>,
 }
 
 /// If `raw` is a binding (`{Bind path}` or `{Binding Path=path}` / `{Binding path}`), its path; else `None`.
@@ -378,10 +384,12 @@ impl Builder<'_> {
                 let items = path.map(|p| self.lookup_list(&p)).unwrap_or_default();
                 let templates: Vec<Element> = el.children().collect();
                 let mut kids: Vec<NodeId> = Vec::new();
-                for item in items {
+                for (idx, item) in items.into_iter().enumerate() {
                     self.item_stack.push(item);
                     for t in &templates {
                         if let Some(n) = self.build_el(t, slot) {
+                            // Tag this item's root node with its index; descendants inherit it in `collect_hits`.
+                            self.item_roots.insert(n, idx);
                             kids.push(n);
                         }
                     }
@@ -641,20 +649,22 @@ impl Builder<'_> {
 
     /// Collect the tappable targets of `node`'s subtree (same geometry as [`Self::paint`]): every element with an
     /// `x:Name` or an event attribute, with its absolute box. Ancestors before descendants.
-    fn collect_hits(&self, node: NodeId, ox: f32, oy: f32, out: &mut Vec<Hit>) {
+    fn collect_hits(&self, node: NodeId, ox: f32, oy: f32, item: Option<usize>, out: &mut Vec<Hit>) {
         let Ok(l) = self.tree.layout(node) else { return };
         let (x, y, w, h) = (ox + l.location.x, oy + l.location.y, l.size.width, l.size.height);
+        // A repeater item root switches the current item index; its descendants keep it.
+        let item = self.item_roots.get(&node).copied().or(item);
         if let Some(el) = self.els.get(&node) {
             let name = attr(el, "x:Name");
             let events = event_handlers(el);
             let field = field_spec(el);
             if name.is_some() || !events.is_empty() || field.is_some() {
                 let text = field.as_ref().map(|_| self.resolve(&attr(el, "Text").unwrap_or_default()));
-                out.push(Hit { name, events, rect: HostRect { x, y, w, h }, field, text });
+                out.push(Hit { name, events, rect: HostRect { x, y, w, h }, field, text, item });
             }
         }
         for c in self.tree.children(node).unwrap_or_default() {
-            self.collect_hits(c, x, y, out);
+            self.collect_hits(c, x, y, item, out);
         }
     }
 
@@ -1543,7 +1553,10 @@ mod tests {
           </Panel>"#;
         // The template is built once per item, with each item scope active for its `{Bind name}`.
         let hits = view_hits(src, 390, 800, None, Some((0.0, 0.0)));
-        assert_eq!(hits.iter().filter(|h| h.name.as_deref() == Some("row")).count(), 3);
+        let rows: Vec<&Hit> = hits.iter().filter(|h| h.name.as_deref() == Some("row")).collect();
+        assert_eq!(rows.len(), 3);
+        // Each expanded row carries its item index, in order, so a tap knows which record it hit.
+        assert_eq!(rows.iter().map(|h| h.item).collect::<Vec<_>>(), vec![Some(0), Some(1), Some(2)]);
         assert!(render_view(src, 390, 800, None, Some((0.0, 0.0))).is_some());
     }
 
@@ -1591,6 +1604,7 @@ mod tests {
             hosts: RefCell::new(Vec::new()),
             item_stack: Vec::new(),
             texts: HashMap::new(),
+            item_roots: HashMap::new(),
         };
         let node = b.build_el(&root, Slot::Flow).expect("node");
         let mut style = b.tree.style(node).expect("style").clone();

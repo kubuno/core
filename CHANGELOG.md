@@ -10,6 +10,10 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **Mobile renderer: a tap on a data-bound list row knows which record it hit.** A `Repeater`-expanded element now
+  carries its item index through to the tap event, so a mobile app can open exactly the row the finger touched (a
+  search result, a saved place, a route alternative) instead of guessing from coordinates. This is what lets the
+  module mobile apps wire real, per-row behaviour onto their `.kbview` lists.
 - **One ribbon for every module, in `@kubuno/ui`.** The Office-style ribbon used by Office, App, Build and Flow was
   copied into each of them and the copies had drifted apart (Build had lost the mobile ribbon and the menu buttons,
   App and Flow the double-click and the larger icons). The complete one, from Office, is now `Ribbon` /

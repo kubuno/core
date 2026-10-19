@@ -78,6 +78,9 @@ pub struct TapEvent {
     pub text: Option<String>,
     /// The key behind an `OnKeyDown` / `OnSearch` (`"Enter"`); `None` otherwise.
     pub key: Option<String>,
+    /// The `Repeater` item index of the tapped element (the innermost repeater when nested), so the app knows which
+    /// row of a bound list was tapped; `None` for an element outside any repeater or for a keyboard event.
+    pub item: Option<usize>,
 }
 
 /// Tell the text input which editable fields the view on screen has (from its [`view_hits`]): their declarations,
@@ -276,7 +279,7 @@ impl Painter {
         }
         text_input::blur();
         let handler = hit.events.iter().find(|(e, _)| e == "Click").map(|(_, h)| h.clone()).unwrap_or_default();
-        Tap::Event(TapEvent { name: hit.name.clone(), handler, x, y, text: None, key: None })
+        Tap::Event(TapEvent { name: hit.name.clone(), handler, x, y, text: None, key: None, item: hit.item })
     }
 
     /// Set the safe-area insets (top: status bar / notch / Dynamic Island, bottom: home indicator / gesture bar)
