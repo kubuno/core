@@ -67,3 +67,9 @@ path = "examples/s2_demo/main.rs"
 [[example]]
 name = "appkit-ime-test"
 path = "examples/appkit_ime_test.rs"
+
+# macOS: the native window chrome proof (decision D3 exception): the real NSWindow traffic lights at
+# the left of the title bar and a native NSMenu bar with a View menu titled "Affichage".
+[[example]]
+name = "appkit-native-chrome"
+path = "examples/appkit_native_chrome.rs"

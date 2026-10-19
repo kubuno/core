@@ -679,7 +679,10 @@ caption buttons). On Linux and macOS the host forces it:
   content extends under the title bar and the buttons stay at their native positions. On macOS the application also
   provides a **native menu bar** (`NSMenu`): the app menu (About, Settings, Hide, Quit), File, Edit, a View menu
   ("Affichage" in French), Window and Help, wired to the app's commands and localised. Windows and Linux keep
-  Kubuno's own title bar and its caption buttons on the right.
+  Kubuno's own title bar and its caption buttons on the right. **Verified live on a Mac (2026-10-19):** the real
+  traffic lights sit at the top-left (close/minimise/zoom at x = 9/32/55 pt, native 14x14), Kubuno draws the title
+  bar around them with no caption buttons of its own, and the `Affichage` menu is present in the native menu bar (see
+  5.3, "Live verification (macOS)").
 
 #### Input mapping
 
@@ -984,8 +987,9 @@ only while the first is held, then a full redraw), `damage_buffer` per rect, fra
 fractional-scale-v1 + viewporter, cursor-shape-v1, xdg-activation/xdg-dialog, text-input-v3, and the window-op set.
 Measured: all five protocols bound, 0% of frames needed a second buffer, RSS 78.7 MB.
 
-*AppKit - coded, cross-compiles, live run still blocked.* IOSurface present, the native traffic lights and a native
-menu bar per D3's exception.
+*AppKit - done, verified live on a Mac.* IOSurface present (one surface per window, `setContentsChanged` in place),
+the native traffic lights and a native menu bar per D3's exception, and the full window-op set. Verified on a
+MacBook Air (macOS 27.0.1, arm64 M1) on 2026-10-19, running in the user's Aqua session over SSH.
 
 *Live verification (.100, GNOME 46).* The box is a **Wayland** session now (not Xorg as the plan assumed); X11 apps
 run under **Xwayland :1**. The documented `XAUTHORITY=/run/user/1000/gdm/Xauthority` is stale (live cookie
@@ -997,7 +1001,32 @@ title bar, nested modal depth 3, menu popup overflowing by 201 DIP, maximise, to
 draws opaque square popups, Wayland reports `true` and draws real transparent rounded corners. **Not verified live:**
 real OS key/wheel/drag injection on X11 (no `ydotool`/`wtype`, `/dev/uinput` is root-only, `xdotool` hangs) - those
 paths are unit-tested and reviewed only; Wayland fractional scale values 1.25/1.5 (the output is at 100%); and the
-whole macOS path (the test Mac is at the login window). Captures in `C:\kubuno-build\ui\m34\linux-backend\`.
+whole macOS path - now verified, see below. Linux captures in `C:\kubuno-build\ui\m34\linux-backend\`.
+
+*Live verification (macOS, 2026-10-19).* On a MacBook Air (macOS 27.0.1, arm64 M1) in the user's Aqua session over
+SSH (plain `ssh` reaches WindowServer here; `launchctl asuser` is not needed and fails as the same uid). The
+cross-platform `s2-demo` produced the **same nine captures as Linux** (main window with the title bar, menu popup,
+tooltip, maximise, two modal dialogs, pre-edit, tooltip) - identical layout, fonts (Selawik) and controls to the
+Windows/Linux renders, at scale 2 (Retina, 1640x1200 px for the 820x600 DIP window); only the menu-overflow figure
+differs (screen-relative window position). **Native chrome** (new `appkit-native-chrome` example): the window shows
+the **real `NSWindow` traffic lights** at the top-left (close x=9, minimise x=32, zoom x=55 pt, 14x14, native style
+and spacing) with Kubuno drawing the rest of the title bar around them and **no caption buttons of its own**; the
+application has a **native `NSMenu` bar** with the app menu, `Fichier`, `Édition`, a View menu titled **`Affichage`**
+(carrying "Activer le mode plein écran", Cmd+Ctrl+F), `Fenêtre` and `Aide` (the system augments `Édition` with
+Dictation/Emoji and `Fenêtre` with the window list, confirming they are real native menus). The traffic-light proof
+uses an in-process view readback (`cacheDisplayInRect:`), so it needs no Screen Recording permission. `appkit_m4_test
+--no-inject` **PASSES** every pure platform operation: `set_visible`, `screen_geometry`, `set_size`, `set_min_size`,
+`set_maximized`/restore, popups (`Placement::At`, transparency, click-through tooltip, press-outside dismissal),
+wheel sign/scale, IME `firstRectForCharacterRange`, `set_fullscreen` on/off, `minimize`, `activate` (window key and
+app active), and `set_visible(false)`. **Presenter perf** (Retina 2560x1600, release): a few dirty rects draw in a
+**0.48 ms** median (paint 0.33, present 0.13, Core Animation flush ~0.00); a full-window frame in **2.2-2.9 ms**
+median; an idle frame in 0.025 ms. RSS ~21 MB. **Not verifiable live over SSH** (an app launched this way is not the
+frontmost/key app, so AppKit does not run its text-input or nested tracking loops for it): the text commit of plain
+keys and the full Japanese Kotoeri conversion (decision D4's modifier remapping itself PASSES - Command reported as
+`ctrl`, Control as `meta` - and `appkit-ime-test` does commit a dead key, "ê"); posted-event live resize and caption
+clicks. Screen Recording is not granted (`CGPreflightScreenCaptureAccess` false), so the window-server pixel checks
+of `appkit_m4_test` degrade to INFO - the visual proof comes from the app-internal readbacks instead. Captures in
+`C:\kubuno-build\ui\m34\macos\`.
 
 *Raster fix found during Linux bring-up.* `render_region` now clamps the dirty rectangle to the pixels the view
 actually backs (`View::bounds()`). A rect larger than the window (DIP-to-pixel rounding) previously indexed past the

@@ -17,8 +17,13 @@
 //!   content follows the window.
 //!
 //! ```text
-//! appkit_m4_test [--capture-dir DIR] [--log FILE] [--frames N] [--hold SECONDS] [--quick]
+//! appkit_m4_test [--capture-dir DIR] [--log FILE] [--frames N] [--hold SECONDS] [--quick] [--no-inject]
 //! ```
+//! `--no-inject` skips the steps that post mouse/key events to the app (keys, dead keys, live
+//! resize, caption clicks): those need the app to be the FOREGROUND/key app, which a headless run
+//! (over SSH) is not, so they cannot be verified there and the resize loop would hang. The pure
+//! platform operations (set_size, maximise, full screen, minimise, activate, hide, popups) still run.
+//!
 //! Every check prints `CHECK <name> PASS|FAIL|INFO <detail>` into the log.
 
 #[cfg(not(target_os = "macos"))]
@@ -563,6 +568,12 @@ mod mac {
         let frames: usize = value("--frames").and_then(|v| v.parse().ok()).unwrap_or(120);
         let hold: f64 = value("--hold").and_then(|v| v.parse().ok()).unwrap_or(4.0);
         let quick = args.iter().any(|a| a == "--quick");
+        // `--no-inject` drops the steps that need posted mouse/key events to reach a FOREGROUND app
+        // (keys, dead keys, live resize, caption clicks). An app launched headless (over SSH, not
+        // the frontmost app) never becomes key/active, so those events are not delivered and the
+        // nested resize loop would otherwise hang until the watchdog; the pure platform operations
+        // (full screen, minimise, activate, hide) still run and are checked.
+        let no_inject = args.iter().any(|a| a == "--no-inject");
         let Some(mtm) = MainThreadMarker::new() else { return };
         // A watchdog: whatever happens, the process ends (a test must never stay on screen).
         std::thread::spawn(|| {
@@ -580,6 +591,12 @@ mod mac {
         let painter = Rc::new(Painter { ctx: RasterContext::new(), theme: Theme::light(), formats: TextFormats::new(None) });
         let script: Vec<(u64, &'static str)> = if quick {
             SCRIPT.iter().copied().filter(|(_, n)| matches!(*n, "show" | "geometry" | "bench-small" | "bench-full" | "bench-idle" | "verify" | "capture-main" | "idle")).collect()
+        } else if no_inject {
+            SCRIPT
+                .iter()
+                .copied()
+                .filter(|(_, n)| !matches!(*n, "keys-d4" | "check-d4" | "dead-keys-layout" | "dead-keys-type" | "check-dead-keys" | "resize" | "check-resize" | "click-caption" | "check-caption"))
+                .collect()
         } else {
             SCRIPT.to_vec()
         };

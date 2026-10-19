@@ -23,8 +23,18 @@ number at release time, and CI publishes that section as the GitHub Release note
   Windows too with `KUBUNO_HOST=platform`. The control gallery runs in a real window on every OS. On Linux the X11 and
   Wayland windows are verified running live (GNOME): the title bar, nested modal dialogs, a menu overflowing the
   window, a tooltip and maximise all render correctly, and windows draw with transparent rounded corners where the
-  desktop composites and fall back to opaque square corners where it does not. The macOS window is built but has not
-  yet been run on a Mac.
+  desktop composites and fall back to opaque square corners where it does not. **On macOS the window is now verified
+  running live on a Mac** (macOS 27.0.1, arm64): it opens and paints pixel-faithfully to Windows and Linux (same
+  layout, fonts and controls, at Retina scale 2), and all the platform window operations pass (resize, min size,
+  maximise/restore, full screen, minimise, activate, hide, popups that overflow the window with a click-through
+  tooltip, the mouse wheel and the IME caret rectangle).
+- **macOS windows use the platform's own chrome (decision D3 exception), verified live on a Mac.** On macOS a desktop
+  window shows the **real macOS traffic lights** (close / minimise / zoom) at the left of the title bar, with their
+  native behaviour, and Kubuno draws the rest of the title bar around them and none of its own caption buttons; every
+  macOS app also gets a **native menu bar** (the app menu, Fichier, Édition, a View menu titled **Affichage**,
+  Fenêtre and Aide), localised and wired to its commands. Windows and Linux keep Kubuno's own title bar and caption
+  buttons. This follows the macOS platform conventions where Mac users expect them, while the window's content area
+  stays identical on all three systems.
 - **Portable rendering spike (S1, work in progress on a branch).** Three new crates: `kubuno-desktop-gfx` (the
   backend-neutral graphics vocabulary: `Color` with the fields of `D2D1_COLOR_F`, `Rect`, `Point`, `Affine`, `Path`,
   `TextFormat`, `TextAlign`, `Image`, `Brush`, `Pen`), `kubuno-desktop-fonts` (the bundled UI font Selawik, SIL Open
