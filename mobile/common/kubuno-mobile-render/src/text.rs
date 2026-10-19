@@ -5,16 +5,85 @@
 //! character by character gives the very same `f32` as measuring every candidate string from scratch: the wrap and
 //! ellipsis searches below do that, in linear time, with the results of the quadratic search they replace.
 //!
-//! Phase 2 (the glyph-mask cache shared with the desktop) replaces the outline filling in [`draw_text`].
+//! Reading a glyph's outline from the font (skrifa) is the costly part of drawing a line of text; the
+//! outline is the same wherever the glyph lands, so [`draw_text`] reads it once into a byte-capped
+//! cache (the shared raster's [`kubuno_render_core::Lru`]) and then only translates it into each
+//! line's path. The assembled path and its `fill_path` are unchanged, so the pixels are identical -
+//! the cache only skips re-parsing the outline. (A coverage-mask cache, as the desktop uses, would
+//! skip the fill too but quantise the sub-pixel position; that is left for a dedicated pass.)
+
+use std::sync::{Arc, LazyLock, Mutex};
 
 use skrifa::instance::{LocationRef, Size as FontSize};
 use skrifa::outline::{DrawSettings, OutlinePen};
-use skrifa::{FontRef, MetadataProvider};
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 use tiny_skia as sk;
+
+use kubuno_render_core::Lru;
 
 use crate::canvas::{path_builder, recycle, Canvas};
 use crate::view::Rgba;
 use crate::FontHandle;
+
+/// Bytes of parsed glyph outlines kept (one copy, process-wide; a UI uses a few hundred).
+const GLYPH_CACHE_BYTES: usize = 1 << 20;
+
+/// The glyph-outline cache: keyed by (the face's byte identity, glyph id, pixel size as f32 bits),
+/// each value the glyph's outline at the origin (or `None` for a glyph with no outline, e.g. a space,
+/// so it is not looked up again).
+type GlyphCache = Lru<(usize, u32, u32), Option<Arc<sk::Path>>>;
+
+/// The glyph outlines read so far, at origin (baseline at y = 0, y down). One process-wide cache
+/// behind a lock, so the band-parallel paint (`crate::frame`) reads each glyph once for the whole
+/// process; the shared LRU holds it within the byte cap.
+static GLYPHS: LazyLock<Mutex<GlyphCache>> = LazyLock::new(|| Mutex::new(Lru::new(GLYPH_CACHE_BYTES)));
+
+fn glyphs() -> std::sync::MutexGuard<'static, GlyphCache> {
+    GLYPHS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Give the glyph outlines back (the window went idle or hidden).
+pub(crate) fn clear_cache() {
+    glyphs().clear();
+}
+
+/// The outline of glyph `gid` of the face `data` at `px` pixels (origin on the baseline, y down),
+/// cached. `None` for a glyph with no outline.
+fn glyph_outline(data: &[u8], gid: GlyphId, px: f32) -> Option<Arc<sk::Path>> {
+    let key = (data.as_ptr() as usize, gid.to_u32(), px.to_bits());
+    if let Some(hit) = glyphs().get(&key) {
+        return hit.clone();
+    }
+    let path = build_outline(data, gid, px).map(Arc::new);
+    let bytes = path.as_ref().map_or(0, |p| p.points().len() * 8 + p.len() + 32);
+    glyphs().insert(key, path.clone(), bytes);
+    path
+}
+
+/// Reads glyph `gid`'s outline from the font into a path at the origin (dx = dy = 0).
+fn build_outline(data: &[u8], gid: GlyphId, px: f32) -> Option<sk::Path> {
+    let fr = FontRef::from_index(data, 0).ok()?;
+    let glyph = fr.outline_glyphs().get(gid)?;
+    let mut pb = sk::PathBuilder::new();
+    let mut pen = SkiaPen { pb: &mut pb, dx: 0.0, dy: 0.0 };
+    let _ = glyph.draw(DrawSettings::unhinted(FontSize::new(px), LocationRef::default()), &mut pen);
+    pb.finish()
+}
+
+/// Appends `src` (a glyph outline at the origin) to `pb`, shifted to the pen position `(dx, dy)`.
+/// Float addition is commutative, so a point `p` becomes `p + (dx, dy)` - exactly what drawing the
+/// glyph straight at `(dx, dy)` would place, so the assembled line path is byte-for-byte the same.
+fn append_shifted(pb: &mut sk::PathBuilder, src: &sk::Path, dx: f32, dy: f32) {
+    for seg in src.segments() {
+        match seg {
+            sk::PathSegment::MoveTo(p) => pb.move_to(p.x + dx, p.y + dy),
+            sk::PathSegment::LineTo(p) => pb.line_to(p.x + dx, p.y + dy),
+            sk::PathSegment::QuadTo(a, p) => pb.quad_to(a.x + dx, a.y + dy, p.x + dx, p.y + dy),
+            sk::PathSegment::CubicTo(a, b, p) => pb.cubic_to(a.x + dx, a.y + dy, b.x + dx, b.y + dy, p.x + dx, p.y + dy),
+            sk::PathSegment::Close => pb.close(),
+        }
+    }
+}
 
 /// Line height of a text line, as a multiple of the font size.
 pub(crate) const LINE: f32 = 1.4;
@@ -53,12 +122,12 @@ pub(crate) fn draw_text(cv: &mut Canvas, font: Option<&FontHandle>, text: &str, 
     if text.is_empty() || !cv.touches(baseline - px * 1.5, baseline + px) {
         return;
     }
-    let Ok(fr) = FontRef::from_index(font.data(bold), 0) else { return };
+    let data = font.data(bold);
+    let Ok(fr) = FontRef::from_index(data, 0) else { return };
     let size = FontSize::new(px);
     let loc = LocationRef::default();
     let charmap = fr.charmap();
     let metrics = fr.glyph_metrics(size, loc);
-    let outlines = fr.outline_glyphs();
     let mut pb = path_builder();
     let mut pen_x = x;
     for c in text.chars() {
@@ -66,9 +135,8 @@ pub(crate) fn draw_text(cv: &mut Canvas, font: Option<&FontHandle>, text: &str, 
             pen_x += px * 0.3;
             continue;
         };
-        if let Some(glyph) = outlines.get(gid) {
-            let mut pen = SkiaPen { pb: &mut pb, dx: pen_x, dy: baseline };
-            let _ = glyph.draw(DrawSettings::unhinted(size, loc), &mut pen);
+        if let Some(glyph) = glyph_outline(data, gid, px) {
+            append_shifted(&mut pb, &glyph, pen_x, baseline);
         }
         pen_x += metrics.advance_width(gid).unwrap_or(px * 0.5);
     }

@@ -195,9 +195,11 @@ impl ViewRenderer {
         }
     }
 
-    /// Free the renderer's reusable working memory (shadow buffers): for a window that went idle or hidden.
+    /// Free the renderer's reusable working memory (shadow buffers and the glyph-outline cache): for a window that
+    /// went idle or hidden.
     pub fn trim(&mut self) {
         SCRATCH.with(|s| s.borrow_mut().trim(true));
+        crate::text::clear_cache();
     }
 
     /// The tappable targets of the view on screen (same geometry as painted).

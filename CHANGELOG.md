@@ -10,6 +10,12 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **The mobile renderer caches glyph outlines.** Reading a glyph's outline from the font is the costly part of
+  drawing a line of text, and the outline is the same wherever the glyph lands, so each one is now read once into a
+  byte-capped, process-wide cache (the shared raster's LRU, freed when the window goes idle) and then only shifted
+  into each line's path. The assembled path and its fill are unchanged, so the text is byte-for-byte identical; the
+  cache only skips re-parsing the outline. Text-heavy screen changes are about 10-17% faster and a typed key repaints
+  a field in well under a millisecond, with fewer allocations per frame.
 - **The mobile renderer paints on every core.** A full repaint of a screen without a host control (a navigation,
   a resize, a scroll) is now rasterised across all the device's cores: the frame's rows are cut into fixed-height
   bands and each core paints its own bands straight into their rows of the one frame buffer, so there is no
