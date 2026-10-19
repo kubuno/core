@@ -2,9 +2,23 @@
 //! rows of the frame a change dirtied, and paints those rows straight into the frame buffer the shell hands it -
 //! ideally the platform's own window buffer, so no frame-sized copy of the screen exists besides it.
 
+use kubuno_render_core::bands;
+
 use crate::canvas::{Canvas, SCRATCH};
 use crate::view::{hit_test, lay_out, Hit, Layout};
 use crate::{FontHandle, Tap, TapEvent};
+
+/// Lets the band workers share a `&T` the caller has shown holds only thread-safe data.
+///
+/// The one non-`Sync` thing reachable from a laid-out view is a host control's AST element (`rowan`,
+/// `Rc`-based), and it sits ONLY in `Draw::Host`; a host-control-free view has no such node, so its
+/// whole reachable tree is `String`/`f32`/colours/booleans - safe to read from several threads at
+/// once. The parallel paint builds this wrapper only in the host-free branch, which the borrow
+/// checker cannot prove, hence the `unsafe` assertions.
+struct Shared<T>(T);
+// SAFETY: constructed only around a host-control-free layout, whose reachable data is all `Sync`.
+unsafe impl<T> Send for Shared<T> {}
+unsafe impl<T> Sync for Shared<T> {}
 
 /// A frame buffer the renderer paints into: `height` rows of `stride` pixels (premultiplied RGBA, 4 bytes a pixel),
 /// of which the first `width` are shown. Android's `ANativeWindow_lock` buffers (`RGBA_8888`) are this layout.
@@ -125,6 +139,12 @@ impl ViewRenderer {
 
     /// Paint rows `[top, bottom)` of the prepared view into `frame` (the rows [`Self::prepare`] reported, or more - a
     /// platform may hand back a buffer that needs more). The frame's other rows are left as they are.
+    ///
+    /// A host-control-free repaint large enough to be worth it is rasterised across every core: the rows are cut
+    /// into fixed-height bands (boundaries on multiples of the band height, so the same bytes come out whatever the
+    /// thread count), and each band is a disjoint slice of this one frame buffer that a worker paints from global
+    /// coordinates - no per-thread copy of the frame. A view with a host control (its `Rc<dyn HostControl>` lives on
+    /// the UI thread), a small repaint (a caret, a typed key) and the blank frame stay on the calling thread.
     pub fn paint(&mut self, frame: &mut Frame<'_>, top: u32, bottom: u32, font: Option<&FontHandle>) {
         let bottom = bottom.min(frame.height);
         if top >= bottom || frame.stride < frame.width {
@@ -132,12 +152,41 @@ impl ViewRenderer {
         }
         let row = frame.stride as usize * 4;
         let Some(band) = frame.data.get_mut(top as usize * row..bottom as usize * row) else { return };
-        let Some(mut cv) = Canvas::new(band, frame.stride, bottom - top, top, frame.width, frame.height) else { return };
+        let (width, height, stride) = (frame.width, frame.height, frame.stride);
         match &self.layout {
-            Some(layout) => layout.paint(&mut cv, font),
-            None => cv.fill_all(crate::Rgba::WHITE),
+            None => {
+                if let Some(mut cv) = Canvas::new(band, stride, bottom - top, top, width, height) {
+                    cv.fill_all(crate::Rgba::WHITE);
+                }
+                SCRATCH.with(|s| s.borrow_mut().trim(false));
+            }
+            Some(layout) => {
+                let threads = bands::thread_count();
+                let host_free = layout.hosts().is_empty();
+                let big = (bottom - top) as usize * width as usize > bands::INLINE_PIXELS;
+                if threads > 1 && host_free && big {
+                    // Every core paints its own bands straight into their rows of this buffer. Each band carries its
+                    // first frame row, so a worker computes its pixels from global coordinates exactly as a full pass
+                    // would. The glyph cache and the image cache are shared (one process-wide cache each); a worker's
+                    // shadow scratch is freed as soon as its band is painted, so the pass holds no per-thread frame or
+                    // cache memory worth keeping.
+                    let shared = Shared((layout, font));
+                    bands::paint_fixed_bands(band, row, top as i32, bottom as i32, width as usize, threads, |b| {
+                        // Capture `shared` as a whole (not its fields: 2021 disjoint capture would reach past the
+                        // `Shared` wrapper and demand the layout itself be `Sync`).
+                        let _ = &shared;
+                        let (layout, font) = shared.0;
+                        if let Some(mut cv) = Canvas::new(b.data, stride, b.rows as u32, b.y0 as u32, width, height) {
+                            layout.paint(&mut cv, font);
+                        }
+                        SCRATCH.with(|s| s.borrow_mut().trim(true));
+                    });
+                } else if let Some(mut cv) = Canvas::new(band, stride, bottom - top, top, width, height) {
+                    layout.paint(&mut cv, font);
+                    SCRATCH.with(|s| s.borrow_mut().trim(false));
+                }
+            }
         }
-        SCRATCH.with(|s| s.borrow_mut().trim(false));
         if top == 0 && bottom == frame.height {
             self.painted = self.pending;
         } else if self.painted.is_some() {
@@ -218,6 +267,37 @@ mod tests {
             assert_eq!(visible(&buf, w, h, stride), expected.data(), "stride {stride}");
             // Nothing changed: nothing to repaint.
             assert_eq!(r.prepare(FORM, w, h, None), Damage::None);
+        }
+    }
+
+    /// The band-parallel paint gives the same bytes whatever the thread count: the bands tile the frame on
+    /// boundaries that do not depend on the thread count, and each band is painted from global coordinates, so
+    /// the result is independent of how the bands are shared out.
+    #[test]
+    fn the_parallel_paint_is_byte_identical_whatever_the_thread_count() {
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::text_input::clear();
+        let (w, h) = (390u32, 1200u32); // tall enough to span several fixed bands
+        let row = w as usize * 4;
+        let mut r = ViewRenderer::new();
+        r.prepare(FORM, w, h, None);
+        let shared = Shared(r.layout.as_ref().expect("layout"));
+        let paint_with = |threads: usize| {
+            let mut buf = vec![0u8; row * h as usize];
+            bands::paint_fixed_bands(&mut buf, row, 0, h as i32, w as usize, threads, |b| {
+                let _ = &shared;
+                if let Some(mut cv) = Canvas::new(b.data, w, b.rows as u32, b.y0 as u32, w, h) {
+                    shared.0.paint(&mut cv, None);
+                }
+                SCRATCH.with(|s| s.borrow_mut().trim(true));
+            });
+            buf
+        };
+        let one = paint_with(1);
+        for t in [2usize, 3, 4, 8, 16] {
+            let many = paint_with(t);
+            let first = (0..one.len()).find(|&k| one[k] != many[k]);
+            assert!(first.is_none(), "{t} threads differ from 1 at byte {:?} (row {:?})", first, first.map(|k| k / row));
         }
     }
 

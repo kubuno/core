@@ -10,6 +10,15 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **The mobile renderer paints on every core.** A full repaint of a screen without a host control (a navigation,
+  a resize, a scroll) is now rasterised across all the device's cores: the frame's rows are cut into fixed-height
+  bands and each core paints its own bands straight into their rows of the one frame buffer, so there is no
+  per-thread copy of the screen. The bands fall on boundaries that do not depend on the core count, and each band
+  is painted from global frame coordinates, so the screen gets exactly the same bytes whether one core or all of
+  them paint it. The decoded-image cache and the text-input state, previously per-thread, are now one process-wide
+  cache each (so the workers share them and the process holds at most one copy), which also lowers the memory a
+  device with many cores would otherwise spend. A screen with a host control (e.g. Maps' map) and a small repaint
+  (a caret, a typed key) still paint on the one UI thread, unchanged.
 - **A shared CPU-raster engine, `kubuno-render-core`.** The pieces the desktop renderer
   (`kubuno-desktop-raster`) and the mobile renderer (`kubuno-mobile-render`) have in common are now one
   crate under `common/`, with no framework and - deliberately - no graphics or font library, so it links

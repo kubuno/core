@@ -48,6 +48,11 @@ kubuno-desktop-api-client = { path = "../desktop/common/kubuno-desktop-api-clien
 # the mobile Rust client: one view language, parsed by one grammar, rendered by native renderers.
 kubuno-desktop-views-syntax = { path = "../desktop/common/kubuno-desktop-views-syntax" }
 
+# The CPU-raster engine shared with the desktop (../common): the deterministic band-parallel scheduler
+# (all cores, one frame buffer), the byte-capped glyph coverage cache and the Fx hash. It pulls in no
+# graphics/font library of its own, so it links here beside this workspace's tiny-skia/skrifa pins.
+kubuno-render-core = { path = "../common/kubuno-render-core" }
+
 # The portable renderer stack (same versions across every crate so the types match): taffy lays the view out
 # (CSS flexbox, like the web design surface), tiny-skia rasterises it on the CPU into the shell's frame buffer.
 skrifa            = "0.22"

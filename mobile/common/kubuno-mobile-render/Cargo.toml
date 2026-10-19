@@ -18,6 +18,10 @@ jpeg-decoder = { workspace = true }
 # render the resulting control tree. The renderer walks the typed AST directly.
 kubuno-desktop-views-syntax = { workspace = true }
 
+# The CPU-raster engine shared with the desktop: the deterministic band-parallel scheduler (every core,
+# one frame buffer, boundaries fixed regardless of the thread count) and the byte-capped glyph coverage cache.
+kubuno-render-core = { workspace = true }
+
 [dev-dependencies]
 # `examples/render_views` writes the rasterised views as PNG files for a quick look without a device.
 tiny-skia = { workspace = true, features = ["png-format"] }

@@ -1,5 +1,5 @@
 //! Raster sources for the mobile views, keyed by the short name a `.kbview` gives in an `Image="…"` attribute,
-//! decoded on demand and cached per thread.
+//! decoded on demand and cached for the whole process.
 //!
 //! The renderer embeds no image of its own: an app registers the JPEGs its screens show ([`register_image`], from
 //! its [`crate::App::setup`]) - e.g. the Photos app's sample photos, which live in the photos module.
@@ -7,10 +7,13 @@
 //! The decoded rasters are kept up to [`CACHE_BYTES`], the least recently used dropped first. When a view is laid out,
 //! the images it shows that are not decoded yet are decoded together, one per core ([`prefetch`]), instead of one
 //! after the other in the middle of the first paint.
+//!
+//! The cache is ONE process-wide cache (behind a lock), not one per thread, so the band-parallel paint
+//! (`crate::frame`) reads the same decoded raster from every worker and the whole process holds at most one
+//! copy and one [`CACHE_BYTES`] budget. The decoded rasters are `Arc`, so a worker holds one while it paints.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use jpeg_decoder::PixelFormat;
 use tiny_skia::{IntSize, Pixmap};
@@ -22,7 +25,7 @@ const CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PARALLEL_DECODES: usize = 4;
 
 struct Entry {
-    img: Option<Rc<Pixmap>>,
+    img: Option<Arc<Pixmap>>,
     bytes: usize,
     used: u64,
 }
@@ -35,7 +38,7 @@ struct Cache {
 }
 
 impl Cache {
-    fn get(&mut self, key: &str) -> Option<Option<Rc<Pixmap>>> {
+    fn get(&mut self, key: &str) -> Option<Option<Arc<Pixmap>>> {
         self.tick += 1;
         let tick = self.tick;
         self.entries.get_mut(key).map(|e| {
@@ -45,7 +48,7 @@ impl Cache {
     }
 
     /// Insert a decoded raster, first dropping the least recently used ones until it fits the cap.
-    fn insert(&mut self, key: &str, img: Option<Pixmap>) -> Option<Rc<Pixmap>> {
+    fn insert(&mut self, key: &str, img: Option<Pixmap>) -> Option<Arc<Pixmap>> {
         let bytes = img.as_ref().map_or(0, |p| p.data().len());
         while self.bytes + bytes > CACHE_BYTES {
             let Some(oldest) = self.entries.iter().min_by_key(|(_, e)| e.used).map(|(k, _)| k.clone()) else { break };
@@ -54,7 +57,7 @@ impl Cache {
             }
         }
         self.tick += 1;
-        let img = img.map(Rc::new);
+        let img = img.map(Arc::new);
         self.bytes += bytes;
         if let Some(old) = self.entries.insert(key.to_string(), Entry { img: img.clone(), bytes, used: self.tick }) {
             self.bytes -= old.bytes;
@@ -69,44 +72,54 @@ impl Cache {
     }
 }
 
-thread_local! {
-    /// The JPEG bytes registered for each key.
-    static SOURCES: RefCell<HashMap<String, &'static [u8]>> = RefCell::new(HashMap::new());
-    /// The decoded rasters (a key's entry is dropped when the key is registered again).
-    static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
+/// The JPEG bytes registered for each key.
+static SOURCES: LazyLock<Mutex<HashMap<String, &'static [u8]>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// The decoded rasters (a key's entry is dropped when the key is registered again).
+static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::default()));
+
+fn sources() -> std::sync::MutexGuard<'static, HashMap<String, &'static [u8]>> {
+    SOURCES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn cache() -> std::sync::MutexGuard<'static, Cache> {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Register the JPEG bytes `Image="key"` shows (replacing any earlier ones for that key). Called from the app's
 /// [`crate::App::setup`], on the shell's UI thread, before the first frame.
 pub fn register_image(key: &str, jpeg: &'static [u8]) {
-    SOURCES.with(|s| s.borrow_mut().insert(key.to_string(), jpeg));
-    CACHE.with(|c| c.borrow_mut().remove(key));
+    sources().insert(key.to_string(), jpeg);
+    cache().remove(key);
 }
 
 /// The raw JPEG bytes registered for `key`.
 fn image_bytes(key: &str) -> Option<&'static [u8]> {
-    SOURCES.with(|s| s.borrow().get(key).copied())
+    sources().get(key).copied()
 }
 
 /// The raster for `key` as a premultiplied-RGBA pixmap (decoded once, then cached). `None` for an unknown key or an
-/// image that fails to decode.
-pub fn image(key: &str) -> Option<Rc<Pixmap>> {
-    if let Some(hit) = CACHE.with(|c| c.borrow_mut().get(key)) {
+/// image that fails to decode. The decode happens off the cache lock, so parallel painters never block one another
+/// on it.
+pub fn image(key: &str) -> Option<Arc<Pixmap>> {
+    if let Some(hit) = cache().get(key) {
         return hit;
     }
     let bytes = image_bytes(key)?;
     let decoded = decode_jpeg(bytes);
-    CACHE.with(|c| c.borrow_mut().insert(key, decoded))
+    cache().insert(key, decoded)
 }
 
 /// Decode the registered images among `keys` that are not cached yet, several at once (one per core, at most
 /// [`MAX_PARALLEL_DECODES`]), so a screen of photos is ready for its first paint. Same rasters as [`image`].
 pub(crate) fn prefetch(keys: &[String]) {
-    let missing: Vec<(&str, &'static [u8])> = keys
-        .iter()
-        .filter(|k| CACHE.with(|c| !c.borrow().entries.contains_key(k.as_str())))
-        .filter_map(|k| Some((k.as_str(), image_bytes(k)?)))
-        .collect();
+    let missing: Vec<(&str, &'static [u8])> = {
+        let cache = cache();
+        let sources = sources();
+        keys.iter()
+            .filter(|k| !cache.entries.contains_key(k.as_str()))
+            .filter_map(|k| Some((k.as_str(), sources.get(k.as_str()).copied()?)))
+            .collect()
+    };
     if missing.len() < 2 {
         for (k, _) in missing {
             let _ = image(k);
@@ -131,12 +144,10 @@ pub(crate) fn prefetch(keys: &[String]) {
             });
         }
     });
-    CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        for ((k, _), img) in missing.iter().zip(decoded) {
-            c.insert(k, img);
-        }
-    });
+    let mut cache = cache();
+    for ((k, _), img) in missing.iter().zip(decoded) {
+        cache.insert(k, img);
+    }
 }
 
 /// Decode baseline JPEG bytes to a premultiplied-RGBA pixmap (opaque, so straight == premultiplied). Public so an

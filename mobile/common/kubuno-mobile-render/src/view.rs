@@ -217,6 +217,15 @@ impl Layout {
             Layout::View(v) => &v.images,
         }
     }
+
+    /// The host controls the view uses (a non-empty list keeps the paint on the UI thread, where the controls'
+    /// `Rc<dyn HostControl>` live - see [`crate::frame::ViewRenderer::paint`]).
+    pub(crate) fn hosts(&self) -> &[String] {
+        match self {
+            Layout::Blank => &[],
+            Layout::View(v) => &v.hosts,
+        }
+    }
 }
 
 pub(crate) struct View {
