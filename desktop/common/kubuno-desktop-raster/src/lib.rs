@@ -427,4 +427,27 @@ mod tests {
         }
     }
 
+    /// A dirty rectangle larger than the view (as DIP-to-pixel rounding can produce) must be clamped
+    /// to the pixels the view actually backs. On a page-exact SHM / `wl_shm` mapping an unclamped
+    /// write would fault past the last page; even a heap buffer would over-slice. The pre-clear (an
+    /// empty op list) is the path that writes the whole region, so it is the one pinned here.
+    #[test]
+    fn render_region_clamps_an_oversize_region_to_the_view() {
+        use crate::blend::View;
+        use crate::display::DisplayList;
+        use crate::render::{render_region, Scratch};
+        // A tight buffer, exactly stride * height, with no slack to absorb an overrun.
+        let (w, h) = (8usize, 4usize);
+        let stride = w * 4;
+        let mut data = vec![7u8; stride * h];
+        let list = DisplayList::new(w as u32, h as u32);
+        let mut scratch = Scratch::default();
+        let mut view = View { data: &mut data, stride, origin: (0, 0), bgra: false };
+        // Reaches past every edge of the view, negative origins included.
+        let region = IRect::new(-5, -3, w as i32 + 9, h as i32 + 6);
+        // Without the clamp a negative x wraps to a huge index and this panics / faults.
+        render_region(&list, &[], region, &mut view, &mut scratch);
+        // The pre-clear covered exactly the view and nothing outside it.
+        assert!(data.iter().all(|&b| b == 0), "the whole view was cleared to zero");
+    }
 }

@@ -332,6 +332,10 @@ fn draw(op: &Op, view: &mut View<'_>, eff: IRect, clip: Option<Coverage<'_>>, sc
 /// Replays `ops` (indices into `list.ops`, in order) into `region` of `view`. The region is first
 /// cleared to transparent, so its pixels depend on the ops alone.
 pub fn render_region(list: &DisplayList, ops: &[u32], region: IRect, view: &mut View<'_>, scratch: &mut Scratch) {
+    // Clamp to the pixels the view actually backs. Every `view.row` below (the pre-clear and each
+    // op's `eff`, which only ever shrinks from `region`) then stays inside `data`. Without this a
+    // dirty rect reaching past the window would index past a page-exact SHM/wl_shm mapping and fault.
+    let region = region.intersect(&view.bounds());
     if region.is_empty() {
         return;
     }

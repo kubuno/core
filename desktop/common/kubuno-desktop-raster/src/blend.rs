@@ -55,6 +55,16 @@ impl View<'_> {
         let i = self.index(x0, y);
         &mut self.data[i..i + (x1 - x0) as usize * 4]
     }
+
+    /// The pixel rectangle this view actually backs, in global coordinates. Anything drawn outside
+    /// it would index past `data`: harmless slack on an over-allocated heap buffer, but a fault on a
+    /// page-exact shared-memory mapping (X11 MIT-SHM, Wayland `wl_shm`), so callers clamp to it.
+    #[inline]
+    pub fn bounds(&self) -> crate::scan::IRect {
+        let w = (self.stride / 4) as i32;
+        let h = self.data.len().checked_div(self.stride).unwrap_or(0) as i32;
+        crate::scan::IRect { x0: self.origin.0, y0: self.origin.1, x1: self.origin.0 + w, y1: self.origin.1 + h }
+    }
 }
 
 /// A coverage mask over a rectangle (global coordinates), one byte per pixel.
