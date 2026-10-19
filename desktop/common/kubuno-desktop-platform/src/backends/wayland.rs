@@ -606,7 +606,7 @@ impl Backend for WaylandBackend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { native_hit_test: false, native_popup_grab: true, popup_positioning: true, owned_windows: true, os_modal: false }
+        Capabilities { native_hit_test: false, native_popup_grab: true, popup_positioning: true, owned_windows: true, os_modal: false, transparent_windows: true }
     }
 
     fn create_window(&self, id: WindowId, spec: &WindowSpec) -> Result<(), String> {

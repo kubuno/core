@@ -37,8 +37,10 @@ const ERROR: u8 = 3;
 const SIGNAL: u8 = 4;
 const NO_REPLY_EXPECTED: u8 = 1;
 
-/// How long a synchronous call may take before the key is handled without the IME.
-const CALL_TIMEOUT: Duration = Duration::from_millis(1000);
+/// How long a synchronous call may take before the key is handled without the IME. It bounds the
+/// handshake at connect time too, so a daemon that accepts but does not answer cannot stall
+/// start-up for long.
+const CALL_TIMEOUT: Duration = Duration::from_millis(600);
 
 /// What the input context tells the application.
 #[derive(Debug, Clone, PartialEq)]
@@ -123,8 +125,11 @@ fn bus_address() -> Result<String, String> {
     address.filter(|a| !a.is_empty()).ok_or_else(|| format!("no IBUS_ADDRESS in {}", path.display()))
 }
 
-/// Connects to the first usable `unix:` transport of a D-Bus address list.
+/// Connects to the first usable `unix:` transport of a D-Bus address list, with a bounded,
+/// non-blocking connect so a wedged daemon never hangs start-up (the connection then falls back
+/// to the no-IME path).
 fn connect_address(address: &str) -> Result<UnixStream, String> {
+    let timeout = Duration::from_millis(300);
     let mut last = String::from("no unix transport in the address");
     for transport in address.split(';') {
         let Some(params) = transport.strip_prefix("unix:") else { continue };
@@ -137,16 +142,19 @@ fn connect_address(address: &str) -> Result<UnixStream, String> {
                 _ => {}
             }
         }
-        let r = if let Some(p) = path {
-            UnixStream::connect(p)
-        } else if let Some(name) = abstract_name {
-            use std::os::linux::net::SocketAddrExt;
-            std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).and_then(|a| UnixStream::connect_addr(&a))
+        let r = if let Some(p) = &path {
+            super::connect_unix_bounded(p.as_bytes(), false, timeout)
+        } else if let Some(name) = &abstract_name {
+            super::connect_unix_bounded(name.as_bytes(), true, timeout)
         } else {
             continue;
         };
         match r {
-            Ok(s) => return Ok(s),
+            // The handshake does blocking reads with a read timeout: clear O_NONBLOCK first.
+            Ok(s) => match s.set_nonblocking(false) {
+                Ok(()) => return Ok(s),
+                Err(e) => last = e.to_string(),
+            },
             Err(e) => last = e.to_string(),
         }
     }

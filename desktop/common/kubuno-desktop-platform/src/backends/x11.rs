@@ -45,6 +45,7 @@ mod ibus;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -60,7 +61,8 @@ use x11rb::protocol::xproto::{
     VisualClass, WindowClass, UNMAP_NOTIFY_EVENT,
 };
 use x11rb::protocol::Event as XEvent;
-use x11rb::rust_connection::RustConnection;
+use x11rb::reexports::x11rb_protocol::xauth::get_auth;
+use x11rb::rust_connection::{DefaultStream, RustConnection};
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::CURRENT_TIME;
 use xkbcommon::xkb;
@@ -354,9 +356,85 @@ fn fp3232(v: xinput::Fp3232) -> f64 {
     v.integral as f64 + v.frac as f64 / 4_294_967_296.0
 }
 
+/// Connects a unix stream socket with a bounded, non-blocking connect, so a non-accepting peer
+/// can never hang the caller. `abstract_name` true: the Linux abstract namespace (a leading NUL);
+/// false: a filesystem path. x11rb and the D-Bus client both reach the server over such sockets,
+/// and x11rb's own abstract-socket connect blocks forever when the listener does not accept
+/// (some GNOME sessions keep a non-accepting abstract `@/tmp/.X11-unix/Xn` while the usable
+/// socket is the filesystem one), so this is used instead of their blocking connects.
+pub(crate) fn connect_unix_bounded(name: &[u8], abstract_name: bool, timeout: Duration) -> std::io::Result<UnixStream> {
+    use std::io::{Error, ErrorKind};
+    // SAFETY: a fresh non-blocking AF_UNIX socket; the fd is owned (closed on every error path),
+    // the sockaddr lives on the stack for the whole connect call.
+    unsafe {
+        let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0);
+        if fd < 0 {
+            return Err(Error::last_os_error());
+        }
+        let owned = OwnedFd::from_raw_fd(fd);
+        let mut addr: libc::sockaddr_un = std::mem::zeroed();
+        addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        let start = usize::from(abstract_name);
+        if name.len() + start > addr.sun_path.len() {
+            return Err(Error::new(ErrorKind::InvalidInput, "socket name too long"));
+        }
+        for (dst, b) in addr.sun_path[start..start + name.len()].iter_mut().zip(name) {
+            *dst = *b as libc::c_char;
+        }
+        let base = std::mem::size_of::<libc::sa_family_t>();
+        // Abstract: family + NUL + name. Filesystem: family + path + trailing NUL.
+        let addrlen = (base + start + name.len() + usize::from(!abstract_name)) as libc::socklen_t;
+        if libc::connect(fd, &addr as *const _ as *const libc::sockaddr, addrlen) != 0 {
+            let err = Error::last_os_error();
+            // EINPROGRESS: the connect is pending (wait for it). EAGAIN on a unix socket means the
+            // listener's backlog is full and cannot be waited on - treat it as a failure so the
+            // caller falls back at once.
+            if err.raw_os_error() != Some(libc::EINPROGRESS) {
+                return Err(err);
+            }
+            let mut pfd = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+            let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
+            if libc::poll(&mut pfd, 1, ms) <= 0 {
+                return Err(Error::new(ErrorKind::TimedOut, "connect timed out"));
+            }
+            let mut soerr: libc::c_int = 0;
+            let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+            if libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ERROR, &mut soerr as *mut _ as *mut _, &mut len) != 0 {
+                return Err(Error::last_os_error());
+            }
+            if soerr != 0 {
+                return Err(Error::from_raw_os_error(soerr));
+            }
+        }
+        Ok(UnixStream::from(owned))
+    }
+}
+
+/// Connects to the X server of `$DISPLAY`. For a unix display the connection is made with
+/// [`connect_unix_bounded`] (abstract socket first, filesystem socket as the fallback) so a
+/// non-accepting abstract socket cannot hang start-up; TCP displays use x11rb's own connect.
+fn connect_display() -> Result<(RustConnection, usize), String> {
+    let display = std::env::var("DISPLAY").map_err(|_| "DISPLAY is not set".to_string())?;
+    let (host, tail) = display.rsplit_once(':').ok_or_else(|| format!("malformed DISPLAY {display:?}"))?;
+    let is_unix = host.is_empty() || host == "unix" || host.ends_with("/unix");
+    let number: u16 = tail.split('.').next().unwrap_or("0").parse().map_err(|_| format!("malformed DISPLAY {display:?}"))?;
+    let screen: usize = tail.split('.').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    if !is_unix {
+        return RustConnection::connect(Some(&display)).map_err(|e| e.to_string());
+    }
+    let name = format!("/tmp/.X11-unix/X{number}");
+    let stream = connect_unix_bounded(name.as_bytes(), true, Duration::from_millis(250))
+        .or_else(|_| connect_unix_bounded(name.as_bytes(), false, Duration::from_millis(2000)))
+        .map_err(|e| format!("cannot connect to the X socket {name}: {e}"))?;
+    let (ds, (family, address)) = DefaultStream::from_unix_stream(stream).map_err(|e| e.to_string())?;
+    let (auth_name, auth_data) = get_auth(family, &address, number).ok().flatten().unwrap_or_default();
+    let conn = RustConnection::connect_to_stream_with_auth_info(ds, screen, auth_name, auth_data).map_err(|e| e.to_string())?;
+    Ok((conn, screen))
+}
+
 impl X11Backend {
     pub fn new() -> Result<Self, String> {
-        let (conn, screen) = RustConnection::connect(None).map_err(|e| e.to_string())?;
+        let (conn, screen) = connect_display()?;
         let (root, root_depth, root_visual, default_colormap) = {
             let s = &conn.setup().roots[screen];
             (s.root, s.root_depth, s.root_visual, s.default_colormap)
@@ -739,6 +817,7 @@ impl X11Backend {
         if win.mapped.get() {
             return;
         }
+        note!("x11: map xid {} popup {}", win.xid, win.popup);
         win.mapped.set(true);
         let _ = self.conn.map_window(win.xid);
         if win.popup {
@@ -752,8 +831,21 @@ impl X11Backend {
 
     /// A MIT-SHM segment of `width` x `height` BGRA pixels, attached to the server.
     fn create_shm(&self, width: u32, height: u32) -> Result<Shm, String> {
+        /// Unmaps the mapping if `create_shm` returns early (an error after the `mmap`); on success
+        /// the mapping is handed to the returned [`Shm`], whose own `Drop` unmaps it later.
+        struct MapGuard(*mut u8, usize);
+        impl Drop for MapGuard {
+            fn drop(&mut self) {
+                // SAFETY: `0`/`1` are the pointer and length of a live `mmap`.
+                unsafe {
+                    libc::munmap(self.0 as *mut _, self.1);
+                }
+            }
+        }
         let len = width as usize * height as usize * 4;
-        // SAFETY: plain libc calls; every failure path releases what was created.
+        // SAFETY: plain libc calls; `owned` closes the fd on every path, `MapGuard` unmaps on the
+        // early returns, and the mapping is not freed and re-copied (every field of `Shm` is
+        // `Copy`, so a struct-update tail would leave a second owner that unmaps the live mapping).
         unsafe {
             let fd = libc::memfd_create(c"kubuno-frame".as_ptr(), libc::MFD_CLOEXEC);
             if fd < 0 {
@@ -767,7 +859,7 @@ impl X11Backend {
             if ptr == libc::MAP_FAILED {
                 return Err("mmap failed".into());
             }
-            let shm = Shm { seg: 0, ptr: ptr as *mut u8, len, width, height };
+            let guard = MapGuard(ptr as *mut u8, len);
             let seg = self.conn.generate_id().map_err(|e| e.to_string())?;
             let cookie = self.conn.shm_attach_fd(seg, owned, false).map_err(|e| e.to_string())?;
             if !self.shm_checked.get() {
@@ -775,7 +867,8 @@ impl X11Backend {
                 cookie.check().map_err(|e| format!("ShmAttachFd refused: {e}"))?;
                 self.shm_checked.set(true);
             }
-            Ok(Shm { seg, ..shm })
+            std::mem::forget(guard);
+            Ok(Shm { seg, ptr: ptr as *mut u8, len, width, height })
         }
     }
 
@@ -1240,6 +1333,13 @@ impl X11Backend {
             XEvent::MapNotify(e) => {
                 if let Some(win) = self.id_of(e.window).and_then(|id| self.win(id)) {
                     win.root_origin.set(None);
+                    // The window is now viewable (a managed top-level was just mapped by the WM):
+                    // show the frame already drawn, without asking the page again.
+                    let size = { win.pixels.borrow().size() };
+                    if let Some((w, h)) = size {
+                        self.put(&win, &[PixelRect::new(0, 0, w as i32, h as i32)]);
+                        let _ = self.conn.flush();
+                    }
                 }
             }
             XEvent::PropertyNotify(e) => {
@@ -1480,7 +1580,7 @@ impl Backend for X11Backend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { native_hit_test: false, native_popup_grab: false, popup_positioning: true, owned_windows: true, os_modal: false }
+        Capabilities { native_hit_test: false, native_popup_grab: false, popup_positioning: true, owned_windows: true, os_modal: false, transparent_windows: self.visual.argb }
     }
 
     fn create_window(&self, id: WindowId, spec: &WindowSpec) -> Result<(), String> {
@@ -1543,6 +1643,7 @@ impl Backend for X11Backend {
         // Mapped with its first frame (no empty window on screen).
         win.want_visible.set(spec.visible);
         c.flush().map_err(err)?;
+        note!("x11: create_window {id:?} xid {xid} {w}x{h} visible={}", spec.visible);
         self.push(Event::Configured { window: id, width: w, height: h, scale: s });
         Ok(())
     }
@@ -1634,11 +1735,14 @@ impl Backend for X11Backend {
                 dirty
             }
         };
-        let t_put = Instant::now();
-        self.put(&win, &dirty);
+        // Map before drawing: a managed top-level is really mapped by the window manager later
+        // (its MapNotify / Expose re-puts the kept frame), but an override-redirect popup maps at
+        // once and the put below then lands on the viewable window.
         if win.want_visible.get() && !win.mapped.get() {
             self.map(&win);
         }
+        let t_put = Instant::now();
+        self.put(&win, &dirty);
         let _ = self.conn.flush();
         if let Some(st) = &self.stats {
             let rects: Vec<PixelRect> = dirty.iter().map(|r| r.clamped(width, height)).filter(|r| !r.is_empty()).collect();

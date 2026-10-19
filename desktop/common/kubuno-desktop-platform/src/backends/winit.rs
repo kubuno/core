@@ -269,6 +269,7 @@ impl Backend for WinitBackend {
             popup_positioning: !wayland,
             owned_windows: cfg!(windows),
             os_modal: false,
+            transparent_windows: false,
         }
     }
 

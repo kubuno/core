@@ -327,6 +327,10 @@ pub struct Capabilities {
     pub owned_windows: bool,
     /// The owner window is disabled by the window system while a modal is up.
     pub os_modal: bool,
+    /// Per-pixel alpha in a window's frame buffer is shown through (rounded corners and client-side
+    /// shadows work). `false` on X11 without a compositing manager: the alpha byte is ignored and
+    /// the page should draw square, opaque windows.
+    pub transparent_windows: bool,
 }
 
 /// The hook a backend calls with its pending events while the OS runs a modal loop of its own
