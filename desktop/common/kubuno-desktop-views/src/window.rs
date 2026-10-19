@@ -344,6 +344,9 @@ impl FormSpec {
                 extend_content: self.extend_content,
                 right_to_left: self.right_to_left_layout,
                 tool: false,
+                // The macOS native-caption-button reserve is applied by the host at run time
+                // (`native_caption_buttons`), not declared by the view.
+                leading_inset: 0.0,
             },
             corner: self.corner,
             corner_radius: self.corner_radius,
