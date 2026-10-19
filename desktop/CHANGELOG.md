@@ -150,6 +150,13 @@ number at release time, and CI publishes that section as the GitHub Release note
   14° oblique** - Selawik has neither a medium face nor italics (owner decision).
 
 ### Fixed
+- **macOS: the window title bar no longer draws under the native traffic lights.** On macOS the window keeps the real
+  NSWindow traffic lights at the top left (decision D3's exception) and Kubuno draws the rest of the title bar; but the
+  band still started its title and the page's leading controls at the usual left pad, so a left-aligned title (Kubuno
+  Documents, for one) rendered under the close / minimise / zoom buttons. The band now reserves the traffic lights'
+  leading strip (`NATIVE_CAPTION_LEADING`, 80 DIP) on every app that uses the native caption buttons, so the title and
+  the leading region start to their right, clear of them. Windows and Linux keep Kubuno's own title bar and are
+  unchanged (the reserve is zero there).
 - **Desktop apps built on the framework now link on Linux and macOS.** Two Windows-only system calls - playing a
   `.wav` resource through `winmm` and repainting every window of the process through `user32` - were declared without a
   `cfg(windows)` guard, so their `#[link]` directives broke the final link of any non-Windows binary (the rest of the

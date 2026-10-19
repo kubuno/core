@@ -58,6 +58,12 @@ pub const TOOL_TITLEBAR_HEIGHT: f32 = STANDARD_TITLEBAR_HEIGHT;
 pub const COMPACT_BELOW: f32 = BUTTON + 10.0;
 /// `px-4`: the band's side insets.
 pub const PAD_X: f32 = space::LG;
+
+/// The leading strip (DIP) the band leaves free for the native macOS traffic lights (decision D3's
+/// exception). The three buttons sit around x 9..69 points from the window's leading edge; the band's
+/// icon, leading region and title start after this, clear of them. Used only when the window system
+/// draws its own caption buttons (`native_caption_buttons`); `0` on Windows and Linux.
+pub const NATIVE_CAPTION_LEADING: f32 = 80.0;
 /// `gap-2.5`: between the icon, the title, the title actions and the close button.
 pub const GAP: f32 = 10.0;
 /// The band's leading glyph (the web's callers pass `size={14..16}`; the desktop draws 16).
@@ -221,6 +227,12 @@ pub struct ChromeStyle {
     pub right_to_left: bool,
     /// The slim band of a tool window.
     pub tool: bool,
+    /// The leading space (DIP, from the band's leading edge) the window system's own controls occupy,
+    /// which the band must leave free: the native macOS traffic lights (decision D3's exception,
+    /// [`NATIVE_CAPTION_LEADING`]). The icon, the leading region and the title all start after it, so a
+    /// left-aligned title does not render under the traffic lights. `0.0` everywhere else (Windows and
+    /// Linux keep Kubuno's own title bar, with no external controls in the band).
+    pub leading_inset: f32,
 }
 
 impl Default for ChromeStyle {
@@ -241,6 +253,7 @@ impl Default for ChromeStyle {
             extend_content: false,
             right_to_left: false,
             tool: false,
+            leading_inset: 0.0,
         }
     }
 }
@@ -407,8 +420,9 @@ pub fn layout(style: &ChromeStyle, bounds: Rect, has_icon: bool, buttons: System
     }
     let buttons_left = if rects.is_empty() { width - pad } else { right - gap };
 
-    // Leading glyph.
-    let mut left = pad;
+    // Leading glyph. The leading edge starts after any space the window system's own controls need
+    // (the native macOS traffic lights): the icon, the leading region and the title all follow it.
+    let mut left = pad.max(style.leading_inset);
     let icon = has_icon && style.show_icon;
     let icon_rect = icon.then(|| {
         let r = (left, cy - ICON / 2.0, left + ICON, cy + ICON / 2.0);
@@ -700,6 +714,28 @@ mod tests {
         assert_eq!((close.left, close.top, close.right, close.bottom), (568.0, 4.0, 592.0, 28.0));
         let icon = l.icon.expect("icon");
         assert_eq!((icon.top + icon.bottom) / 2.0, 16.0);
+    }
+
+    /// macOS (decision D3): when the window system draws its own caption buttons, the band reserves
+    /// their leading strip ([`NATIVE_CAPTION_LEADING`]) so a left-aligned title and the leading region
+    /// start after the native traffic lights, never under them. Windows and Linux (no inset) keep the
+    /// title at the usual leading pad.
+    #[test]
+    fn the_band_reserves_the_native_caption_leading() {
+        // No caption buttons of our own and no icon: the macOS native-chrome case (the web 50 DIP band,
+        // whose leading pad is PAD_X).
+        let without = layout(&web(), W, false, SystemButtons::NONE, SlotWidths::default());
+        assert_eq!(without.title.left, PAD_X, "no inset: the title starts at the usual leading pad");
+
+        let macos = ChromeStyle { leading_inset: NATIVE_CAPTION_LEADING, ..web() };
+        let with = layout(&macos, W, false, SystemButtons::NONE, SlotWidths::default());
+        assert_eq!(with.title.left, NATIVE_CAPTION_LEADING, "the title clears the traffic lights");
+        assert!(NATIVE_CAPTION_LEADING > 69.0, "the reserve clears the zoom button (ends about x69)");
+
+        // The leading region (TitleBar.Region Left) also starts after the reserve.
+        let region_style = ChromeStyle { leading_inset: NATIVE_CAPTION_LEADING, ..web() };
+        let region = layout(&region_style, W, false, SystemButtons::NONE, SlotWidths { left: 40.0, center: 0.0, right: 0.0 });
+        assert_eq!(region.left.left, NATIVE_CAPTION_LEADING, "the leading region clears the traffic lights too");
     }
 
     /// The tall band (64 DIP) and an explicit height: every caption button centred, both styles.

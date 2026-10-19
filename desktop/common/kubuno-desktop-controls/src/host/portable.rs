@@ -216,15 +216,19 @@ impl PHost {
 
     fn chrome_context(&self, size: (f32, f32)) -> chrome::ChromeContext {
         // On a window system that draws its own caption buttons (macOS: the native traffic lights,
-        // decision D3's exception), the host draws none of its own and shows no leading icon, so the
-        // traffic lights at the top left stay free; the band still fills the window and its title is
-        // centred, clear of the buttons.
+        // decision D3's exception), the host draws none of its own and shows no leading icon, and the
+        // band reserves the traffic lights' leading strip so the title and the page's leading controls
+        // start after them, never under them. The band still fills the whole window.
         let (buttons, has_icon) = if self.native_caption_buttons {
             (crate::window_chrome::SystemButtons::NONE, false)
         } else {
             (self.form.system_buttons(), self.form.icon.is_some() && self.form.chrome.show_icon)
         };
-        chrome::ChromeContext { style: self.form.effective_chrome(), bounds: Rect::new(0.0, 0.0, size.0, size.1), has_icon, buttons }
+        let mut style = self.form.effective_chrome();
+        if self.native_caption_buttons {
+            style.leading_inset = crate::window_chrome::NATIVE_CAPTION_LEADING;
+        }
+        chrome::ChromeContext { style, bounds: Rect::new(0.0, 0.0, size.0, size.1), has_icon, buttons }
     }
 
     fn kubuno_layout(&self, size: (f32, f32)) -> Option<crate::window_chrome::ChromeLayout> {
