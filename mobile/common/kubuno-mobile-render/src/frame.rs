@@ -161,17 +161,17 @@ impl ViewRenderer {
                 SCRATCH.with(|s| s.borrow_mut().trim(false));
             }
             Some(layout) => {
-                let threads = bands::thread_count();
                 let host_free = layout.hosts().is_empty();
                 let big = (bottom - top) as usize * width as usize > bands::INLINE_PIXELS;
-                if threads > 1 && host_free && big {
-                    // Every core paints its own bands straight into their rows of this buffer. Each band carries its
-                    // first frame row, so a worker computes its pixels from global coordinates exactly as a full pass
-                    // would. The glyph cache and the image cache are shared (one process-wide cache each); a worker's
-                    // shadow scratch is freed as soon as its band is painted, so the pass holds no per-thread frame or
-                    // cache memory worth keeping.
+                if host_free && big {
+                    // Paint the frame by fixed-height bands: with more than one core they run in parallel, each core
+                    // painting its own bands straight into their rows of this one buffer (no per-thread frame copy);
+                    // with one core they run in order. Either way the bands fall on the same rows, so the frame gets
+                    // the same bytes whatever the core count. The glyph, image and icon caches are shared (one
+                    // process-wide cache each); a worker keeps its shadow scratch across its bands (capped, freed when
+                    // the window goes idle), so the pass holds no per-thread frame memory.
                     let shared = Shared((layout, font));
-                    bands::paint_fixed_bands(band, row, top as i32, bottom as i32, width as usize, threads, |b| {
+                    bands::paint_fixed_bands(band, row, top as i32, bottom as i32, width as usize, bands::thread_count(), |b| {
                         // Capture `shared` as a whole (not its fields: 2021 disjoint capture would reach past the
                         // `Shared` wrapper and demand the layout itself be `Sync`).
                         let _ = &shared;
@@ -179,7 +179,7 @@ impl ViewRenderer {
                         if let Some(mut cv) = Canvas::new(b.data, stride, b.rows as u32, b.y0 as u32, width, height) {
                             layout.paint(&mut cv, font);
                         }
-                        SCRATCH.with(|s| s.borrow_mut().trim(true));
+                        SCRATCH.with(|s| s.borrow_mut().trim(false));
                     });
                 } else if let Some(mut cv) = Canvas::new(band, stride, bottom - top, top, width, height) {
                     layout.paint(&mut cv, font);

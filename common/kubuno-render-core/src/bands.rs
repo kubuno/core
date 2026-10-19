@@ -17,8 +17,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Default band height, in device rows. Boundaries fall on its multiples, so they never depend on
-/// the thread count.
-pub const BAND_ROWS: i32 = 128;
+/// the thread count. It is kept large enough that an immediate-mode painter (the mobile renderer
+/// re-walks the view per band) repeats little work and a shadow spans few bands, yet small enough to
+/// keep every core busy on a phone-tall frame.
+pub const BAND_ROWS: i32 = 512;
 
 /// The band height: [`BAND_ROWS`], or `KUBUNO_RENDER_BAND` (16..=16384) for tuning and tests.
 pub fn band_rows() -> i32 {

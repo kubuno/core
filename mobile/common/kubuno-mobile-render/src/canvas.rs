@@ -20,7 +20,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use kurbo::{BezPath, PathEl};
 use tiny_skia as sk;
@@ -60,12 +60,16 @@ const ICON_CACHE_BYTES: usize = 512 * 1024;
 #[derive(Default)]
 struct IconCache {
     bytes: usize,
-    paths: HashMap<String, Rc<[sk::Path]>>,
+    paths: HashMap<String, Arc<[sk::Path]>>,
 }
 
-thread_local! {
-    /// The parsed outlines of the icons drawn so far: an icon's SVG path data is parsed once, not every frame.
-    static ICONS: RefCell<IconCache> = RefCell::new(IconCache::default());
+/// The parsed outlines of the icons drawn so far: an icon's SVG path data is parsed once, not every frame. One
+/// process-wide cache (behind a lock), not one per thread, so the band-parallel paint (`crate::frame`) parses each
+/// icon once for the whole process instead of once per worker thread, and holds one copy of the set.
+static ICONS: LazyLock<Mutex<IconCache>> = LazyLock::new(|| Mutex::new(IconCache::default()));
+
+fn icons() -> std::sync::MutexGuard<'static, IconCache> {
+    ICONS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn kurbo_to_skia(b: &BezPath) -> Option<sk::Path> {
@@ -83,24 +87,24 @@ fn kurbo_to_skia(b: &BezPath) -> Option<sk::Path> {
 }
 
 /// The outlines of icon `name` on the 24-unit grid (parsed once, then cached up to [`ICON_CACHE_BYTES`]).
-fn icon_outline(name: &str) -> Option<Rc<[sk::Path]>> {
-    if let Some(hit) = ICONS.with(|c| c.borrow().paths.get(name).cloned()) {
+fn icon_outline(name: &str) -> Option<Arc<[sk::Path]>> {
+    if let Some(hit) = icons().paths.get(name).cloned() {
         return Some(hit);
     }
-    let paths: Rc<[sk::Path]> = icon_paths(name)?
+    let paths: Arc<[sk::Path]> = icon_paths(name)?
         .iter()
         .filter_map(|d| BezPath::from_svg(d).ok().and_then(|b| kurbo_to_skia(&b)))
         .collect();
     let bytes = paths.iter().map(|p| p.points().len() * 8 + p.len()).sum::<usize>() + name.len() + 64;
-    ICONS.with(|c| {
-        let mut c = c.borrow_mut();
+    {
+        let mut c = icons();
         if c.bytes + bytes > ICON_CACHE_BYTES {
             c.paths.clear();
             c.bytes = 0;
         }
         c.bytes += bytes;
         c.paths.insert(name.to_string(), paths.clone());
-    });
+    }
     Some(paths)
 }
 
