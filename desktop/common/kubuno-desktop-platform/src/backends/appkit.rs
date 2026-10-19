@@ -979,7 +979,7 @@ impl Backend for AppKitBackend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { native_hit_test: false, native_popup_grab: false, popup_positioning: true, owned_windows: true, os_modal: false, native_caption_buttons: true }
+        Capabilities { native_hit_test: false, native_popup_grab: false, popup_positioning: true, owned_windows: true, os_modal: false, native_caption_buttons: true, transparent_windows: true }
     }
 
     fn create_window(&self, id: WindowId, spec: &WindowSpec) -> Result<(), String> {

@@ -270,6 +270,7 @@ impl Backend for WinitBackend {
             owned_windows: cfg!(windows),
             os_modal: false,
             native_caption_buttons: cfg!(target_os = "macos"),
+            transparent_windows: false,
         }
     }
 

@@ -332,6 +332,10 @@ pub struct Capabilities {
     /// decision D3's 2026-10-19 exception). The host then draws its title bar WITHOUT its own
     /// minimise/maximise/close buttons. `false` on Windows and Linux, where the host draws them.
     pub native_caption_buttons: bool,
+    /// Per-pixel alpha in a window's frame buffer is shown through (rounded corners and client-side
+    /// shadows work). `false` on X11 without a compositing manager: the alpha byte is ignored and
+    /// the page should draw square, opaque windows.
+    pub transparent_windows: bool,
 }
 
 /// The hook a backend calls with its pending events while the OS runs a modal loop of its own

@@ -88,6 +88,9 @@ struct Ui {
 impl Ui {
     fn note(&self, line: impl Into<String>) {
         let line = format!("[{:7.3}s] {}", self.start.elapsed().as_secs_f64(), line.into());
+        if std::env::var_os("KUBUNO_PLATFORM_DEBUG").is_some() {
+            eprintln!("{line}");
+        }
         tracing::info!("{line}");
         self.log.borrow_mut().push(line);
     }
@@ -698,12 +701,15 @@ fn open_menu(p: &Platform, ui: &Rc<Ui>, main: &Rc<RefCell<Main>>, parent: Window
                 Event::Redraw { .. } => {
                     let hover = m.hover;
                     let ui3 = &*ui2;
+                    // Rounded corners in the margin where the window system shows per-pixel alpha
+                    // (a compositing manager); an opaque window (X11 without one) fills the margin
+                    // with the flyout colour so it is not a black border.
+                    let transparent = p.capabilities().transparent_windows;
+                    let clear = if transparent { Color::TRANSPARENT } else { ui3.theme.flyout_background };
                     let mut surface = std::mem::take(&mut m.surface);
-                    surface.paint(ui3, p, id, Color::TRANSPARENT, |c, w, h| {
+                    surface.paint(ui3, p, id, clear, |c, w, h| {
                         let t = &ui3.theme;
-                        // Rounded corners and a shadow in the transparent margin (per-pixel alpha).
                         let card = r(SHADOW_M, SHADOW_M, w - 2.0 * SHADOW_M, h - 2.0 * SHADOW_M);
-                        c.draw_card_shadow(&card, 8.0);
                         c.fill_rounded(&card, 8.0, &t.flyout_background);
                         c.stroke_rounded(&card, 8.0, &t.flyout_border);
                         let (x0, w) = (SHADOW_M, w - 2.0 * SHADOW_M);
@@ -797,10 +803,11 @@ fn open_tooltip(p: &Platform, ui: &Rc<Ui>, parent: WindowId, x: f32, y: f32) -> 
             Event::Redraw { .. } => {
                 let mut s = surface.borrow_mut();
                 let ui3 = &*ui2;
-                s.paint(ui3, p, id, Color::TRANSPARENT, |c, w, h| {
+                let transparent = p.capabilities().transparent_windows;
+                let clear = if transparent { Color::TRANSPARENT } else { ui3.theme.flyout_background };
+                s.paint(ui3, p, id, clear, |c, w, h| {
                     let t = &ui3.theme;
                     let card = r(SHADOW_M, SHADOW_M, w - 2.0 * SHADOW_M, h - 2.0 * SHADOW_M);
-                    c.draw_card_shadow(&card, 6.0);
                     c.fill_rounded(&card, 6.0, &t.flyout_background);
                     c.stroke_rounded(&card, 6.0, &t.flyout_border);
                     c.text(TEXT, &r(card.left + 12.0, card.top, card.right - card.left - 24.0, card.bottom - card.top), &ui3.fmt(12.0, 400), &t.text_primary, false);
