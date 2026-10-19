@@ -932,6 +932,46 @@ for emergency breaks; the window/presenter layer of each platform (the raster pr
 office Documents' painter port onto `&dyn Canvas` (prepared in a scratch copy, not committed in the module
 repository) and its crate moves.
 
+**Windows switched to the portable renderer by default (step 0, 2026-10-16, `wip/portable-s1`).** See the end of
+5.3.1: `KUBUNO_RENDERER=d2d` or `host::prefer_direct2d(true)` keeps Direct2D for one release; popups are layered
+windows; SSIM >= 0.99 against Direct2D on every gallery and Documents render.
+
+**M3 status (2026-10-19, `wip/portable-s1`).** Done. The whole framework moved from `desktop/windows/` to
+`desktop/common/` and compiles on Windows, Linux and macOS: the facade `kubuno-desktop`, `-ui`, `-controls`,
+`-views`, `-print`, `-resources`, `-data`, `-data-tool`, `-header-data`, `-shell-controls`, `-views-ls`,
+`-app-storage-components`, the gallery and `kubuno-drive-desktop-app-controls`. Only `kubuno-desktop-shell` (the
+shell's Windows face) stays in `desktop/windows/`; the `linux/` and `macos/` entry points run the shell's common app.
+The `windows`/`windows-sys`/`windows-core`/`windows-numerics` crates are gated under `cfg(windows)` (they compile
+empty off Windows); the Direct2D/Win32/OLE/UIA/XPS code is `cfg(windows)` with honest non-Windows paths: the system
+file dialogs, the notification icon and printing report they arrive with the platform services (M5); the document
+date (chrono), the UI culture (POSIX locale vars, `NSLocale` on macOS) and the splash content/design are portable;
+the splash window and the SVG/preview/themed-part rasterisers stay Windows-only for now. `Kubuno.Core.slnx` points at
+the moved crates, with new projects for gfx, fonts, raster and platform. Verified: `cargo clippy --workspace
+--all-targets -D warnings` clean on Windows; the gallery and the printing stack clippy-clean on
+`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`; the gallery renders offscreen on .100. A cross-C-compiler is
+needed to build the facade's `ring`/`rustls` dependency off Windows from a Windows host, so the facade's full
+Linux/macOS build is confirmed on .100/.23 and in CI, not from the Windows box.
+
+**M4 host status (2026-10-19, `wip/portable-s1`).** The framework host is rebuilt on `kubuno-desktop-platform`
+(`host::portable`, 1.1k lines): one `PHost` per window with the same `Frame`, input queue and latches, the Kubuno
+title band and client-side decorations, floating surfaces as platform popups (`Placement::At`, `grab`), nested modal
+`run_until`, timers, wakers, cursor, IME area, `KUBUNO_CAPTURE_FRAME` and `KUBUNO_RASTER_STATS`. `host::run` /
+`run_scoped` / `open_window` / `screen_geometry` dispatch between the Win32 host (default on Windows) and the portable
+host; `KUBUNO_HOST=platform` selects the portable host on Windows. The frame is recorded
+(`RasterCanvas::recording`), then rasterised into the buffer the backend lends (`Backend::draw`, one buffer per
+window, dirty rectangles only). Verified on Windows: the gallery runs under `KUBUNO_HOST=platform` with its title
+bar, identical rendering, input and a combo popup overflowing the card, ~0.5 ms steady frames.
+
+**M4 backends.** The platform layer gained `Backend::draw` (lend the window buffer), `Placement::At`,
+`PopupSpec::grab`, `set_visible`/`activate`/`set_size`/`set_min_size`/`set_fullscreen`/`screen_geometry`,
+`WindowSpec::visible`, the `NotAllowed`/`Crosshair` cursors and `Capabilities::native_caption_buttons`. The wheel sign
+is the web convention on every backend (`dy > 0` = down). The X11 backend (MIT-SHM present, 32-bit visual, an IBus
+client over D-Bus replacing the `xim` crate) and the AppKit backend (IOSurface present, the native traffic lights and
+a native menu bar per D3's exception) are merged. Not done: the first live X11 run on .100 hit two bugs in the
+never-run X11 code (the IBus connect blocks window creation; the window does not appear with the IME off) - under
+repair on `wip/m4-linux2`; Wayland is still the S2 stub; the macOS chrome and keyboard/IME need a live run (the test
+Mac is locked).
+
 #### 5.3.1 Renderer performance (M7, pulled forward, 2026-10-16)
 
 **Profile first (M2 code, release, 2560 x 1600, sampled with a stack-walking profiler).** Gallery pages: about a
