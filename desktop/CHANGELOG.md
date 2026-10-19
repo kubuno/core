@@ -9,6 +9,14 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+### Changed
+- **The raster canvas shares its engine with the mobile renderer.** The parts of `kubuno-desktop-raster` that carry
+  no desktop types - the byte-capped LRU, the deterministic `Fx` hash, the glyph coverage cache and the band-parallel
+  scheduler (the process-wide pool and the all-cores work driver) - moved into a new `kubuno-render-core` crate that
+  the mobile renderer uses too. `kubuno-desktop-raster` re-exports the moved pieces, so its public API, its output
+  (byte-identical whatever the thread count) and its performance are unchanged; the shared raster simply stops being
+  duplicated between the two renderers.
+
 ### Added
 - **Kubuno desktop apps build and open a window on Linux and macOS (milestones M3 and M4, work in progress).** The
   whole framework (the facade `kubuno-desktop`, `-ui`, `-controls`, `-views`, `-print`, `-resources`, `-data`, the

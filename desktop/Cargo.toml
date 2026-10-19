@@ -81,6 +81,9 @@ kubuno-drive-desktop-app-controls = { path = "common/kubuno-drive-desktop-app-co
 kubuno-desktop-gfx                = { path = "common/kubuno-desktop-gfx" }
 kubuno-desktop-fonts              = { path = "common/kubuno-desktop-fonts" }
 kubuno-desktop-raster             = { path = "common/kubuno-desktop-raster" }
+# The CPU-raster engine shared with the mobile renderer (../common). No graphics/font library of its
+# own, so it links beside this workspace's tiny-skia 0.12 / skrifa 0.44 pins without conflict.
+kubuno-render-core                = { path = "../common/kubuno-render-core" }
 # The platform layer (spike S2, docs/PORTABLE-DESKTOP.md 4.8).
 kubuno-desktop-platform           = { path = "common/kubuno-desktop-platform" }
 kubuno-desktop-ui          = { path = "common/kubuno-desktop-ui" }

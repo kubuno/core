@@ -11,13 +11,18 @@
 //! do not depend on the tile size, on which tiles are redrawn, nor on the number of threads.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use kubuno_render_core::bands;
 
 use crate::blend::View;
 use crate::display::DisplayList;
 use crate::render::{render_region, Scratch};
 use crate::scan::IRect;
+
+/// The threads a frame rasterises on (the calling thread included): shared with the mobile renderer.
+pub use kubuno_render_core::bands::thread_count;
 
 /// Default tile edge, in device pixels.
 pub const TILE: i32 = 128;
@@ -89,31 +94,6 @@ impl Damage {
 pub fn tile_size() -> i32 {
     static T: OnceLock<i32> = OnceLock::new();
     *T.get_or_init(|| std::env::var("KUBUNO_RASTER_TILE").ok().and_then(|v| v.trim().parse().ok()).map_or(TILE, |t: i32| t.clamp(16, 16384)))
-}
-
-/// The threads that rasterise a frame, the calling (UI) thread included: every logical CPU
-/// (`std::thread::available_parallelism`), or `KUBUNO_RENDER_THREADS` (1 = everything on the calling
-/// thread) for tests and measurements.
-pub fn thread_count() -> usize {
-    static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| {
-        let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-        std::env::var("KUBUNO_RENDER_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(cpus).clamp(1, 256)
-    })
-}
-
-/// The process's one pool of helper threads (its size: the largest thread count asked for, minus
-/// the calling thread, which works too). Idle helpers sleep (rayon parks them).
-fn pool(helpers: usize) -> Option<Arc<rayon::ThreadPool>> {
-    static POOL: OnceLock<Mutex<Option<Arc<rayon::ThreadPool>>>> = OnceLock::new();
-    let slot = POOL.get_or_init(|| Mutex::new(None));
-    let mut slot = slot.lock().ok()?;
-    if let Some(p) = slot.as_ref().filter(|p| p.current_num_threads() >= helpers) {
-        return Some(p.clone());
-    }
-    let p = Arc::new(rayon::ThreadPoolBuilder::new().num_threads(helpers.max(1)).thread_name(|i| format!("kubuno-raster-{i}")).build().ok()?);
-    *slot = Some(p.clone());
-    Some(p)
 }
 
 /// Below this many dirty pixels a frame is rasterised on the calling thread alone: waking helpers
@@ -274,7 +254,10 @@ pub fn render_with(list: &DisplayList, surface: Surface<'_>, damage: Option<&mut
             render_region(list, ops, region, &mut view, scratch);
         }
     };
-    let next = std::sync::atomic::AtomicUsize::new(0);
+    let next = AtomicUsize::new(0);
+    // Each worker drains the shared queue of strips, holding its own reusable scratch for the run. The
+    // strips are disjoint slices of the one buffer, so there is no shared write; the pool and the
+    // calling-thread-plus-helpers fan-out are the shared scheduler (`kubuno_render_core::bands`).
     let drain = || {
         SCRATCH.with(|s| {
             let mut scratch = s.borrow_mut();
@@ -287,23 +270,8 @@ pub fn render_with(list: &DisplayList, surface: Surface<'_>, damage: Option<&mut
             }
         })
     };
-    let used = match (parallel, parallel.then(|| pool(threads - 1)).flatten()) {
-        (true, Some(p)) => {
-            let helpers = (threads - 1).min(units.len().saturating_sub(1));
-            // The calling thread works too: it drains the same queue as the helpers.
-            p.in_place_scope(|s| {
-                for _ in 0..helpers {
-                    s.spawn(|_| drain());
-                }
-                drain();
-            });
-            helpers + 1
-        }
-        _ => {
-            drain();
-            1
-        }
-    };    if let Some(d) = damage {
+    let used = bands::in_pool(threads, parallel, units.len(), &drain);
+    if let Some(d) = damage {
         d.dirty.clear();
         for r in 0..bins.rows {
             let mut c = 0;
