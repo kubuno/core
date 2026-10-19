@@ -149,35 +149,40 @@ fn resolve_image(uri: &str, with: &mut dyn FnMut(u64, &[u8], &str)) -> bool {
 /// Invalidates every window (and child window) of this process, so it paints again with the
 /// current culture's resources.
 pub fn repaint_process_windows() {
-    // Declared by hand (user32): the matching `windows` features are not this crate's.
-    type EnumProc = unsafe extern "system" fn(hwnd: isize, lparam: isize) -> i32;
-    #[link(name = "user32")]
-    extern "system" {
-        fn EnumWindows(proc_: EnumProc, lparam: isize) -> i32;
-        fn EnumChildWindows(parent: isize, proc_: EnumProc, lparam: isize) -> i32;
-        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
-        fn InvalidateRect(hwnd: isize, rect: *const core::ffi::c_void, erase: i32) -> i32;
-    }
-    unsafe extern "system" fn child(hwnd: isize, _: isize) -> i32 {
-        // SAFETY: a window handle Windows handed to the enumeration callback.
-        unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
-        1
-    }
-    unsafe extern "system" fn top(hwnd: isize, me: isize) -> i32 {
-        let mut pid = 0u32;
-        // SAFETY: as above; `pid` is a valid out pointer.
-        unsafe {
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid as isize == me {
-                InvalidateRect(hwnd, std::ptr::null(), 0);
-                EnumChildWindows(hwnd, child, 0);
-            }
+    // Declared by hand (user32): the matching `windows` features are not this crate's. On
+    // non-Windows this is a no-op (the per-window repaint requested above covers the painted
+    // window; there is no process-wide HWND enumeration to do).
+    #[cfg(windows)]
+    {
+        type EnumProc = unsafe extern "system" fn(hwnd: isize, lparam: isize) -> i32;
+        #[link(name = "user32")]
+        extern "system" {
+            fn EnumWindows(proc_: EnumProc, lparam: isize) -> i32;
+            fn EnumChildWindows(parent: isize, proc_: EnumProc, lparam: isize) -> i32;
+            fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+            fn InvalidateRect(hwnd: isize, rect: *const core::ffi::c_void, erase: i32) -> i32;
         }
-        1
-    }
-    // SAFETY: plain enumeration with callbacks that only invalidate.
-    unsafe {
-        EnumWindows(top, std::process::id() as isize);
+        unsafe extern "system" fn child(hwnd: isize, _: isize) -> i32 {
+            // SAFETY: a window handle Windows handed to the enumeration callback.
+            unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+            1
+        }
+        unsafe extern "system" fn top(hwnd: isize, me: isize) -> i32 {
+            let mut pid = 0u32;
+            // SAFETY: as above; `pid` is a valid out pointer.
+            unsafe {
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid as isize == me {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                    EnumChildWindows(hwnd, child, 0);
+                }
+            }
+            1
+        }
+        // SAFETY: plain enumeration with callbacks that only invalidate.
+        unsafe {
+            EnumWindows(top, std::process::id() as isize);
+        }
     }
 }
 

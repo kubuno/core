@@ -150,6 +150,11 @@ number at release time, and CI publishes that section as the GitHub Release note
   14° oblique** - Selawik has neither a medium face nor italics (owner decision).
 
 ### Fixed
+- **Desktop apps built on the framework now link on Linux and macOS.** Two Windows-only system calls - playing a
+  `.wav` resource through `winmm` and repainting every window of the process through `user32` - were declared without a
+  `cfg(windows)` guard, so their `#[link]` directives broke the final link of any non-Windows binary (the rest of the
+  graph compiled). They are now compiled only on Windows and have an honest non-Windows path (playing a sound returns
+  false; the process-wide repaint is a no-op, the per-window repaint already covers the painted window).
 - **The focus outline of text fields and other inputs now looks like the web's.** It was drawn entirely inside the
   field, which squared off its inner corners and ate into the content. It now matches `.kb-field-focus`: a 3 DIP band
   that covers the border and extends 2 DIP outside the field, with rounded corners concentric with the field's.

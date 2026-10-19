@@ -154,18 +154,27 @@ impl Audio {
         if self.format != "wav" || self.bytes.is_empty() {
             return false;
         }
-        // Declared by hand (winmm's `PlaySoundW`): the `windows` feature for it would change the
-        // `windows` build every UI crate shares.
-        #[link(name = "winmm")]
-        extern "system" {
-            fn PlaySoundW(sound: *const u16, module: *mut core::ffi::c_void, flags: u32) -> i32;
+        #[cfg(windows)]
+        fn play_wav(bytes: &'static [u8]) -> bool {
+            // Declared by hand (winmm's `PlaySoundW`): the `windows` feature for it would change the
+            // `windows` build every UI crate shares.
+            #[link(name = "winmm")]
+            extern "system" {
+                fn PlaySoundW(sound: *const u16, module: *mut core::ffi::c_void, flags: u32) -> i32;
+            }
+            const SND_ASYNC: u32 = 0x0001;
+            const SND_NODEFAULT: u32 = 0x0002;
+            const SND_MEMORY: u32 = 0x0004;
+            // SAFETY: with SND_MEMORY the "sound name" is a pointer to the whole WAV image, which is
+            // 'static, so it outlives the asynchronous playback.
+            unsafe { PlaySoundW(bytes.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) != 0 }
         }
-        const SND_ASYNC: u32 = 0x0001;
-        const SND_NODEFAULT: u32 = 0x0002;
-        const SND_MEMORY: u32 = 0x0004;
-        // SAFETY: with SND_MEMORY the "sound name" is a pointer to the whole WAV image, which is
-        // 'static, so it outlives the asynchronous playback.
-        unsafe { PlaySoundW(self.bytes.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) != 0 }
+        // No system sound API is wired on non-Windows yet.
+        #[cfg(not(windows))]
+        fn play_wav(_bytes: &'static [u8]) -> bool {
+            false
+        }
+        play_wav(self.bytes)
     }
 }
 
