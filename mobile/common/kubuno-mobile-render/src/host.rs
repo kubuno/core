@@ -15,6 +15,7 @@ use std::rc::Rc;
 use kubuno_desktop_views_syntax::ast::Element;
 use tiny_skia as sk;
 
+use crate::canvas::Canvas;
 use crate::view::Rgba;
 use crate::FontHandle;
 
@@ -76,25 +77,27 @@ impl HostElement<'_> {
     }
 }
 
-/// The drawing surface handed to a host control: the view's pixmap plus the renderer's primitives (anti-aliased
-/// shapes, scaled images, polylines, Lucide icons and text in the view's font).
+/// The drawing surface handed to a host control: the frame being painted (or the band of it being repainted) plus
+/// the renderer's primitives (anti-aliased shapes, scaled images, polylines, Lucide icons and text in the view's
+/// font). Coordinates are the frame's, whatever part of it is being painted.
 pub struct HostCanvas<'p, 'f> {
-    pub(crate) pm: &'p mut sk::Pixmap,
-    pub(crate) clip: Option<&'p sk::Mask>,
+    pub(crate) cv: Canvas<'p>,
     pub(crate) font: Option<&'f FontHandle>,
     pub(crate) dpr: f32,
     pub(crate) bottom_inset: f32,
+    /// Frame rows an opaque box painted after the control covers entirely: its images skip them.
+    pub(crate) hidden_rows: &'p [(i32, i32)],
 }
 
 impl HostCanvas<'_, '_> {
     /// The surface width in physical pixels.
     pub fn width(&self) -> f32 {
-        self.pm.width() as f32
+        self.cv.width()
     }
 
     /// The surface height in physical pixels.
     pub fn height(&self) -> f32 {
-        self.pm.height() as f32
+        self.cv.height()
     }
 
     /// Physical pixels per design pixel (views are authored ≈ 390 px wide).
@@ -115,39 +118,39 @@ impl HostCanvas<'_, '_> {
     /// Fill a rectangle `[x0,y0]–[x1,y1]` with rounded corners of `radius`.
     #[allow(clippy::too_many_arguments)]
     pub fn fill_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32, color: Rgba) {
-        crate::view::fill_rrect(self.pm, x0, y0, x1, y1, radius, color, self.clip);
+        self.cv.fill_rrect(x0, y0, x1, y1, radius, color);
     }
 
     /// Fill a circle.
     pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, color: Rgba) {
-        crate::view::fill_circle(self.pm, cx, cy, r, color, self.clip);
+        self.cv.fill_circle(cx, cy, r, color);
     }
 
     /// Stroke a polyline with round caps and joins.
     pub fn stroke_polyline(&mut self, pts: &[(f32, f32)], width: f32, color: Rgba) {
-        crate::view::stroke_polyline(self.pm, pts, width, color, self.clip);
+        self.cv.stroke_polyline(pts, width, color);
     }
 
     /// Draw `img` with its top-left corner at `(sx, sy)`, uniformly scaled by `scale` (bilinear).
     pub fn draw_image(&mut self, img: &sk::Pixmap, sx: f32, sy: f32, scale: f32) {
-        crate::view::draw_image_xform(self.pm, img, sx, sy, scale, self.clip);
+        self.cv.draw_image_xform(img, sx, sy, scale, self.hidden_rows);
     }
 
     /// Draw the Lucide icon `name` (`size` px) centred in the box `[x,y,w,h]`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_icon(&mut self, name: &str, x: f32, y: f32, w: f32, h: f32, size: f32, color: Rgba) {
-        crate::view::draw_icon(self.pm, name, x, y, w, h, size, color, self.clip);
+        crate::canvas::draw_icon(&mut self.cv, name, x, y, w, h, size, color);
     }
 
     /// Draw one line of text with its baseline at `baseline`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_text(&mut self, text: &str, x: f32, baseline: f32, px: f32, color: Rgba, bold: bool) {
-        crate::view::draw_text(self.pm, self.font, text, x, baseline, px, color, bold, self.clip);
+        crate::text::draw_text(&mut self.cv, self.font, text, x, baseline, px, color, bold);
     }
 
     /// The advance width of `text` at `px`.
     pub fn text_width(&self, text: &str, px: f32, bold: bool) -> f32 {
-        crate::view::text_width(self.font, text, px, bold)
+        crate::text::text_width(self.font, text, px, bold)
     }
 }
 

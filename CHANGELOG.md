@@ -10,6 +10,14 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **A reproducible benchmark of the mobile renderer.** `kubuno-mobile-bench` renders real `.kbview` screens
+  offscreen at a device resolution, through the same path the Android and iOS shells use, and reports the frame
+  time (median and p95) for a screen change, a repaint and a typed key, the allocations per frame, the heap peak
+  and the process memory (RSS / private bytes on Windows, RSS / PSS on Linux and Android, the physical footprint on
+  macOS and iOS). It writes every frame as a PNG with a pixel hash and compares two runs (identical pixels, or the
+  differing pixels and the SSIM), so a change to the renderer can be checked for speed, memory and output on
+  Windows, Linux, macOS, Android and the iOS Simulator. The modules' screens (Maps, Drive, Mail, Photos) are
+  benched through a generated driver (`make_driver.sh`), so the core never depends on a module.
 - **One ribbon for every module, in `@kubuno/ui`.** The Office-style ribbon used by Office, App, Build and Flow was
   copied into each of them and the copies had drifted apart (Build had lost the mobile ribbon and the menu buttons,
   App and Flow the double-click and the larger icons). The complete one, from Office, is now `Ribbon` /
@@ -119,6 +127,19 @@ number at release time, and CI publishes that section as the GitHub Release note
   scrolling, matching the web/mobile design surface and every other visual editor; the Zoom menu follows.
 
 ### Changed
+- **The mobile apps draw faster, with less memory.** The mobile renderer lays a screen out once per state instead
+  of twice per frame, and keeps that layout while only a map moves or a key is typed; a typed key repaints just the
+  rows of the text fields; nothing is redrawn while nothing changes (the Android app used to repaint four times a
+  second, the iPhone app at every display refresh). On Android the screen is painted straight into the window's own
+  buffers (no GPU device, texture or copy of the frame any more), on iOS it is shown through the view's Core
+  Animation layer, re-uploading only the strips that changed. Scrolling lists are clipped to their rows instead of
+  through a screen-sized mask, drop shadows reuse their buffers and blur several times faster, the photos a screen
+  shows are decoded in parallel (and their cache is capped), and long texts are wrapped and shortened in linear
+  time. Measured on the reference screens (Android emulator, Linux, macOS and the iOS Simulator): a screen change
+  is about 1.3x to 3x faster (roughly twice as fast on average), a typed key 3x to 5x faster, and a still screen
+  now draws nothing at all. The renderer allocates about a tenth as much per frame (its per-frame heap churn drops
+  from about 18 MB to under 2 MB), its own native heap is a few MB smaller, and dropping the GPU stack frees about
+  5 MB of mapped libraries.
 - **The desktop control gallery is a sample application of the core.** The gallery that shows every general control of
   the desktop design system (`kubuno-desktop-ui` and its WinForms replicas) in every variant and state, light and
   dark, was an example hidden inside the `kubuno-desktop-ui` crate. It is now its own project,

@@ -1,0 +1,16 @@
+[package]
+name        = "kubuno-mobile-bench"
+description = "Reproducible benchmark of the Kubuno mobile renderer: renders real .kbview screens offscreen at a device resolution and reports frame time (median / p95), allocations per frame, heap peak and process memory (RSS / PSS / footprint), writes the frames as PNG files with a pixel hash, and compares two runs (identical pixels or SSIM). Runs on the host (Windows / Linux / macOS), on Android (adb shell) and in the iOS Simulator (simctl spawn)."
+version.workspace    = true
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+
+[dependencies]
+kubuno-mobile-render = { workspace = true }
+# The core's own screens (the shared sign-in) for the stand-alone binary; a module's screens come through a driver
+# (see README.md, make_driver.sh).
+kubuno-mobile-signin = { workspace = true }
+# PNG output and input (compare mode) - only in this tool, never in an app.
+tiny-skia            = { workspace = true, features = ["png-format"] }

@@ -1,4 +1,4 @@
-//! Render a parsed `.kbview`/`.kbcontrol` into a CPU pixmap.
+//! Lay out a parsed `.kbview`/`.kbcontrol` and paint it.
 //!
 //! The view is parsed by the *shared* Kubuno grammar ([`kubuno_desktop_views_syntax`]) - the same parser the web
 //! compiler and the desktop runtime use - and rendered in the *shared* control vocabulary (the registry
@@ -10,28 +10,28 @@
 //! device and the designer agree: a `Stack` is a flex container (`Direction`, `Gap`, `CrossAlign` → `align-items`,
 //! `Justify` → `justify-content`, `Stack.Fill` → `flex: 1 1 0`), a `Panel` docks its children like a DockPanel
 //! (nested flex boxes, in document order, the undocked children filling what remains) or places them absolutely
-//! (`Layout="Absolute"` + `X`/`Y`), and a `ScrollArea` clips its content. Painting is done on the CPU with
-//! [`tiny_skia`]: anti-aliased rounded boxes, Gaussian-blurred drop shadows, Lucide icon strokes and text drawn
-//! from the font's glyph outlines (via skrifa), with ellipsis and word wrapping.
+//! (`Layout="Absolute"` + `X`/`Y`), and a `ScrollArea` clips its content.
+//!
+//! Laying out is done once per view state ([`lay_out`]): the result is a [`View`], a tree of laid-out nodes whose
+//! drawing is already resolved from the attributes - colours, radii, wrapped and placed text lines, icon names - so
+//! painting it again (a map moved, a key typed) reads no attribute, measures no text and allocates nothing. Painting
+//! ([`Layout::paint`]) draws that tree into a [`Canvas`] (a band of the frame buffer), skipping every subtree whose
+//! ink misses the band; a scroll viewport clips its content to its own band of rows instead of a frame-sized mask.
 //!
 //! Views are authored in **logical** pixels (≈ a 390-pt-wide phone, like the web); everything is scaled to the
 //! physical surface by the device pixel ratio.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 
 use kubuno_desktop_views_syntax::ast::{AstNode, Document, Element};
 use kubuno_desktop_views_syntax::syntax::parse;
-use kurbo::{BezPath, PathEl};
-use skrifa::instance::{LocationRef, Size as FontSize};
-use skrifa::outline::{DrawSettings, OutlinePen};
-use skrifa::{FontRef, MetadataProvider};
 use taffy::prelude::*;
 use taffy::Overflow;
 use tiny_skia as sk;
 
+use crate::canvas::{draw_icon, Canvas};
 use crate::host::{HostCanvas, HostElement, HostRect};
-use crate::icons::icon_paths;
+use crate::text::{draw_text, ellipsize, text_width, vmetrics, wrap_lines, LINE};
 use crate::text_input::FieldSpec;
 use crate::FontHandle;
 
@@ -43,9 +43,6 @@ const DESIGN_WIDTH: f32 = 390.0;
 const SAFE_TOP: f32 = 28.0;
 const SAFE_BOTTOM: f32 = 34.0;
 
-/// Line height of a text line, as a multiple of the font size.
-const LINE: f32 = 1.4;
-
 /// An RGBA colour (straight alpha).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
@@ -56,7 +53,7 @@ impl Rgba {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Rgba(r, g, b, 0xff)
     }
-    fn paint(self) -> sk::Paint<'static> {
+    pub(crate) fn paint(self) -> sk::Paint<'static> {
         let mut p = sk::Paint::default();
         p.set_color_rgba8(self.0, self.1, self.2, self.3);
         p.anti_alias = true;
@@ -91,10 +88,12 @@ enum Slot {
     Absolute(f32, f32),
 }
 
-/// Parse `src` as a `.kbview`/`.kbcontrol`, lay it out and paint it into a `width`×`height` pixmap.
+/// Parse `src` as a `.kbview`/`.kbcontrol`, lay it out and paint it into a new `width`×`height` pixmap.
 ///
 /// Never panics: the shared parser is error-tolerant; an unparseable or empty view yields a white surface. Unknown
-/// controls and attributes are ignored. `None` only when the pixmap itself cannot be allocated (zero size).
+/// controls and attributes are ignored. `None` only when the pixmap itself cannot be allocated (zero size) or the
+/// layout cannot be built. A shell keeps a [`crate::ViewRenderer`] instead, which lays out only when the view changes
+/// and paints into the platform's buffer.
 pub fn render_view(
     src: &str,
     width: u32,
@@ -103,44 +102,10 @@ pub fn render_view(
     safe_area: Option<(f32, f32)>,
 ) -> Option<sk::Pixmap> {
     let mut pm = sk::Pixmap::new(width, height)?;
-    let Some(root) = Document::cast(parse(src).syntax()).and_then(|d| d.root_element()) else {
-        pm.fill(sk::Color::WHITE);
-        return Some(pm);
-    };
-    let dpr = (width as f32 / DESIGN_WIDTH).max(0.1);
-
-    // The screen background fills the whole surface (it shows behind the system bars).
-    let bg = attr_color(&root, "BackColor").unwrap_or(Rgba::WHITE);
-    pm.fill(sk::Color::from_rgba8(bg.0, bg.1, bg.2, 0xff));
-
-    // The shell may give the real insets (physical px, e.g. iOS safeAreaInsets); otherwise a phone default.
-    let (top, bottom) = safe_area.unwrap_or((SAFE_TOP * dpr, SAFE_BOTTOM * dpr));
-    let safe_h = (height as f32 - top - bottom).max(1.0);
-
-    let mut tree = TaffyTree::new();
-    // Keep fractional positions: everything is drawn anti-aliased, and rounding a text box down by a fraction
-    // of a pixel would make it ellipsize text that fits.
-    tree.disable_rounding();
-    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new() };
-    let root_node = b.build_el(&root, Slot::Flow)?;
-    // The root fills the safe area.
-    if let Ok(style) = b.tree.style(root_node) {
-        let mut style = style.clone();
-        style.size = Size { width: length(width as f32), height: length(safe_h) };
-        let _ = b.tree.set_style(root_node, style);
-    }
-    b.compute(root_node, width as f32, safe_h);
-    b.paint(root_node, 0.0, top, &mut pm, None);
-
-    // Host controls on screen paint their overlay last, on top of the floating content (e.g. a map's data
-    // attribution, which must always stay visible).
-    let painted = b.hosts.take();
-    for name in painted {
-        if let Some(control) = crate::host::get(&name) {
-            let mut canvas = HostCanvas { pm: &mut pm, clip: None, font, dpr, bottom_inset: bottom };
-            control.paint_overlay(&mut canvas);
-        }
-    }
+    let layout = lay_out(src, width, height, font, safe_area)?;
+    crate::images::prefetch(layout.images());
+    let mut cv = Canvas::new(pm.data_mut(), width, height, 0, width, height)?;
+    layout.paint(&mut cv, font);
     Some(pm)
 }
 
@@ -203,27 +168,7 @@ pub fn view_hits(src: &str, width: u32, height: u32, font: Option<&FontHandle>, 
     if width == 0 || height == 0 {
         return Vec::new();
     }
-    let Some(root) = Document::cast(parse(src).syntax()).and_then(|d| d.root_element()) else {
-        return Vec::new();
-    };
-    let dpr = (width as f32 / DESIGN_WIDTH).max(0.1);
-    let (top, bottom) = safe_area.unwrap_or((SAFE_TOP * dpr, SAFE_BOTTOM * dpr));
-    let safe_h = (height as f32 - top - bottom).max(1.0);
-    let mut tree = TaffyTree::new();
-    tree.disable_rounding();
-    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new() };
-    let Some(root_node) = b.build_el(&root, Slot::Flow) else {
-        return Vec::new();
-    };
-    if let Ok(style) = b.tree.style(root_node) {
-        let mut style = style.clone();
-        style.size = Size { width: length(width as f32), height: length(safe_h) };
-        let _ = b.tree.set_style(root_node, style);
-    }
-    b.compute(root_node, width as f32, safe_h);
-    let mut out = Vec::new();
-    b.collect_hits(root_node, 0.0, top, &mut out);
-    out
+    lay_out(src, width, height, font, safe_area).map(|l| l.hits().to_vec()).unwrap_or_default()
 }
 
 /// The topmost tappable target containing `(x, y)` (physical px), or `None`. Iterates the paint-ordered list in
@@ -232,22 +177,512 @@ pub fn hit_test(hits: &[Hit], x: f32, y: f32) -> Option<&Hit> {
     hits.iter().rev().find(|h| h.rect.contains(x, y))
 }
 
-/// Builds the taffy tree from the element tree, then paints it.
+// ── The laid-out view ───────────────────────────────────────────────────────────────────────────────────────────
+
+/// A laid-out view (see the module doc): what [`lay_out`] produces and [`Layout::paint`] draws.
+pub(crate) enum Layout {
+    /// Nothing to lay out (an unparseable or empty source): a white surface.
+    Blank,
+    View(Box<View>),
+}
+
+impl Layout {
+    /// Paint the view into the canvas's band (the screen background, the tree, then the host controls' overlays).
+    pub(crate) fn paint(&self, cv: &mut Canvas, font: Option<&FontHandle>) {
+        match self {
+            Layout::Blank => cv.fill_all(Rgba::WHITE),
+            Layout::View(v) => v.paint(cv, font),
+        }
+    }
+
+    pub(crate) fn hits(&self) -> &[Hit] {
+        match self {
+            Layout::Blank => &[],
+            Layout::View(v) => &v.hits,
+        }
+    }
+
+    /// The frame rows the editable fields cover (what a typed key repaints), if the view has any.
+    pub(crate) fn field_rows(&self) -> Option<(f32, f32)> {
+        match self {
+            Layout::Blank => None,
+            Layout::View(v) => v.field_rows,
+        }
+    }
+
+    /// The image keys the view shows.
+    pub(crate) fn images(&self) -> &[String] {
+        match self {
+            Layout::Blank => &[],
+            Layout::View(v) => &v.images,
+        }
+    }
+}
+
+pub(crate) struct View {
+    bg: Rgba,
+    dpr: f32,
+    /// The bottom safe-area inset (physical px), handed to host controls.
+    bottom: f32,
+    root: Node,
+    hits: Vec<Hit>,
+    /// The host controls in the tree, in paint order, each once: their overlays are drawn last.
+    hosts: Vec<String>,
+    field_rows: Option<(f32, f32)>,
+    images: Vec<String>,
+}
+
+/// A laid-out node: its box (physical px, frame coordinates), what it draws, its children, the clip it puts on them
+/// (a scroll viewport) and the ink of the whole subtree (for culling).
+struct Node {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    draw: Draw,
+    clip: Option<Clip>,
+    children: Vec<Node>,
+    ink: Ink,
+}
+
+/// A conservative bounding box of the pixels a subtree can change (anti-aliasing, strokes, shadows, glyph overhang).
+#[derive(Clone, Copy, Debug)]
+struct Ink {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+}
+
+impl Ink {
+    const EMPTY: Ink = Ink { x0: f32::MAX, y0: f32::MAX, x1: f32::MIN, y1: f32::MIN };
+
+    fn of(x: f32, y: f32, w: f32, h: f32, margin: f32) -> Self {
+        Ink { x0: x - margin, y0: y - margin, x1: x + w + margin, y1: y + h + margin }
+    }
+
+    fn union(self, o: Ink) -> Ink {
+        Ink { x0: self.x0.min(o.x0), y0: self.y0.min(o.y0), x1: self.x1.max(o.x1), y1: self.y1.max(o.y1) }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.x0 > self.x1 || self.y0 > self.y1
+    }
+}
+
+/// A scroll viewport's clip: the whole pixel rows and columns its content shows in (the pixels whose centre is inside
+/// the viewport, as a non-anti-aliased mask of it covers), and what the content needs of it.
+#[derive(Clone, Copy, Debug)]
+struct Clip {
+    rows: (i32, i32),
+    cols: (i32, i32),
+    /// The content's ink reaches above or below the viewport.
+    vertical: bool,
+    /// The content's ink reaches past its sides (inside the frame): only then a mask is needed.
+    sideways: bool,
+}
+
+/// What a node draws itself, resolved at layout.
+enum Draw {
+    /// A synthetic dock box.
+    None,
+    /// A container's box (`Panel`, `Stack`, `ScrollArea`, `Repeater`, an unknown element).
+    Box(Option<BoxStyle>),
+    /// A `Label` / `TextBlock`: its box, then its text lines.
+    Label(Option<BoxStyle>, Option<TextBlock>),
+    Icon { name: String, size: f32, color: Rgba },
+    IconButton { bg: Option<Rgba>, icon: String, size: f32, color: Rgba },
+    Avatar { bg: Rgba, text: TextBlock },
+    Separator(Rgba),
+    SearchField(Field),
+    TextField(Field, Option<TextBlock>),
+    Switch(bool),
+    ProgressBar(f32),
+    Badge(Option<TextBlock>),
+    Button { bg: Rgba, radius: f32, text: Option<TextBlock> },
+    /// A control the app supplies ([`crate::HostControl`]).
+    /// `hidden`: the frame rows opaque boxes painted after it cover entirely (see [`occlusion`]).
+    Host { name: String, el: Element, hidden: Vec<(i32, i32)> },
+}
+
+/// A box's look: its elevation shadow, its background (`BackColor` / `Surface`) rounded to `CornerRadius`, an image
+/// (`Image="key"`) and its border.
+pub(crate) struct BoxStyle {
+    radius: f32,
+    bg: Option<Rgba>,
+    shadow: Option<f32>,
+    image: Option<String>,
+    border: Option<(Rgba, f32)>,
+}
+
+/// Text lines placed in frame coordinates (left edge and baseline of each).
+struct TextBlock {
+    px: f32,
+    color: Rgba,
+    bold: bool,
+    lines: Vec<(String, f32, f32)>,
+}
+
+impl TextBlock {
+    /// Lines inside a box, aligned by a 9-position `TextAlign` (TopLeft … BottomRight; default TopLeft).
+    #[allow(clippy::too_many_arguments)]
+    fn place(lines: Vec<String>, font: Option<&FontHandle>, px: f32, color: Rgba, align: &str, bold: bool, x: f32, y: f32, w: f32, h: f32) -> Self {
+        let lh = px * LINE;
+        let (asc, desc) = vmetrics(font, px);
+        let total = lines.len() as f32 * lh;
+        let top = if align.starts_with("Middle") {
+            y + (h - total) / 2.0
+        } else if align.starts_with("Bottom") {
+            y + h - total
+        } else {
+            y
+        };
+        let placed = lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let lw = text_width(font, &line, px, bold);
+                let lx = if align.ends_with("Center") {
+                    x + (w - lw) / 2.0
+                } else if align.ends_with("Right") {
+                    x + w - lw
+                } else {
+                    x
+                };
+                let baseline = top + i as f32 * lh + (lh - (asc + desc)) / 2.0 + asc;
+                (line, lx, baseline)
+            })
+            .collect();
+        TextBlock { px, color, bold, lines: placed }
+    }
+
+    fn draw(&self, cv: &mut Canvas, font: Option<&FontHandle>) {
+        for (line, x, baseline) in &self.lines {
+            draw_text(cv, font, line, *x, *baseline, self.px, self.color, self.bold);
+        }
+    }
+
+    /// The vertical span of the lines' glyphs.
+    fn ink(&self) -> Option<(f32, f32)> {
+        let lo = self.lines.iter().map(|l| l.2).fold(f32::MAX, f32::min);
+        let hi = self.lines.iter().map(|l| l.2).fold(f32::MIN, f32::max);
+        (lo <= hi).then_some((lo - self.px * 1.5, hi + self.px))
+    }
+}
+
+/// An input control's static part; its value and focus are read when it is painted.
+struct Field {
+    /// `x:Name`: the key of its typed value and focus.
+    name: Option<String>,
+    spec: Option<FieldSpec>,
+    /// Its static `Text`, resolved: shown until something is typed.
+    text: Option<String>,
+    placeholder: String,
+    left_icon: Option<String>,
+}
+
+impl Field {
+    /// What the field shows, and whether it holds the keyboard focus: the value typed into it (else its static
+    /// `Text`), masked for a password field; `None` when empty (the placeholder then shows). Shared by every input
+    /// control, so they all edit, mask and show their caret the same way.
+    fn shown(&self) -> (Option<String>, bool) {
+        let focused = self.name.as_deref().is_some_and(crate::text_input::is_focused);
+        let raw = self
+            .name
+            .as_deref()
+            .and_then(crate::text_input::value)
+            .or_else(|| self.text.clone())
+            .filter(|t| !t.is_empty());
+        let shown = match (raw, &self.spec) {
+            (Some(t), Some(spec)) if spec.masked => Some(spec.mask.to_string().repeat(t.chars().count())),
+            (raw, _) => raw,
+        };
+        (shown, focused)
+    }
+}
+
+impl View {
+    fn paint(&self, cv: &mut Canvas, font: Option<&FontHandle>) {
+        // The screen background fills the whole surface (it shows behind the system bars).
+        cv.fill_all(self.bg);
+        self.paint_node(&self.root, cv, font);
+        // Host controls on screen paint their overlay last, on top of the floating content (e.g. a map's data
+        // attribution, which must always stay visible).
+        for name in &self.hosts {
+            if let (Some(control), Some(sub)) = (crate::host::get(name), cv.reborrow()) {
+                let mut canvas = HostCanvas { cv: sub, font, dpr: self.dpr, bottom_inset: self.bottom, hidden_rows: &[] };
+                control.paint_overlay(&mut canvas);
+            }
+        }
+    }
+
+    fn paint_node(&self, n: &Node, cv: &mut Canvas, font: Option<&FontHandle>) {
+        if n.ink.is_empty() || !cv.touches(n.ink.y0, n.ink.y1) {
+            return;
+        }
+        self.paint_draw(n, cv, font);
+        match n.clip {
+            // The content reaches past the viewport (or the band is already clipped sideways): paint it in the
+            // viewport's own band of rows, with a band-sized mask only when it must be cut sideways.
+            Some(clip) if clip.vertical || clip.sideways || cv.has_mask() => {
+                let masked = clip.sideways || cv.has_mask();
+                let cols = if clip.sideways { clip.cols } else { (i32::MIN, i32::MAX) };
+                let mask = if masked { cv.band_mask(clip.rows.0, clip.rows.1, cols.0, cols.1) } else { None };
+                if masked && mask.is_none() {
+                    return;
+                }
+                if let Some(mut sub) = cv.sub(clip.rows.0, clip.rows.1, mask.as_ref()) {
+                    for c in &n.children {
+                        self.paint_node(c, &mut sub, font);
+                    }
+                }
+            }
+            _ => {
+                for c in &n.children {
+                    self.paint_node(c, cv, font);
+                }
+            }
+        }
+    }
+
+    /// Paint one node's own visuals (its box, or its control drawing) into its layout rect.
+    fn paint_draw(&self, n: &Node, cv: &mut Canvas, font: Option<&FontHandle>) {
+        let d = self.dpr;
+        let (x, y, w, h) = (n.x, n.y, n.w, n.h);
+        let grey = Rgba::rgb(0x5f, 0x63, 0x68);
+        match &n.draw {
+            Draw::None => {}
+            Draw::Box(bx) => paint_box(cv, bx.as_ref(), x, y, w, h, d),
+            Draw::Label(bx, text) => {
+                paint_box(cv, bx.as_ref(), x, y, w, h, d);
+                if let Some(t) = text {
+                    t.draw(cv, font);
+                }
+            }
+            Draw::Icon { name, size, color } => draw_icon(cv, name, x, y, w, h, *size, *color),
+            Draw::IconButton { bg, icon, size, color } => {
+                if let Some(bg) = bg {
+                    let r = w.min(h) / 2.0;
+                    cv.fill_circle(x + w / 2.0, y + h / 2.0, r, *bg);
+                }
+                draw_icon(cv, icon, x, y, w, h, *size, *color);
+            }
+            Draw::Avatar { bg, text } => {
+                let (cx, cy, r) = (x + w / 2.0, y + h / 2.0, w.min(h) / 2.0);
+                cv.fill_circle(cx, cy, r, *bg);
+                text.draw(cv, font);
+            }
+            Draw::Separator(color) => cv.fill_rrect(x, y, x + w, y + h, 0.0, *color),
+            Draw::SearchField(f) => {
+                let r = h / 2.0;
+                cv.fill_rrect(x, y, x + w, y + h, r, Rgba::rgb(0xf1, 0xf3, 0xf4));
+                let isize = 18.0 * d;
+                let gx = x + 12.0 * d;
+                draw_icon(cv, "Search", gx, y, isize, h, isize, grey);
+                let (value, focused) = f.shown();
+                let (txt, col) = match &value {
+                    Some(t) => (t.clone(), Rgba::rgb(0x20, 0x21, 0x24)),
+                    None => (f.placeholder.clone(), Rgba::rgb(0x80, 0x86, 0x8b)),
+                };
+                let px = 13.5 * d;
+                let tx = gx + isize + 8.0 * d;
+                let clear = if value.is_some() && !focused { 18.0 * d + 12.0 * d } else { 12.0 * d };
+                let avail = (x + w - clear - tx).max(0.0);
+                let line = ellipsize(font, &txt, px, avail, false);
+                let cx = (tx + text_width(font, &line, px, false)).min(tx + avail);
+                TextBlock::place(vec![line], font, px, col, "MiddleLeft", false, tx, y, w, h).draw(cv, font);
+                if focused {
+                    caret(cv, cx, y, h, px, d);
+                } else if value.is_some() {
+                    let s = 18.0 * d;
+                    draw_icon(cv, "X", x + w - s - 12.0 * d, y, s, h, s, grey);
+                }
+            }
+            Draw::TextField(f, label) => {
+                let mut top = y;
+                if let Some(label) = label {
+                    label.draw(cv, font);
+                    top = y + 20.0 * d;
+                }
+                let fh = y + h - top;
+                cv.fill_rrect(x, top, x + w, y + h, 8.0 * d, Rgba::WHITE);
+                cv.stroke_rrect(x, top, x + w, y + h, 8.0 * d, 1.0 * d, Rgba::rgb(0xe0, 0xe0, 0xe0));
+                let mut tx = x + 12.0 * d;
+                if let Some(icon) = &f.left_icon {
+                    let s = 18.0 * d;
+                    draw_icon(cv, icon, tx, top, s, fh, s, grey);
+                    tx += s + 8.0 * d;
+                }
+                let (value, focused) = f.shown();
+                let (txt, col) = match &value {
+                    Some(t) => (t.clone(), Rgba::rgb(0x20, 0x21, 0x24)),
+                    None => (f.placeholder.clone(), Rgba::rgb(0x80, 0x86, 0x8b)),
+                };
+                let px = 13.5 * d;
+                let avail = (x + w - 12.0 * d - tx).max(0.0);
+                let line = ellipsize(font, &txt, px, avail, false);
+                let cx = (tx + text_width(font, &line, px, false)).min(tx + avail);
+                TextBlock::place(vec![line], font, px, col, "MiddleLeft", false, tx, top, w, fh).draw(cv, font);
+                if focused {
+                    caret(cv, cx, top, fh, px, d);
+                }
+            }
+            Draw::Switch(on) => {
+                let track = if *on { Rgba::rgb(0x1a, 0x73, 0xe8) } else { Rgba::rgb(0xbd, 0xc1, 0xc6) };
+                cv.fill_rrect(x, y, x + w, y + h, h / 2.0, track);
+                let kr = h / 2.0 - 3.0 * d;
+                let kx = if *on { x + w - kr - 3.0 * d } else { x + kr + 3.0 * d };
+                cv.fill_circle(kx, y + h / 2.0, kr, Rgba::WHITE);
+            }
+            Draw::ProgressBar(frac) => {
+                cv.fill_rrect(x, y, x + w, y + h, h / 2.0, Rgba::rgb(0xe8, 0xea, 0xed));
+                if *frac > 0.0 {
+                    cv.fill_rrect(x, y, x + w * frac, y + h, h / 2.0, Rgba::rgb(0x1a, 0x73, 0xe8));
+                }
+            }
+            Draw::Badge(text) => {
+                cv.fill_rrect(x, y, x + w, y + h, h / 2.0, Rgba::rgb(0xd3, 0xe3, 0xfd));
+                if let Some(t) = text {
+                    t.draw(cv, font);
+                }
+            }
+            Draw::Button { bg, radius, text } => {
+                if bg.is_visible() {
+                    cv.fill_rrect(x, y, x + w, y + h, *radius, *bg);
+                }
+                if let Some(t) = text {
+                    t.draw(cv, font);
+                }
+            }
+            Draw::Host { name, el, hidden } => {
+                // A control supplied by the app (see `crate::host`): it paints itself; its overlay is drawn at the end.
+                if let (Some(control), Some(sub)) = (crate::host::get(name), cv.reborrow()) {
+                    let mut canvas = HostCanvas { cv: sub, font, dpr: d, bottom_inset: self.bottom, hidden_rows: hidden };
+                    control.paint(&mut canvas, &HostElement(el), HostRect { x, y, w, h });
+                }
+            }
+        }
+    }
+}
+
+/// An element's box: its elevation shadow, its background rounded to its corner radius, its image, its border.
+fn paint_box(cv: &mut Canvas, bx: Option<&BoxStyle>, x: f32, y: f32, w: f32, h: f32, d: f32) {
+    let Some(bx) = bx else { return };
+    if let Some(level) = bx.shadow {
+        // An opaque background is filled right after the shadow: the part of the shadow it fully covers (whole
+        // pixels inside its straight edges) is never composited.
+        let hidden = bx.bg.filter(|bg| bg.3 == 0xff).and_then(|_| {
+            let r = bx.radius;
+            sk::IntRect::from_ltrb(
+                x.ceil() as i32 + 1,
+                (y + r).ceil() as i32 + 1,
+                (x + w).floor() as i32 - 1,
+                (y + h - r).floor() as i32 - 1,
+            )
+        });
+        cv.draw_shadow(x, y, w, h, bx.radius, level, d, hidden);
+    }
+    if let Some(bg) = bx.bg {
+        cv.fill_rrect(x, y, x + w, y + h, bx.radius, bg);
+    }
+    // A photo background (`Image="key"`): the decoded image, cover-fit and clipped to the box.
+    if let Some(key) = &bx.image {
+        if let Some(img) = crate::images::image(key) {
+            cv.draw_image_cover(x, y, w, h, bx.radius, &img);
+        }
+    }
+    if let Some((border, bt)) = bx.border {
+        cv.stroke_rrect(x, y, x + w, y + h, bx.radius, bt, border);
+    }
+}
+
+/// Draw the text caret of a focused field: a thin vertical bar at `cx`, centred in the `row_h`-tall row from `top`,
+/// as tall as the text. Shown by the `SearchField` / `TextField` paint while the field holds the keyboard focus.
+fn caret(cv: &mut Canvas, cx: f32, top: f32, row_h: f32, px: f32, d: f32) {
+    let ch = (px * 1.2).min(row_h);
+    let cy = top + (row_h - ch) / 2.0;
+    let wline = (1.5 * d).max(1.0);
+    cv.fill_rrect(cx, cy, cx + wline, cy + ch, 0.0, Rgba::rgb(0x1a, 0x73, 0xe8));
+}
+
+// ── Building the layout ─────────────────────────────────────────────────────────────────────────────────────────
+
+/// Parse `src`, lay it out on a `width`×`height` surface and resolve what every node draws. `None` when the layout
+/// cannot be built.
+pub(crate) fn lay_out(
+    src: &str,
+    width: u32,
+    height: u32,
+    font: Option<&FontHandle>,
+    safe_area: Option<(f32, f32)>,
+) -> Option<Layout> {
+    let Some(root) = Document::cast(parse(src).syntax()).and_then(|d| d.root_element()) else {
+        return Some(Layout::Blank);
+    };
+    let dpr = (width as f32 / DESIGN_WIDTH).max(0.1);
+    let bg = attr_color(&root, "BackColor").unwrap_or(Rgba::WHITE);
+    // The shell may give the real insets (physical px, e.g. iOS safeAreaInsets); otherwise a phone default.
+    let (top, bottom) = safe_area.unwrap_or((SAFE_TOP * dpr, SAFE_BOTTOM * dpr));
+    let safe_h = (height as f32 - top - bottom).max(1.0);
+
+    let mut tree = TaffyTree::new();
+    // Keep fractional positions: everything is drawn anti-aliased, and rounding a text box down by a fraction
+    // of a pixel would make it ellipsize text that fits.
+    tree.disable_rounding();
+    let mut b = Builder { tree, els: HashMap::new(), font, dpr, item_stack: Vec::new(), texts: HashMap::new() };
+    let root_node = b.build_el(&root, Slot::Flow)?;
+    // The root fills the safe area.
+    if let Ok(style) = b.tree.style(root_node) {
+        let mut style = style.clone();
+        style.size = Size { width: length(width as f32), height: length(safe_h) };
+        let _ = b.tree.set_style(root_node, style);
+    }
+    b.compute(root_node, width as f32, safe_h);
+    let mut out = Resolved { frame: (width as f32, height as f32), ..Default::default() };
+    let mut root = b.node(root_node, 0.0, top, &mut out).unwrap_or(Node {
+        x: 0.0,
+        y: top,
+        w: 0.0,
+        h: 0.0,
+        draw: Draw::None,
+        clip: None,
+        children: Vec::new(),
+        ink: Ink::EMPTY,
+    });
+    occlusion(&mut root, false, width as f32, &mut Vec::new());
+    Some(Layout::View(Box::new(View {
+        bg,
+        dpr,
+        bottom,
+        root,
+        hits: out.hits,
+        hosts: out.hosts,
+        field_rows: out.field_rows,
+        images: out.images,
+    })))
+}
+
+/// What resolving the nodes collects along the way.
+#[derive(Default)]
+struct Resolved {
+    frame: (f32, f32),
+    hits: Vec<Hit>,
+    hosts: Vec<String>,
+    field_rows: Option<(f32, f32)>,
+    images: Vec<String>,
+}
+
+/// Builds the taffy tree from the element tree, then resolves it into [`Node`]s.
 struct Builder<'a> {
     tree: TaffyTree<TextSpec>,
     /// The element behind each layout node (synthetic dock boxes have none).
     els: HashMap<NodeId, Element>,
     font: Option<&'a FontHandle>,
     dpr: f32,
-    /// The bottom safe-area inset (physical px), handed to host controls.
-    bottom: f32,
-    /// The host controls painted in this frame (each once), whose overlays are drawn at the end.
-    hosts: RefCell<Vec<String>>,
     /// The repeater item scopes in effect while building a subtree (innermost last); bindings resolve against these,
     /// then the root data context.
     item_stack: Vec<crate::data::Scope>,
-    /// The resolved text of each text node (its `{Bind …}` evaluated at build time, with the item scope then active),
-    /// used at paint time when the item scope is gone.
+    /// The resolved text of each text node (its `{Bind …}` evaluated at build time, with the item scope then active).
     texts: HashMap<NodeId, String>,
 }
 
@@ -598,134 +1033,97 @@ impl Builder<'_> {
         );
     }
 
-    // ── Paint ────────────────────────────────────────────────────────────────────────────────────────────
+    // ── Resolving ────────────────────────────────────────────────────────────────────────────────────────
 
-    /// Paint `node` (whose parent's origin is `ox`,`oy`) and its subtree.
-    fn paint(&self, node: NodeId, ox: f32, oy: f32, pm: &mut sk::Pixmap, clip: Option<&sk::Mask>) {
-        let Ok(l) = self.tree.layout(node) else { return };
+    /// The laid-out node `id` (whose parent's origin is `ox`,`oy`) and its subtree, with what each draws; collects the
+    /// tappable targets (ancestors before descendants), the host controls, the fields' rows and the images.
+    fn node(&self, id: NodeId, ox: f32, oy: f32, out: &mut Resolved) -> Option<Node> {
+        let l = self.tree.layout(id).ok()?;
         let (x, y, w, h) = (ox + l.location.x, oy + l.location.y, l.size.width, l.size.height);
-        let children = self.tree.children(node).unwrap_or_default();
-        let Some(el) = self.els.get(&node) else {
-            for c in children {
-                self.paint(c, x, y, pm, clip);
-            }
-            return;
-        };
-        let name = el.name().unwrap_or_default();
-        let text_override = self.texts.get(&node).map(String::as_str);
-        self.paint_element(el, &name, x, y, w, h, pm, clip, text_override);
-
-        if name == "ScrollArea" {
-            // Clip the scrolled content to the viewport.
-            let mask = sk::Mask::new(pm.width(), pm.height()).and_then(|mut m| {
-                let r = sk::Rect::from_xywh(x, y, w.max(1.0), h.max(1.0))?;
-                m.fill_path(&sk::PathBuilder::from_rect(r), sk::FillRule::Winding, false, sk::Transform::identity());
-                if let Some(parent) = clip {
-                    // Intersect with the enclosing clip.
-                    let data = m.data_mut();
-                    for (a, b) in data.iter_mut().zip(parent.data()) {
-                        *a = ((*a as u16 * *b as u16) / 255) as u8;
-                    }
+        let el = self.els.get(&id);
+        let mut is_scroll = false;
+        let (draw, own_ink) = match el {
+            None => (Draw::None, Ink::EMPTY),
+            Some(el) => {
+                let name = attr(el, "x:Name");
+                let events = event_handlers(el);
+                let field = field_spec(el);
+                if field.is_some() {
+                    let (a, b) = out.field_rows.unwrap_or((f32::MAX, f32::MIN));
+                    out.field_rows = Some((a.min(y), b.max(y + h)));
                 }
-                Some(m)
-            });
-            for c in children {
-                self.paint(c, x, y, pm, mask.as_ref().or(clip));
+                if name.is_some() || !events.is_empty() || field.is_some() {
+                    let text = field.as_ref().map(|_| self.resolve(&attr(el, "Text").unwrap_or_default()));
+                    out.hits.push(Hit { name, events, rect: HostRect { x, y, w, h }, field, text });
+                }
+                let control = el.name().unwrap_or_default();
+                is_scroll = control == "ScrollArea";
+                self.resolve_draw(el, &control, id, x, y, w, h, out)
             }
-        } else {
-            for c in children {
-                self.paint(c, x, y, pm, clip);
-            }
-        }
-    }
-
-    /// Collect the tappable targets of `node`'s subtree (same geometry as [`Self::paint`]): every element with an
-    /// `x:Name` or an event attribute, with its absolute box. Ancestors before descendants.
-    fn collect_hits(&self, node: NodeId, ox: f32, oy: f32, out: &mut Vec<Hit>) {
-        let Ok(l) = self.tree.layout(node) else { return };
-        let (x, y, w, h) = (ox + l.location.x, oy + l.location.y, l.size.width, l.size.height);
-        if let Some(el) = self.els.get(&node) {
-            let name = attr(el, "x:Name");
-            let events = event_handlers(el);
-            let field = field_spec(el);
-            if name.is_some() || !events.is_empty() || field.is_some() {
-                let text = field.as_ref().map(|_| self.resolve(&attr(el, "Text").unwrap_or_default()));
-                out.push(Hit { name, events, rect: HostRect { x, y, w, h }, field, text });
-            }
-        }
-        for c in self.tree.children(node).unwrap_or_default() {
-            self.collect_hits(c, x, y, out);
-        }
-    }
-
-    /// What an input control shows, and whether it holds the keyboard focus: the value typed into it (else its static
-    /// `Text`), masked for a password field; `None` when empty (the placeholder then shows). Shared by every input
-    /// control, so they all edit, mask and show their caret the same way.
-    fn field_text(&self, el: &Element) -> (Option<String>, bool) {
-        let name = attr(el, "x:Name");
-        let focused = name.as_deref().is_some_and(crate::text_input::is_focused);
-        let raw = name
-            .as_deref()
-            .and_then(crate::text_input::value)
-            .or_else(|| attr(el, "Text").map(|t| self.resolve(&t)))
-            .filter(|t| !t.is_empty());
-        let shown = match (raw, field_spec(el)) {
-            (Some(t), Some(spec)) if spec.masked => Some(spec.mask.to_string().repeat(t.chars().count())),
-            (raw, _) => raw,
         };
-        (shown, focused)
+        let children: Vec<Node> = self
+            .tree
+            .children(id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|c| self.node(c, x, y, out))
+            .collect();
+        let content = children.iter().fold(Ink::EMPTY, |a, c| a.union(c.ink));
+        let clip = if is_scroll { scroll_clip(x, y, w, h, content, out.frame) } else { None };
+        // The subtree's ink: its own, and its content's, cut to the viewport's rows when it clips them.
+        let content = match clip {
+            Some(c) if !content.is_empty() => Ink {
+                x0: content.x0,
+                y0: content.y0.max(c.rows.0 as f32),
+                x1: content.x1,
+                y1: content.y1.min(c.rows.1 as f32),
+            },
+            _ => content,
+        };
+        Some(Node { x, y, w, h, draw, clip, children, ink: own_ink.union(content) })
     }
 
-    /// Paint one element's own visuals (its box, or its control drawing) into its layout rect.
+    /// What element `el` (control `name`) draws in its box, and the ink of that drawing. Mirrors the shared control
+    /// vocabulary's look; any change here is a change of the rendered pixels.
     #[allow(clippy::too_many_arguments)]
-    fn paint_element(
-        &self,
-        el: &Element,
-        name: &str,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        pm: &mut sk::Pixmap,
-        clip: Option<&sk::Mask>,
-        text_override: Option<&str>,
-    ) {
+    fn resolve_draw(&self, el: &Element, name: &str, id: NodeId, x: f32, y: f32, w: f32, h: f32, out: &mut Resolved) -> (Draw, Ink) {
         let d = self.dpr;
         let font = self.font;
         let grey = Rgba::rgb(0x5f, 0x63, 0x68);
+        let edge = Ink::of(x, y, w, h, 2.0 * d.max(1.0));
         match name {
             "Label" | "TextBlock" => {
-                self.paint_box(el, x, y, w, h, pm, clip);
+                let bx = self.box_style(el, w, h, out);
                 let p = four(el, "Padding", d);
                 let (ix, iy, iw, ih) = (x + p.0, y + p.1, w - p.0 - p.2, h - p.1 - p.3);
                 let px = role_px(attr(el, "Role").as_deref()) * d;
                 let color = attr_color(el, "ForeColor").unwrap_or(INK);
-                let text = text_override.map(str::to_string).unwrap_or_else(|| label_text(el));
-                if text.is_empty() {
-                    return;
-                }
-                let bold = is_bold(el);
-                let lines = if attr(el, "Overflow").as_deref() == Some("Wrap") {
-                    wrap_lines(font, &text, px, Some(iw), bold)
-                } else {
-                    vec![ellipsize(font, &text, px, iw, bold)]
-                };
-                let align = attr(el, "TextAlign").unwrap_or_default();
-                self.draw_lines(&lines, px, color, &align, bold, ix, iy, iw, ih, pm, clip);
+                let text = self.texts.get(&id).cloned().unwrap_or_else(|| label_text(el));
+                let block = (!text.is_empty()).then(|| {
+                    let bold = is_bold(el);
+                    let lines = if attr(el, "Overflow").as_deref() == Some("Wrap") {
+                        wrap_lines(font, &text, px, Some(iw), bold)
+                    } else {
+                        vec![ellipsize(font, &text, px, iw, bold)]
+                    };
+                    let align = attr(el, "TextAlign").unwrap_or_default();
+                    TextBlock::place(lines, font, px, color, &align, bold, ix, iy, iw, ih)
+                });
+                let ink = box_ink(bx.as_ref(), x, y, w, h, d).union(text_ink(block.as_ref(), x, w)).union(edge);
+                (Draw::Label(bx, block), ink)
             }
             "Icon" => {
                 let size = attr_f32(el, "Size").unwrap_or(20.0) * d;
                 let color = attr_color(el, "ForeColor").unwrap_or(grey);
-                draw_icon(pm, &attr(el, "Name").unwrap_or_default(), x, y, w, h, size, color, clip);
+                let name = attr(el, "Name").unwrap_or_default();
+                (Draw::Icon { name, size, color }, Ink::of(x, y, w, h, size))
             }
             "IconButton" => {
-                if let Some(bg) = attr_color(el, "BackColor") {
-                    let r = w.min(h) / 2.0;
-                    fill_circle(pm, x + w / 2.0, y + h / 2.0, r, bg, clip);
-                }
+                let bg = attr_color(el, "BackColor");
                 let size = attr_f32(el, "IconSize").unwrap_or(20.0) * d;
                 let color = attr_color(el, "IconColor").unwrap_or(grey);
-                draw_icon(pm, &attr(el, "Icon").unwrap_or_default(), x, y, w, h, size, color, clip);
+                let icon = attr(el, "Icon").unwrap_or_default();
+                (Draw::IconButton { bg, icon, size, color }, Ink::of(x, y, w, h, size))
             }
             "Avatar" => {
                 let (cx, cy, r) = (x + w / 2.0, y + h / 2.0, w.min(h) / 2.0);
@@ -735,566 +1133,186 @@ impl Builder<'_> {
                     _ if !display.is_empty() => avatar_color(&display),
                     _ => Rgba::rgb(0x9a, 0xa0, 0xa6),
                 };
-                fill_circle(pm, cx, cy, r, bg, clip);
                 let text = attr(el, "Initials").filter(|s| !s.is_empty()).unwrap_or_else(|| initials(&display));
                 let px = r * 0.8;
                 let tw = text_width(font, &text, px, true);
-                draw_text(pm, font, &text, cx - tw / 2.0, cy + px * 0.36, px, Rgba::WHITE, true, clip);
+                let block = TextBlock { px, color: Rgba::WHITE, bold: true, lines: vec![(text, cx - tw / 2.0, cy + px * 0.36)] };
+                let ink = edge.union(text_ink(Some(&block), x, w));
+                (Draw::Avatar { bg, text: block }, ink)
             }
             "Separator" => {
                 let color = attr_color(el, "BackColor")
                     .or_else(|| attr_color(el, "ForeColor"))
                     .unwrap_or(Rgba::rgb(0xe0, 0xe0, 0xe0));
-                fill_rrect(pm, x, y, x + w, y + h, 0.0, color, clip);
+                (Draw::Separator(color), edge)
             }
-            "SearchField" => {
-                let r = h / 2.0;
-                fill_rrect(pm, x, y, x + w, y + h, r, Rgba::rgb(0xf1, 0xf3, 0xf4), clip);
-                let isize = 18.0 * d;
-                let gx = x + 12.0 * d;
-                draw_icon(pm, "Search", gx, y, isize, h, isize, grey, clip);
-                let (value, focused) = self.field_text(el);
-                let (txt, col) = match &value {
-                    Some(t) => (t.clone(), Rgba::rgb(0x20, 0x21, 0x24)),
-                    None => (attr(el, "Placeholder").unwrap_or_default(), Rgba::rgb(0x80, 0x86, 0x8b)),
+            "SearchField" | "TextField" => {
+                let field = Field {
+                    name: attr(el, "x:Name"),
+                    spec: field_spec(el),
+                    text: attr(el, "Text").map(|t| self.resolve(&t)),
+                    placeholder: attr(el, "Placeholder").unwrap_or_default(),
+                    left_icon: attr(el, "LeftIcon").filter(|i| !i.is_empty()),
                 };
-                let px = 13.5 * d;
-                let tx = gx + isize + 8.0 * d;
-                let clear = if value.is_some() && !focused { 18.0 * d + 12.0 * d } else { 12.0 * d };
-                let avail = (x + w - clear - tx).max(0.0);
-                let line = ellipsize(font, &txt, px, avail, false);
-                let cx = (tx + text_width(font, &line, px, false)).min(tx + avail);
-                self.draw_lines(&[line], px, col, "MiddleLeft", false, tx, y, w, h, pm, clip);
-                if focused {
-                    caret(pm, cx, y, h, px, d, clip);
-                } else if value.is_some() {
-                    let s = 18.0 * d;
-                    draw_icon(pm, "X", x + w - s - 12.0 * d, y, s, h, s, grey, clip);
+                // The typed text is ellipsized to the field, the caret and icons stay inside it.
+                let ink = Ink::of(x, y, w, h, 13.5 * d);
+                if name == "SearchField" {
+                    (Draw::SearchField(field), ink)
+                } else {
+                    let label = attr(el, "Label").filter(|l| !l.is_empty()).map(|lbl| {
+                        TextBlock::place(vec![lbl], font, 12.0 * d, grey, "TopLeft", false, x, y, w, 20.0 * d)
+                    });
+                    let ink = ink.union(text_ink(label.as_ref(), x, w));
+                    (Draw::TextField(field, label), ink)
                 }
             }
-            "TextField" => {
-                let mut top = y;
-                if let Some(lbl) = attr(el, "Label").filter(|l| !l.is_empty()) {
-                    let px = 12.0 * d;
-                    self.draw_lines(&[lbl], px, grey, "TopLeft", false, x, y, w, 20.0 * d, pm, clip);
-                    top = y + 20.0 * d;
-                }
-                let fh = y + h - top;
-                fill_rrect(pm, x, top, x + w, y + h, 8.0 * d, Rgba::WHITE, clip);
-                stroke_rrect(pm, x, top, x + w, y + h, 8.0 * d, 1.0 * d, Rgba::rgb(0xe0, 0xe0, 0xe0), clip);
-                let mut tx = x + 12.0 * d;
-                if let Some(icon) = attr(el, "LeftIcon").filter(|i| !i.is_empty()) {
-                    let s = 18.0 * d;
-                    draw_icon(pm, &icon, tx, top, s, fh, s, grey, clip);
-                    tx += s + 8.0 * d;
-                }
-                let (value, focused) = self.field_text(el);
-                let (txt, col) = match &value {
-                    Some(t) => (t.clone(), Rgba::rgb(0x20, 0x21, 0x24)),
-                    None => (attr(el, "Placeholder").unwrap_or_default(), Rgba::rgb(0x80, 0x86, 0x8b)),
-                };
-                let px = 13.5 * d;
-                let avail = (x + w - 12.0 * d - tx).max(0.0);
-                let line = ellipsize(font, &txt, px, avail, false);
-                let cx = (tx + text_width(font, &line, px, false)).min(tx + avail);
-                self.draw_lines(&[line], px, col, "MiddleLeft", false, tx, top, w, fh, pm, clip);
-                if focused {
-                    caret(pm, cx, top, fh, px, d, clip);
-                }
-            }
-            "Switch" => {
-                let on = attr(el, "On").as_deref() == Some("true");
-                let track = if on { Rgba::rgb(0x1a, 0x73, 0xe8) } else { Rgba::rgb(0xbd, 0xc1, 0xc6) };
-                fill_rrect(pm, x, y, x + w, y + h, h / 2.0, track, clip);
-                let kr = h / 2.0 - 3.0 * d;
-                let kx = if on { x + w - kr - 3.0 * d } else { x + kr + 3.0 * d };
-                fill_circle(pm, kx, y + h / 2.0, kr, Rgba::WHITE, clip);
-            }
+            "Switch" => (Draw::Switch(attr(el, "On").as_deref() == Some("true")), edge),
             "ProgressBar" => {
-                fill_rrect(pm, x, y, x + w, y + h, h / 2.0, Rgba::rgb(0xe8, 0xea, 0xed), clip);
                 let max = attr_f32(el, "Maximum").unwrap_or(100.0).max(1.0);
                 let frac = (attr_f32(el, "Value").unwrap_or(0.0) / max).clamp(0.0, 1.0);
-                if frac > 0.0 {
-                    fill_rrect(pm, x, y, x + w * frac, y + h, h / 2.0, Rgba::rgb(0x1a, 0x73, 0xe8), clip);
-                }
+                (Draw::ProgressBar(frac), edge)
             }
             "Badge" => {
-                fill_rrect(pm, x, y, x + w, y + h, h / 2.0, Rgba::rgb(0xd3, 0xe3, 0xfd), clip);
-                if let Some(text) = attr(el, "Text") {
-                    let px = 11.0 * d;
-                    self.draw_lines(&[text], px, Rgba::rgb(0x1a, 0x73, 0xe8), "MiddleCenter", true, x, y, w, h, pm, clip);
-                }
+                let block = attr(el, "Text").map(|text| {
+                    TextBlock::place(vec![text], font, 11.0 * d, Rgba::rgb(0x1a, 0x73, 0xe8), "MiddleCenter", true, x, y, w, h)
+                });
+                let ink = edge.union(text_ink(block.as_ref(), x, w));
+                (Draw::Badge(block), ink)
             }
             "Button" => {
                 let (bg, fg) = variant_colors(attr(el, "Variant").as_deref());
-                let r = attr_f32(el, "CornerRadius").map(|v| v * d).unwrap_or(8.0 * d);
-                if bg.is_visible() {
-                    fill_rrect(pm, x, y, x + w, y + h, r, bg, clip);
-                }
-                if let Some(text) = attr(el, "Text") {
+                let radius = attr_f32(el, "CornerRadius").map(|v| v * d).unwrap_or(8.0 * d);
+                let block = attr(el, "Text").map(|text| {
                     let px = button_font_px(attr(el, "Size").as_deref()) * d;
-                    self.draw_lines(&[text], px, fg, "MiddleCenter", true, x, y, w, h, pm, clip);
-                }
+                    TextBlock::place(vec![text], font, px, fg, "MiddleCenter", true, x, y, w, h)
+                });
+                let ink = edge.union(text_ink(block.as_ref(), x, w));
+                (Draw::Button { bg, radius, text: block }, ink)
             }
-            _ => match crate::host::get(name) {
-                // A control supplied by the app (see `crate::host`): it paints itself, and its overlay is drawn at
-                // the end of the frame.
-                Some(control) => {
-                    let mut canvas = HostCanvas { pm, clip, font, dpr: d, bottom_inset: self.bottom };
-                    control.paint(&mut canvas, &HostElement(el), HostRect { x, y, w, h });
-                    let mut hosts = self.hosts.borrow_mut();
-                    if !hosts.iter().any(|n| n == name) {
-                        hosts.push(name.to_string());
-                    }
+            _ if crate::host::get(name).is_some() => {
+                // An app's control may paint the whole surface (a full-bleed map): never culled.
+                if !out.hosts.iter().any(|n| n == name) {
+                    out.hosts.push(name.to_string());
                 }
-                // A container: its box (shadow, background, border); children are painted by the caller.
-                None => self.paint_box(el, x, y, w, h, pm, clip),
-            },
+                let all = Ink { x0: f32::MIN, y0: f32::MIN, x1: f32::MAX, y1: f32::MAX };
+                (Draw::Host { name: name.to_string(), el: el.clone(), hidden: Vec::new() }, all)
+            }
+            _ => {
+                let bx = self.box_style(el, w, h, out);
+                let ink = box_ink(bx.as_ref(), x, y, w, h, d);
+                (Draw::Box(bx), ink)
+            }
         }
     }
 
-    /// An element's box: its elevation shadow, its `BackColor` (or `Surface`) rounded to `CornerRadius`, its border.
-    #[allow(clippy::too_many_arguments)]
-    fn paint_box(&self, el: &Element, x: f32, y: f32, w: f32, h: f32, pm: &mut sk::Pixmap, clip: Option<&sk::Mask>) {
+    /// A box's look (see [`BoxStyle`]); `None` for an empty box.
+    fn box_style(&self, el: &Element, w: f32, h: f32, out: &mut Resolved) -> Option<BoxStyle> {
         if w <= 0.0 || h <= 0.0 {
-            return;
+            return None;
         }
         let d = self.dpr;
-        let radius = (attr_f32(el, "CornerRadius").unwrap_or(0.0) * d).min(w / 2.0).min(h / 2.0);
-        let bg = attr_color(el, "BackColor").or_else(|| surface_color(attr(el, "Surface").as_deref()));
-        if let Some(level) = elevation_level(attr(el, "Elevation").as_deref()) {
-            draw_shadow(pm, x, y, w, h, radius, level, d, clip);
-        }
-        if let Some(bg) = bg {
-            fill_rrect(pm, x, y, x + w, y + h, radius, bg, clip);
-        }
-        // A photo background (`Image="key"`): the decoded image, cover-fit and clipped to the box.
-        if let Some(key) = attr(el, "Image") {
-            if let Some(img) = crate::images::image(&key) {
-                draw_image_cover(pm, x, y, w, h, radius, &img, clip);
+        let image = attr(el, "Image");
+        if let Some(key) = &image {
+            if !out.images.contains(key) {
+                out.images.push(key.clone());
             }
         }
-        if let Some(border) = attr_color(el, "BorderBrush") {
-            let bt = attr_f32(el, "BorderThickness").unwrap_or(1.0) * d;
-            stroke_rrect(pm, x, y, x + w, y + h, radius, bt, border, clip);
-        }
-    }
-
-    /// Draw text lines inside a box, aligned by a 9-position `TextAlign` (TopLeft … BottomRight; default TopLeft).
-    #[allow(clippy::too_many_arguments)]
-    fn draw_lines(
-        &self,
-        lines: &[String],
-        px: f32,
-        color: Rgba,
-        align: &str,
-        bold: bool,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        pm: &mut sk::Pixmap,
-        clip: Option<&sk::Mask>,
-    ) {
-        let font = self.font;
-        let lh = px * LINE;
-        let (asc, desc) = vmetrics(font, px);
-        let total = lines.len() as f32 * lh;
-        let top = if align.starts_with("Middle") {
-            y + (h - total) / 2.0
-        } else if align.starts_with("Bottom") {
-            y + h - total
-        } else {
-            y
-        };
-        for (i, line) in lines.iter().enumerate() {
-            let lw = text_width(font, line, px, bold);
-            let lx = if align.ends_with("Center") {
-                x + (w - lw) / 2.0
-            } else if align.ends_with("Right") {
-                x + w - lw
-            } else {
-                x
-            };
-            let baseline = top + i as f32 * lh + (lh - (asc + desc)) / 2.0 + asc;
-            draw_text(pm, font, line, lx, baseline, px, color, bold, clip);
-        }
+        Some(BoxStyle {
+            radius: (attr_f32(el, "CornerRadius").unwrap_or(0.0) * d).min(w / 2.0).min(h / 2.0),
+            bg: attr_color(el, "BackColor").or_else(|| surface_color(attr(el, "Surface").as_deref())),
+            shadow: elevation_level(attr(el, "Elevation").as_deref()),
+            image,
+            border: attr_color(el, "BorderBrush").map(|c| (c, attr_f32(el, "BorderThickness").unwrap_or(1.0) * d)),
+        })
     }
 }
 
-// ── Drawing primitives ──────────────────────────────────────────────────────────────────────────────────
+/// Tell each host control which frame rows the opaque boxes painted after it cover entirely, so it does not draw
+/// what will not show (a map under its sheets). Walks the tree in reverse paint order, gathering the rows of every
+/// full-width opaque box met (outside scroll viewports, which may cut them).
+fn occlusion(n: &mut Node, clipped: bool, frame_w: f32, later: &mut Vec<(i32, i32)>) {
+    let inner = clipped || n.clip.is_some();
+    for c in n.children.iter_mut().rev() {
+        occlusion(c, inner, frame_w, later);
+    }
+    match &mut n.draw {
+        Draw::Host { hidden, .. } => hidden.clone_from(later),
+        Draw::Box(Some(bx)) | Draw::Label(Some(bx), _) if !clipped => {
+            if let Some(rows) = opaque_rows(bx, n.x, n.y, n.w, n.h, frame_w) {
+                later.push(rows);
+            }
+        }
+        _ => {}
+    }
+}
 
-/// A rounded-rectangle path (`r` clamped to half the smaller side; a plain rectangle when ~0).
-fn rrect_path(x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> Option<sk::Path> {
-    let (w, h) = (x1 - x0, y1 - y0);
-    if w <= 0.0 || h <= 0.0 {
+/// The rows a box's opaque background covers entirely across the whole frame width: those of its straight sides
+/// (between its corners), when it spans the frame from edge to edge. Every pixel of them is wholly inside the box, so
+/// its fill sets it to the background colour whatever was drawn there before.
+fn opaque_rows(bx: &BoxStyle, x: f32, y: f32, w: f32, h: f32, frame_w: f32) -> Option<(i32, i32)> {
+    let bg = bx.bg?;
+    if bg.3 != 0xff || x.ceil() > 0.0 || (x + w).floor() < frame_w {
         return None;
     }
-    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
-    if r < 0.01 {
-        return Some(sk::PathBuilder::from_rect(sk::Rect::from_ltrb(x0, y0, x1, y1)?));
-    }
-    let k = 0.552_284_8 * r;
-    let mut pb = sk::PathBuilder::new();
-    pb.move_to(x0 + r, y0);
-    pb.line_to(x1 - r, y0);
-    pb.cubic_to(x1 - r + k, y0, x1, y0 + r - k, x1, y0 + r);
-    pb.line_to(x1, y1 - r);
-    pb.cubic_to(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1);
-    pb.line_to(x0 + r, y1);
-    pb.cubic_to(x0 + r - k, y1, x0, y1 - r + k, x0, y1 - r);
-    pb.line_to(x0, y0 + r);
-    pb.cubic_to(x0, y0 + r - k, x0 + r - k, y0, x0 + r, y0);
-    pb.close();
-    pb.finish()
+    let (a, b) = ((y + bx.radius).ceil() as i32, (y + h - bx.radius).floor() as i32);
+    (a < b).then_some((a, b))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn fill_rrect(pm: &mut sk::Pixmap, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, c: Rgba, clip: Option<&sk::Mask>) {
-    if let Some(path) = rrect_path(x0, y0, x1, y1, r) {
-        pm.fill_path(&path, &c.paint(), sk::FillRule::Winding, sk::Transform::identity(), clip);
+/// The ink of a box: its rectangle (plus anti-aliasing and border), widened by its shadow.
+fn box_ink(bx: Option<&BoxStyle>, x: f32, y: f32, w: f32, h: f32, d: f32) -> Ink {
+    let Some(bx) = bx else { return Ink::EMPTY };
+    // A box with nothing to draw (a plain layout container) has no ink of its own.
+    if bx.bg.is_none_or(|c| !c.is_visible()) && bx.shadow.is_none() && bx.image.is_none() && bx.border.is_none() {
+        return Ink::EMPTY;
     }
+    let border = bx.border.map_or(0.0, |b| b.1);
+    let mut ink = Ink::of(x, y, w, h, 2.0 + border);
+    if let Some(level) = bx.shadow {
+        // As `Canvas::draw_shadow` places its raster: `pad` around the box, `off` down, rounded to whole pixels.
+        let sigma = (level * 0.6 * d).max(1.0);
+        let pad = (sigma * 2.6).ceil() + 2.0;
+        let off = level * 0.3 * d;
+        ink = ink.union(Ink { x0: x - pad, y0: y - pad + off, x1: x + w + pad, y1: y + h + pad + off });
+    }
+    ink
 }
 
-/// Draw the text caret of a focused field: a thin vertical bar at `cx`, centred in the `row_h`-tall row from `top`,
-/// as tall as the text. Shown by the `SearchField` / `TextField` paint while the field holds the keyboard focus.
-fn caret(pm: &mut sk::Pixmap, cx: f32, top: f32, row_h: f32, px: f32, d: f32, clip: Option<&sk::Mask>) {
-    let ch = (px * 1.2).min(row_h);
-    let cy = top + (row_h - ch) / 2.0;
-    let wline = (1.5 * d).max(1.0);
-    fill_rrect(pm, cx, cy, cx + wline, cy + ch, 0.0, Rgba::rgb(0x1a, 0x73, 0xe8), clip);
+/// The ink of text lines (glyphs reach about an em above the baseline, half below; sideways, the box).
+fn text_ink(t: Option<&TextBlock>, x: f32, w: f32) -> Ink {
+    let Some(t) = t else { return Ink::EMPTY };
+    let Some((y0, y1)) = t.ink() else { return Ink::EMPTY };
+    let x0 = t.lines.iter().map(|l| l.1).fold(x, f32::min) - t.px;
+    let x1 = t.lines.iter().map(|l| l.1 + l.0.chars().count() as f32 * t.px).fold(x + w, f32::max) + t.px;
+    Ink { x0, y0, x1, y1 }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn stroke_rrect(
-    pm: &mut sk::Pixmap,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    r: f32,
-    width: f32,
-    c: Rgba,
-    clip: Option<&sk::Mask>,
-) {
-    // Inset by half the stroke so the border sits inside the box (crisp, not clipped by neighbours).
-    let hw = width / 2.0;
-    if let Some(path) = rrect_path(x0 + hw, y0 + hw, x1 - hw, y1 - hw, (r - hw).max(0.0)) {
-        let stroke = sk::Stroke { width, ..Default::default() };
-        pm.stroke_path(&path, &c.paint(), &stroke, sk::Transform::identity(), clip);
+/// The clip of a scroll viewport at `x,y,w,h` whose content has ink `content`, on a `frame`-sized surface: the pixel
+/// rows / columns a non-anti-aliased mask of the viewport covers (centre inside, as tiny-skia fills it), and whether the
+/// content actually needs cutting.
+fn scroll_clip(x: f32, y: f32, w: f32, h: f32, content: Ink, frame: (f32, f32)) -> Option<Clip> {
+    let r = sk::Rect::from_xywh(x, y, w.max(1.0), h.max(1.0))?;
+    let round = |v: f32| (v + 0.5).floor() as i32;
+    let rows = (round(r.top()), round(r.bottom()));
+    let cols = (round(r.left()), round(r.right()));
+    if content.is_empty() {
+        return Some(Clip { rows, cols, vertical: false, sideways: false });
     }
+    let vertical = content.y0 < rows.0 as f32 || content.y1 > rows.1 as f32;
+    // Past the frame's own sides nothing shows anyway: only a cut inside the frame needs a mask.
+    let left = cols.0 > 0 && content.x0 < cols.0 as f32;
+    let right = (cols.1 as f32) < frame.0 && content.x1 > cols.1 as f32;
+    Some(Clip { rows, cols, vertical, sideways: left || right })
 }
 
-pub(crate) fn fill_circle(pm: &mut sk::Pixmap, cx: f32, cy: f32, r: f32, c: Rgba, clip: Option<&sk::Mask>) {
-    if let Some(path) = sk::PathBuilder::from_circle(cx, cy, r.max(0.1)) {
-        pm.fill_path(&path, &c.paint(), sk::FillRule::Winding, sk::Transform::identity(), clip);
-    }
-}
-
-/// Draw `img` translated to `(sx, sy)` and uniformly scaled by `scale` (bilinear) - used by host controls (e.g. a map).
-pub(crate) fn draw_image_xform(pm: &mut sk::Pixmap, img: &sk::Pixmap, sx: f32, sy: f32, scale: f32, clip: Option<&sk::Mask>) {
-    if scale <= 0.0 {
-        return;
-    }
-    let paint = sk::PixmapPaint { quality: sk::FilterQuality::Bilinear, ..Default::default() };
-    let tf = sk::Transform::from_row(scale, 0.0, 0.0, scale, sx, sy);
-    pm.draw_pixmap(0, 0, img.as_ref(), &paint, tf, clip);
-}
-
-/// Stroke a polyline (round caps/joins) - used by host controls (e.g. a route line).
-pub(crate) fn stroke_polyline(pm: &mut sk::Pixmap, pts: &[(f32, f32)], width: f32, c: Rgba, clip: Option<&sk::Mask>) {
-    if pts.len() < 2 {
-        return;
-    }
-    let mut pb = sk::PathBuilder::new();
-    pb.move_to(pts[0].0, pts[0].1);
-    for &(px, py) in &pts[1..] {
-        pb.line_to(px, py);
-    }
-    if let Some(path) = pb.finish() {
-        let stroke = sk::Stroke { width, line_cap: sk::LineCap::Round, line_join: sk::LineJoin::Round, ..Default::default() };
-        pm.stroke_path(&path, &c.paint(), &stroke, sk::Transform::identity(), clip);
-    }
-}
-
-/// Draw an image to cover the box `[x,y,w,h]` (scaled to fill, centre-cropped), clipped to its rounded corners.
-#[allow(clippy::too_many_arguments)]
-fn draw_image_cover(pm: &mut sk::Pixmap, x: f32, y: f32, w: f32, h: f32, radius: f32, img: &sk::Pixmap, clip: Option<&sk::Mask>) {
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    let (iw, ih) = (img.width() as f32, img.height() as f32);
-    if iw <= 0.0 || ih <= 0.0 {
-        return;
-    }
-    let scale = (w / iw).max(h / ih);
-    let (ox, oy) = (x + (w - iw * scale) / 2.0, y + (h - ih * scale) / 2.0);
-    let shader = sk::Pattern::new(
-        img.as_ref(),
-        sk::SpreadMode::Pad,
-        sk::FilterQuality::Bilinear,
-        1.0,
-        sk::Transform::from_translate(ox, oy).pre_scale(scale, scale),
-    );
-    let paint = sk::Paint { shader, anti_alias: true, ..Default::default() };
-    if let Some(path) = rrect_path(x, y, x + w, y + h, radius) {
-        pm.fill_path(&path, &paint, sk::FillRule::Winding, sk::Transform::identity(), clip);
-    }
-}
-
-/// A soft drop shadow: the box's silhouette rendered into a scratch pixmap, Gaussian-blurred (three box-blur
-/// passes) and composited, slightly offset down, at an opacity that grows with the elevation.
-#[allow(clippy::too_many_arguments)]
-fn draw_shadow(pm: &mut sk::Pixmap, x: f32, y: f32, w: f32, h: f32, radius: f32, level: f32, dpr: f32, clip: Option<&sk::Mask>) {
-    let sigma = (level * 0.6 * dpr).max(1.0);
-    let off = level * 0.3 * dpr;
-    let pad = (sigma * 2.6).ceil();
-    let sw = (w + 2.0 * pad).ceil() as usize;
-    let sh = (h + 2.0 * pad).ceil() as usize;
-    if sw == 0 || sh == 0 || sw > 8192 || sh > 8192 {
-        return;
-    }
-    let Some(mut sp) = sk::Pixmap::new(sw as u32, sh as u32) else { return };
-    if let Some(path) = rrect_path(pad, pad, pad + w, pad + h, radius) {
-        sp.fill_path(&path, &Rgba(0, 0, 0, 0xff).paint(), sk::FillRule::Winding, sk::Transform::identity(), None);
-    }
-    let mut a: Vec<u8> = sp.data().as_chunks::<4>().0.iter().map(|p| p[3]).collect();
-    let r = ((sigma - 0.5).round() as usize).max(1);
-    for _ in 0..3 {
-        box_blur_h(&mut a, sw, sh, r);
-        box_blur_v(&mut a, sw, sh, r);
-    }
-    for (px, av) in sp.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(a) {
-        px[0] = 0;
-        px[1] = 0;
-        px[2] = 0;
-        px[3] = av;
-    }
-    let opacity = (0.12 + level * 0.009).min(0.26);
-    let paint = sk::PixmapPaint { opacity, ..Default::default() };
-    pm.draw_pixmap(
-        (x - pad).round() as i32,
-        (y - pad + off).round() as i32,
-        sp.as_ref(),
-        &paint,
-        sk::Transform::identity(),
-        clip,
-    );
-}
-
-/// One horizontal box-blur pass of radius `r` over an alpha plane (`w`×`h`), outside treated as transparent.
-fn box_blur_h(a: &mut [u8], w: usize, h: usize, r: usize) {
-    let div = (2 * r + 1) as u32;
-    let mut row = vec![0u8; w];
-    for y in 0..h {
-        row.copy_from_slice(&a[y * w..(y + 1) * w]);
-        let mut sum: u32 = row[..=r.min(w - 1)].iter().map(|v| *v as u32).sum();
-        for x in 0..w {
-            a[y * w + x] = (sum / div) as u8;
-            if x + r + 1 < w {
-                sum += row[x + r + 1] as u32;
-            }
-            if x >= r {
-                sum -= row[x - r] as u32;
-            }
-        }
-    }
-}
-
-/// One vertical box-blur pass (see [`box_blur_h`]).
-fn box_blur_v(a: &mut [u8], w: usize, h: usize, r: usize) {
-    let div = (2 * r + 1) as u32;
-    let mut col = vec![0u8; h];
-    for x in 0..w {
-        for y in 0..h {
-            col[y] = a[y * w + x];
-        }
-        let mut sum: u32 = col[..=r.min(h - 1)].iter().map(|v| *v as u32).sum();
-        for y in 0..h {
-            a[y * w + x] = (sum / div) as u8;
-            if y + r + 1 < h {
-                sum += col[y + r + 1] as u32;
-            }
-            if y >= r {
-                sum -= col[y - r] as u32;
-            }
-        }
-    }
-}
-
-/// Stroke a Lucide icon's outline(s) centred in the box, scaled to `size` (physical px), in `color`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_icon(pm: &mut sk::Pixmap, name: &str, x: f32, y: f32, w: f32, h: f32, size: f32, color: Rgba, clip: Option<&sk::Mask>) {
-    let Some(paths) = icon_paths(name) else { return };
-    let scale = size / 24.0;
-    let tf = sk::Transform::from_row(scale, 0.0, 0.0, scale, x + (w - size) / 2.0, y + (h - size) / 2.0);
-    // Lucide: a 2-unit stroke on the 24 grid, round caps and joins (scaled with the transform).
-    let stroke = sk::Stroke { width: 2.0, line_cap: sk::LineCap::Round, line_join: sk::LineJoin::Round, ..Default::default() };
-    let paint = color.paint();
-    for d in paths {
-        if let Some(path) = BezPath::from_svg(d).ok().and_then(|b| kurbo_to_skia(&b)) {
-            pm.stroke_path(&path, &paint, &stroke, tf, clip);
-        }
-    }
-}
-
-fn kurbo_to_skia(b: &BezPath) -> Option<sk::Path> {
-    let mut pb = sk::PathBuilder::new();
-    for el in b.elements() {
-        match *el {
-            PathEl::MoveTo(p) => pb.move_to(p.x as f32, p.y as f32),
-            PathEl::LineTo(p) => pb.line_to(p.x as f32, p.y as f32),
-            PathEl::QuadTo(a, p) => pb.quad_to(a.x as f32, a.y as f32, p.x as f32, p.y as f32),
-            PathEl::CurveTo(a, c, p) => {
-                pb.cubic_to(a.x as f32, a.y as f32, c.x as f32, c.y as f32, p.x as f32, p.y as f32)
-            }
-            PathEl::ClosePath => pb.close(),
-        }
-    }
-    pb.finish()
-}
-
-// ── Text ────────────────────────────────────────────────────────────────────────────────────────────────
+// ── Vocabulary → pixels ─────────────────────────────────────────────────────────────────────────────────────────
 
 /// The ink colour for text with no `ForeColor`.
 const INK: Rgba = Rgba::rgb(0x1a, 0x1a, 0x1a);
-
-/// Collects a glyph's outline into a tiny-skia path, at a pen position (font units are y-up, the pixmap y-down).
-struct SkiaPen<'a> {
-    pb: &'a mut sk::PathBuilder,
-    dx: f32,
-    dy: f32,
-}
-
-impl OutlinePen for SkiaPen<'_> {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.pb.move_to(self.dx + x, self.dy - y);
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.pb.line_to(self.dx + x, self.dy - y);
-    }
-    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-        self.pb.quad_to(self.dx + cx0, self.dy - cy0, self.dx + x, self.dy - y);
-    }
-    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-        self.pb.cubic_to(self.dx + cx0, self.dy - cy0, self.dx + cx1, self.dy - cy1, self.dx + x, self.dy - y);
-    }
-    fn close(&mut self) {
-        self.pb.close();
-    }
-}
-
-/// Draw one line of text with its left edge at `x` and its baseline at `baseline`. Characters the font lacks
-/// (e.g. emoji) are skipped rather than drawn as a `.notdef` box.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_text(
-    pm: &mut sk::Pixmap,
-    font: Option<&FontHandle>,
-    text: &str,
-    x: f32,
-    baseline: f32,
-    px: f32,
-    color: Rgba,
-    bold: bool,
-    clip: Option<&sk::Mask>,
-) {
-    let Some(font) = font else { return };
-    let Ok(fr) = FontRef::from_index(font.data(bold), 0) else { return };
-    let size = FontSize::new(px);
-    let loc = LocationRef::default();
-    let charmap = fr.charmap();
-    let metrics = fr.glyph_metrics(size, loc);
-    let outlines = fr.outline_glyphs();
-    let mut pb = sk::PathBuilder::new();
-    let mut pen_x = x;
-    for c in text.chars() {
-        let Some(gid) = charmap.map(c).filter(|g| g.to_u32() != 0) else {
-            pen_x += px * 0.3;
-            continue;
-        };
-        if let Some(glyph) = outlines.get(gid) {
-            let mut pen = SkiaPen { pb: &mut pb, dx: pen_x, dy: baseline };
-            let _ = glyph.draw(DrawSettings::unhinted(size, loc), &mut pen);
-        }
-        pen_x += metrics.advance_width(gid).unwrap_or(px * 0.5);
-    }
-    if let Some(path) = pb.finish() {
-        let paint = color.paint();
-        pm.fill_path(&path, &paint, sk::FillRule::Winding, sk::Transform::identity(), clip);
-        // Faux bold: with no real bold face, stroke the glyph outlines to thicken them.
-        if bold && !font.has_bold() {
-            let stroke = sk::Stroke { width: (px * 0.045).max(0.6), ..Default::default() };
-            pm.stroke_path(&path, &paint, &stroke, sk::Transform::identity(), clip);
-        }
-    }
-}
-
-/// The advance width of `text` at `px` (physical), in the regular or bold face.
-pub(crate) fn text_width(font: Option<&FontHandle>, text: &str, px: f32, bold: bool) -> f32 {
-    let fallback = || text.chars().count() as f32 * px * 0.5;
-    let Some(font) = font else { return fallback() };
-    let Ok(fr) = FontRef::from_index(font.data(bold), 0) else { return fallback() };
-    let charmap = fr.charmap();
-    let metrics = fr.glyph_metrics(FontSize::new(px), LocationRef::default());
-    text.chars()
-        .map(|c| match charmap.map(c).filter(|g| g.to_u32() != 0) {
-            Some(gid) => metrics.advance_width(gid).unwrap_or(px * 0.5),
-            None => px * 0.3,
-        })
-        .sum()
-}
-
-/// Ascent and descent (both positive) at `px` (regular face; the bold face shares the line box).
-fn vmetrics(font: Option<&FontHandle>, px: f32) -> (f32, f32) {
-    font.and_then(|f| FontRef::from_index(f.data(false), 0).ok())
-        .map(|fr| {
-            let m = fr.metrics(FontSize::new(px), LocationRef::default());
-            (m.ascent, -m.descent)
-        })
-        .unwrap_or((px * 0.8, px * 0.2))
-}
-
-/// Greedy word wrap to `limit` (physical px); `None` keeps the explicit line breaks only.
-fn wrap_lines(font: Option<&FontHandle>, text: &str, px: f32, limit: Option<f32>, bold: bool) -> Vec<String> {
-    let Some(limit) = limit else { return text.split('\n').map(str::to_string).collect() };
-    let mut out = Vec::new();
-    for para in text.split('\n') {
-        let mut cur = String::new();
-        for word in para.split(' ').filter(|w| !w.is_empty()) {
-            let candidate = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
-            if cur.is_empty() || text_width(font, &candidate, px, bold) <= limit + 0.5 {
-                cur = candidate;
-            } else {
-                out.push(std::mem::take(&mut cur));
-                cur = word.to_string();
-            }
-        }
-        out.push(cur);
-    }
-    out
-}
-
-/// `text` shortened with a trailing ellipsis so it fits in `max_w` (unchanged when it already fits).
-fn ellipsize(font: Option<&FontHandle>, text: &str, px: f32, max_w: f32, bold: bool) -> String {
-    if text_width(font, text, px, bold) <= max_w + 1.0 {
-        return text.to_string();
-    }
-    let mut chars: Vec<char> = text.chars().collect();
-    while chars.pop().is_some() {
-        let candidate = format!("{}…", chars.iter().collect::<String>().trim_end());
-        if text_width(font, &candidate, px, bold) <= max_w + 0.5 {
-            return candidate;
-        }
-    }
-    "…".to_string()
-}
 
 /// Whether a control's `FontWeight` reads as bold (SemiBold and up; Medium stays regular to avoid over-bolding).
 fn is_bold(el: &Element) -> bool {
     matches!(attr(el, "FontWeight").as_deref(), Some("SemiBold" | "Bold" | "ExtraBold" | "Black"))
 }
-
-// ── Vocabulary → pixels ─────────────────────────────────────────────────────────────────────────────────
 
 /// Logical font size (px) of a `Label` role - the Kubuno typography scale (theme values, like the web).
 fn role_px(role: Option<&str>) -> f32 {
@@ -1429,7 +1447,7 @@ fn avatar_color(name: &str) -> Rgba {
     PALETTE[(hash as usize) % PALETTE.len()]
 }
 
-// ── Attribute helpers ───────────────────────────────────────────────────────────────────────────────────
+// ── Attribute helpers ───────────────────────────────────────────────────────────────────────────────────────────
 
 pub(crate) fn attr(el: &Element, name: &str) -> Option<String> {
     el.attribute(name).and_then(|a| a.value())
@@ -1499,6 +1517,7 @@ mod tests {
 
     #[test]
     fn input_controls_declare_their_field_kind_from_the_shared_attributes() {
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let src = r#"<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x" Layout="Absolute">
             <TextField x:Name="login" X="0" Y="0" Width="200" Height="40" TabIndex="1" Text="zoe"/>
             <TextField x:Name="password" InputType="Password" MaxLength="64" X="0" Y="50" Width="200" Height="40"/>
@@ -1587,8 +1606,6 @@ mod tests {
             els: HashMap::new(),
             font: None,
             dpr: 1.0,
-            bottom: 0.0,
-            hosts: RefCell::new(Vec::new()),
             item_stack: Vec::new(),
             texts: HashMap::new(),
         };
@@ -1606,6 +1623,25 @@ mod tests {
         assert_eq!(widths.len(), 4);
         for w in &widths {
             assert!((w - (390.0 - 6.0) / 4.0).abs() < 0.5, "tile width {w}");
+        }
+    }
+
+    /// The scroll clip's rows and columns are exactly the pixels a non-anti-aliased mask of the viewport covers.
+    #[test]
+    fn the_scroll_clip_matches_a_mask_of_the_viewport() {
+        let (w, h) = (64u32, 64u32);
+        for &(x, y, cw, ch) in &[(3.2f32, 5.5f32, 40.3f32, 20.49f32), (0.5, 0.49, 63.5, 10.51), (10.0, 10.0, 0.4, 0.6), (7.75, 12.25, 30.5, 31.5)] {
+            let mut m = sk::Mask::new(w, h).expect("mask");
+            let r = sk::Rect::from_xywh(x, y, cw.max(1.0), ch.max(1.0)).expect("rect");
+            m.fill_path(&sk::PathBuilder::from_rect(r), sk::FillRule::Winding, false, sk::Transform::identity());
+            let clip = scroll_clip(x, y, cw, ch, Ink::EMPTY, (w as f32, h as f32)).expect("clip");
+            for py in 0..h as i32 {
+                for px in 0..w as i32 {
+                    let inside = py >= clip.rows.0 && py < clip.rows.1 && px >= clip.cols.0 && px < clip.cols.1;
+                    let covered = m.data()[(py as u32 * w + px as u32) as usize] == 255;
+                    assert_eq!(inside, covered, "pixel {px},{py} of {x},{y},{cw},{ch}");
+                }
+            }
         }
     }
 
@@ -1645,5 +1681,19 @@ mod tests {
         assert_eq!((overlay.red(), overlay.blue()), (0x00, 0xff), "overlay drawn last, on top");
         assert_eq!((bar.red(), bar.green(), bar.blue()), (0xff, 0xff, 0xff), "docked bar over the layer");
         assert_eq!((map.red(), map.green(), map.blue()), (0xff, 0x00, 0x00), "layer fills the rest");
+    }
+}
+
+/// Helpers for the canvas tests.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+
+    pub(crate) fn box_style(bg: Rgba, radius: f32) -> BoxStyle {
+        BoxStyle { radius, bg: Some(bg), shadow: None, image: None, border: None }
+    }
+
+    pub(crate) fn opaque_rows(bx: &BoxStyle, x: f32, y: f32, w: f32, h: f32, frame_w: f32) -> Option<(i32, i32)> {
+        super::opaque_rows(bx, x, y, w, h, frame_w)
     }
 }

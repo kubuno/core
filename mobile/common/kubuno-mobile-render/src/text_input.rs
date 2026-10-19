@@ -261,6 +261,7 @@ mod tests {
 
     #[test]
     fn typing_edits_the_focused_field_and_raises_text_changed() {
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         set_view_fields(vec![field("query", "SearchField", &[("TextChanged", "typed"), ("Search", "run")], None)]);
         assert!(handle_key(Key::Text("x".into())).is_empty(), "no focus: keys are ignored");
@@ -283,6 +284,7 @@ mod tests {
 
     #[test]
     fn enter_walks_the_form_in_tab_order_then_raises_key_down_on_the_last_field() {
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         set_view_fields(vec![
             field("password", "TextField", &[("KeyDown", "sign_in")], Some(2)),
@@ -303,6 +305,7 @@ mod tests {
 
     #[test]
     fn max_length_caps_the_value_and_a_vanished_field_loses_the_focus() {
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         let mut code = field("code", "TextField", &[], None);
         code.spec.max_len = Some(6);

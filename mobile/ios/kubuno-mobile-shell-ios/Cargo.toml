@@ -1,9 +1,9 @@
-# The Kubuno iOS shell: a pure-Rust app (winit + wgpu over Metal) that drives the same portable renderer
+# The Kubuno iOS shell: a pure-Rust app (winit + Core Animation) that drives the same portable renderer
 # (kubuno-mobile-render) and the same .kbview views as the Android shell. Built and run on a Mac (Xcode SDK,
 # iOS Simulator); packaged into a .app bundle and installed with `xcrun simctl`.
 [package]
 name        = "kubuno-mobile-shell-ios"
-description = "The Kubuno iOS shell: a pure-Rust app (winit + wgpu/Metal) driving the portable kubuno-mobile-render renderer, packaged as a .app for the iOS Simulator."
+description = "The Kubuno iOS shell: a pure-Rust app (winit) driving the portable kubuno-mobile-render renderer, which paints into one CPU frame shown through the window's Core Animation layer (strips re-uploaded only where the frame changed); packaged as a .app for the iOS Simulator and iPhone."
 version.workspace    = true
 edition.workspace    = true
 license.workspace    = true
@@ -31,12 +31,11 @@ kubuno-mobile-render  = { workspace = true }
 # The shell installs the Keychain secret store for the account layer before the app starts.
 kubuno-mobile-account = { workspace = true }
 winit                 = { workspace = true }
-wgpu                 = { workspace = true }
 raw-window-handle    = { workspace = true }
-pollster             = { workspace = true }
 log                  = { workspace = true }
 
-# Read UIKit's safeAreaInsets from the window's UIView (the same objc2 winit 0.30 uses).
+# Read UIKit's safeAreaInsets from the window's UIView and drive its Core Animation layer (the same objc2 winit
+# 0.30 uses).
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.5"
 # The Keychain (generic passwords) behind the secret store.

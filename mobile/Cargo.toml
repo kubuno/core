@@ -2,15 +2,16 @@
 # desktop's (../desktop), the server's (../server) and the shared server crates' (../common).
 #
 # This is the Rust-in-Visual-Studio mobile client, mirroring desktop/ (study: vskubuno/docs/
-# MOBILE-RUST-FEASIBILITY.md, Path B): the app is rendered by a portable Rust engine (vello + wgpu),
-# no Java/Kotlin UI, no Tauri/webview.
+# MOBILE-RUST-FEASIBILITY.md, Path B): the app is rendered by a portable Rust engine (taffy layout + tiny-skia on
+# the CPU, painting straight into the window's buffer), no Java/Kotlin UI, no Tauri/webview.
 #
 #   common/   what every mobile OS shares, complete and portable: the renderer (the `.kbcontrol`/`.kbview`
-#             shape+text vocabulary painted with vello over wgpu), independent of any window system.
-#   android/  only what Android does differently: the NativeActivity shell (android-activity, no Java), the
-#             wgpu surface built from the NDK NativeWindow, font loading, the APK (cargo-apk). Built on a
-#             machine with the Android SDK/NDK (CI / the .142 verification box).
-#   ios/      what iOS does differently (phase 2: UIKit+Metal shell; build/signature require a Mac).
+#             vocabulary laid out and painted on the CPU), independent of any window system; its benchmark.
+#   android/  only what Android does differently: the NativeActivity shell (android-activity, no Java) painting
+#             into the NDK NativeWindow's buffers, font loading, the APK (cargo-apk). Built on a machine with the
+#             Android SDK/NDK (CI / the .142 verification box).
+#   ios/      what iOS does differently: the winit shell showing the frame through the view's Core Animation
+#             layer (build/signature require a Mac).
 #
 # The existing Kotlin/Gradle libraries (android/core-*, settings.gradle.kts) still live here during the
 # migration; Gradle ignores this manifest and Cargo ignores Gradle's.
@@ -20,6 +21,7 @@ members  = [
     "common/kubuno-mobile-render",
     "common/kubuno-mobile-account",
     "common/kubuno-mobile-signin",
+    "common/kubuno-mobile-bench",
     "android/kubuno-mobile-shell-android",
     "ios/kubuno-mobile-shell-ios",
 ]
@@ -46,16 +48,14 @@ kubuno-desktop-api-client = { path = "../desktop/common/kubuno-desktop-api-clien
 # the mobile Rust client: one view language, parsed by one grammar, rendered by native renderers.
 kubuno-desktop-views-syntax = { path = "../desktop/common/kubuno-desktop-views-syntax" }
 
-# The portable renderer stack (same versions across every crate so the wgpu types match): taffy lays the view
-# out (CSS flexbox, like the web design surface), tiny-skia rasterises it on the CPU, wgpu only presents it.
-wgpu              = "0.20"
+# The portable renderer stack (same versions across every crate so the types match): taffy lays the view out
+# (CSS flexbox, like the web design surface), tiny-skia rasterises it on the CPU into the shell's frame buffer.
 skrifa            = "0.22"
 taffy             = "0.6"
 tiny-skia         = { version = "0.11", default-features = false, features = ["std", "simd"] }
 kurbo             = "0.11"
 jpeg-decoder      = "0.3"
 raw-window-handle = "0.6"
-pollster          = "0.3"
 log               = "0.4"
 
 # Android shell.
@@ -63,7 +63,8 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 ndk              = "0.9"
 android_logger   = "0.14"
 
-# iOS shell (winit drives the UIKit UIWindow + the Metal layer that wgpu renders into; built/run on a Mac).
+# iOS shell (winit drives the UIKit UIWindow; the frame is shown through its view's Core Animation layer; built/run
+# on a Mac).
 winit            = "0.30"
 
 # The view is rasterised on the CPU: keep it fast even in debug builds (cargo-apk builds the dev profile).
