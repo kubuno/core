@@ -135,8 +135,11 @@ number at release time, and CI publishes that section as the GitHub Release note
   Animation layer, re-uploading only the strips that changed. Scrolling lists are clipped to their rows instead of
   through a screen-sized mask, drop shadows reuse their buffers and blur several times faster, the photos a screen
   shows are decoded in parallel (and their cache is capped), and long texts are wrapped and shortened in linear
-  time. On the reference screens: 25 to 50 % faster per screen change, 4 to 10 times faster per typed key, and
-  13 MB less memory on Android.
+  time. Measured on the reference screens (Android emulator, Linux, macOS and the iOS Simulator): a screen change
+  is about 1.3x to 3x faster (roughly twice as fast on average), a typed key 3x to 5x faster, and a still screen
+  now draws nothing at all. The renderer allocates about a tenth as much per frame (its per-frame heap churn drops
+  from about 18 MB to under 2 MB), its own native heap is a few MB smaller, and dropping the GPU stack frees about
+  5 MB of mapped libraries.
 - **The desktop control gallery is a sample application of the core.** The gallery that shows every general control of
   the desktop design system (`kubuno-desktop-ui` and its WinForms replicas) in every variant and state, light and
   dark, was an example hidden inside the `kubuno-desktop-ui` crate. It is now its own project,
