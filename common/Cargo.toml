@@ -11,6 +11,7 @@ members  = [
     "kubuno-mcp",
     "kubuno-modauth",
     "kubuno-paths",
+    "kubuno-render-core",
     "kubuno-seccomp",
     "kubuno-storage",
     "kubuno-vectors",

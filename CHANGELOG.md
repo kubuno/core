@@ -10,6 +10,15 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **A shared CPU-raster engine, `kubuno-render-core`.** The pieces the desktop renderer
+  (`kubuno-desktop-raster`) and the mobile renderer (`kubuno-mobile-render`) have in common are now one
+  crate under `common/`, with no framework and - deliberately - no graphics or font library, so it links
+  into both workspaces even though they pin different `tiny-skia` / `skrifa` versions: a byte-capped LRU, the
+  deterministic `Fx` hash, a version-neutral glyph coverage cache (the caller rasterises the outline with its
+  own font stack and this crate keys, caches and evicts the 8-bit mask), and a deterministic band-parallel
+  scheduler (one process-wide pool, the work handed to every core, each band a disjoint slice of the one frame
+  buffer, boundaries independent of the thread count). The desktop raster re-exports the moved pieces, so its
+  public API is unchanged.
 - **A reproducible benchmark of the mobile renderer.** `kubuno-mobile-bench` renders real `.kbview` screens
   offscreen at a device resolution, through the same path the Android and iOS shells use, and reports the frame
   time (median and p95) for a screen change, a repaint and a typed key, the allocations per frame, the heap peak
