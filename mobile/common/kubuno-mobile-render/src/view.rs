@@ -121,7 +121,7 @@ pub fn render_view(
     // Keep fractional positions: everything is drawn anti-aliased, and rounding a text box down by a fraction
     // of a pixel would make it ellipsize text that fits.
     tree.disable_rounding();
-    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new(), item_roots: HashMap::new() };
+    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new(), item_roots: HashMap::new(), view_hash: view_hash(src), scroll_ordinal: 0, scrolls: HashMap::new() };
     let root_node = b.build_el(&root, Slot::Flow)?;
     // The root fills the safe area.
     if let Ok(style) = b.tree.style(root_node) {
@@ -203,20 +203,33 @@ fn event_handlers(el: &Element) -> Vec<(String, String)> {
 /// (physical px) and its handlers, in paint order (ancestors before descendants) - so [`hit_test`] can take the last
 /// (topmost) match. Same layout as [`render_view`]; an unparseable or zero-size view has none.
 pub fn view_hits(src: &str, width: u32, height: u32, font: Option<&FontHandle>, safe_area: Option<(f32, f32)>) -> Vec<Hit> {
+    view_targets(src, width, height, font, safe_area).0
+}
+
+/// The tappable targets of a view ([`view_hits`]) together with its scrollable `ScrollArea`s ([`ScrollTarget`]), in
+/// one layout pass. The hit boxes already reflect each `ScrollArea`'s current scroll offset, so a tap on a scrolled
+/// row resolves to the right element and `item`; the scroll targets let the shell route a drag to the right area.
+pub fn view_targets(
+    src: &str,
+    width: u32,
+    height: u32,
+    font: Option<&FontHandle>,
+    safe_area: Option<(f32, f32)>,
+) -> (Vec<Hit>, Vec<ScrollTarget>) {
     if width == 0 || height == 0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let Some(root) = Document::cast(parse(src).syntax()).and_then(|d| d.root_element()) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let dpr = (width as f32 / DESIGN_WIDTH).max(0.1);
     let (top, bottom) = safe_area.unwrap_or((SAFE_TOP * dpr, SAFE_BOTTOM * dpr));
     let safe_h = (height as f32 - top - bottom).max(1.0);
     let mut tree = TaffyTree::new();
     tree.disable_rounding();
-    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new(), item_roots: HashMap::new() };
+    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new(), item_roots: HashMap::new(), view_hash: view_hash(src), scroll_ordinal: 0, scrolls: HashMap::new() };
     let Some(root_node) = b.build_el(&root, Slot::Flow) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     if let Ok(style) = b.tree.style(root_node) {
         let mut style = style.clone();
@@ -224,15 +237,38 @@ pub fn view_hits(src: &str, width: u32, height: u32, font: Option<&FontHandle>, 
         let _ = b.tree.set_style(root_node, style);
     }
     b.compute(root_node, width as f32, safe_h);
-    let mut out = Vec::new();
-    b.collect_hits(root_node, 0.0, top, None, &mut out);
-    out
+    let mut hits = Vec::new();
+    let mut scrolls = Vec::new();
+    b.collect_hits(root_node, 0.0, top, None, None, &mut hits, &mut scrolls);
+    (hits, scrolls)
 }
 
 /// The topmost tappable target containing `(x, y)` (physical px), or `None`. Iterates the paint-ordered list in
 /// reverse so a child wins over the ancestor it sits in.
 pub fn hit_test(hits: &[Hit], x: f32, y: f32) -> Option<&Hit> {
     hits.iter().rev().find(|h| h.rect.contains(x, y))
+}
+
+/// A scrollable `ScrollArea` of a view: its stable id (so its offset survives a re-render) and its laid-out box
+/// (physical px). The shell hit-tests a drag's start point against these to learn which area a one-finger drag
+/// scrolls (see [`crate::scroll`]); a drag over none of them pans the host controls (a map) as before.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollTarget {
+    /// The area's stable scroll id, passed to [`crate::scroll::scroll_by`].
+    pub id: u64,
+    /// Its laid-out box (the viewport), physical px.
+    pub rect: HostRect,
+}
+
+/// A stable per-screen namespace for `ScrollArea` ids (FNV-1a of the view source), so two screens' areas never share
+/// an offset even when they sit at the same position.
+fn view_hash(src: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in src.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// Builds the taffy tree from the element tree, then paints it.
@@ -255,6 +291,12 @@ struct Builder<'a> {
     /// For each node that is a top-level child of a `Repeater` template expansion, the item index it was built for.
     /// The index flows down to its descendants during hit collection, so a tap on any part of a row knows its row.
     item_roots: HashMap<NodeId, usize>,
+    /// The per-screen namespace for this view's `ScrollArea` ids (FNV of the source).
+    view_hash: u64,
+    /// How many `ScrollArea`s have been built so far: each gets a position-stable id within the screen.
+    scroll_ordinal: u32,
+    /// The stable scroll id of each `ScrollArea` layout node, so paint and hit collection apply its offset.
+    scrolls: HashMap<NodeId, u64>,
 }
 
 /// If `raw` is a binding (`{Bind path}` or `{Binding Path=path}` / `{Binding path}`), its path; else `None`.
@@ -504,6 +546,14 @@ impl Builder<'_> {
                     el.children().filter_map(|c| self.build_el(&c, Slot::ScrollChild)).collect();
                 let node = self.tree.new_with_children(style, &kids).ok()?;
                 self.els.insert(node, el.clone());
+                // Give this ScrollArea a position-stable id within the screen (an `x:Name` overrides the ordinal, so a
+                // named area keeps its offset even if other areas appear around it) so its offset survives re-renders.
+                let id = match attr(el, "x:Name") {
+                    Some(name) => self.view_hash ^ view_hash(&name),
+                    None => self.view_hash ^ (self.scroll_ordinal as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                };
+                self.scroll_ordinal += 1;
+                self.scrolls.insert(node, id);
                 Some(node)
             }
             // A Panel / UserControl / Card / unknown box.
@@ -624,7 +674,8 @@ impl Builder<'_> {
         self.paint_element(el, &name, x, y, w, h, pm, clip, text_override);
 
         if name == "ScrollArea" {
-            // Clip the scrolled content to the viewport.
+            // Shift the content up by the current scroll offset, clipped to the viewport.
+            let offset = self.scroll_offset(node, h);
             let mask = sk::Mask::new(pm.width(), pm.height()).and_then(|mut m| {
                 let r = sk::Rect::from_xywh(x, y, w.max(1.0), h.max(1.0))?;
                 m.fill_path(&sk::PathBuilder::from_rect(r), sk::FillRule::Winding, false, sk::Transform::identity());
@@ -638,7 +689,7 @@ impl Builder<'_> {
                 Some(m)
             });
             for c in children {
-                self.paint(c, x, y, pm, mask.as_ref().or(clip));
+                self.paint(c, x, y - offset, pm, mask.as_ref().or(clip));
             }
         } else {
             for c in children {
@@ -647,9 +698,45 @@ impl Builder<'_> {
         }
     }
 
+    /// The total laid-out height of a `ScrollArea`'s content (physical px): the bottom edge of its lowest child plus
+    /// its own bottom padding. The children keep their natural size (they do not shrink to the viewport), so this is
+    /// the full scroll height; their positions are relative to this node, so the extent is in its own space.
+    fn content_height(&self, node: NodeId) -> f32 {
+        let mut bottom = 0.0_f32;
+        for c in self.tree.children(node).unwrap_or_default() {
+            if let Ok(l) = self.tree.layout(c) {
+                bottom = bottom.max(l.location.y + l.size.height);
+            }
+        }
+        let pad_bottom = self.els.get(&node).map(|el| four(el, "Padding", self.dpr).3).unwrap_or(0.0);
+        bottom + pad_bottom
+    }
+
+    /// The clamped vertical scroll offset of the `ScrollArea` `node`, given its viewport height `viewport`. Records
+    /// the content and viewport with [`crate::scroll`] (so the stored offset is re-clamped) and returns it; 0 for a
+    /// node that is not a scroll area.
+    fn scroll_offset(&self, node: NodeId, viewport: f32) -> f32 {
+        match self.scrolls.get(&node) {
+            Some(&id) => crate::scroll::clamp_and_get(id, viewport, self.content_height(node)),
+            None => 0.0,
+        }
+    }
+
     /// Collect the tappable targets of `node`'s subtree (same geometry as [`Self::paint`]): every element with an
-    /// `x:Name` or an event attribute, with its absolute box. Ancestors before descendants.
-    fn collect_hits(&self, node: NodeId, ox: f32, oy: f32, item: Option<usize>, out: &mut Vec<Hit>) {
+    /// `x:Name` or an event attribute, with its absolute box. Ancestors before descendants. A `ScrollArea` shifts its
+    /// descendants up by its scroll offset (so a tap resolves to the row actually on screen) and records itself as a
+    /// [`ScrollTarget`] (so the shell can route a drag to it).
+    #[allow(clippy::too_many_arguments)]
+    fn collect_hits(
+        &self,
+        node: NodeId,
+        ox: f32,
+        oy: f32,
+        item: Option<usize>,
+        clip: Option<HostRect>,
+        out: &mut Vec<Hit>,
+        scrolls: &mut Vec<ScrollTarget>,
+    ) {
         let Ok(l) = self.tree.layout(node) else { return };
         let (x, y, w, h) = (ox + l.location.x, oy + l.location.y, l.size.width, l.size.height);
         // A repeater item root switches the current item index; its descendants keep it.
@@ -659,12 +746,30 @@ impl Builder<'_> {
             let events = event_handlers(el);
             let field = field_spec(el);
             if name.is_some() || !events.is_empty() || field.is_some() {
-                let text = field.as_ref().map(|_| self.resolve(&attr(el, "Text").unwrap_or_default()));
-                out.push(Hit { name, events, rect: HostRect { x, y, w, h }, field, text, item });
+                // Clip the hit box to the enclosing scroll viewport (as paint clips the pixels): a row scrolled out of
+                // sight catches no taps.
+                let rect = HostRect { x, y, w, h };
+                if let Some(rect) = clip.map_or(Some(rect), |c| rect.intersect(c)) {
+                    let text = field.as_ref().map(|_| self.resolve(&attr(el, "Text").unwrap_or_default()));
+                    out.push(Hit { name, events, rect, field, text, item });
+                }
             }
         }
+        // A scroll area records its (clipped) viewport, narrows the clip for its descendants, and offsets them so
+        // their hit boxes match what is on screen.
+        let (child_oy, child_clip) = match self.scrolls.get(&node) {
+            Some(&id) => {
+                let view = HostRect { x, y, w, h };
+                let view = clip.map_or(Some(view), |c| view.intersect(c));
+                if let Some(view) = view {
+                    scrolls.push(ScrollTarget { id, rect: view });
+                }
+                (y - crate::scroll::clamp_and_get(id, h, self.content_height(node)), view.or(clip))
+            }
+            None => (y, clip),
+        };
         for c in self.tree.children(node).unwrap_or_default() {
-            self.collect_hits(c, x, y, item, out);
+            self.collect_hits(c, x, child_oy, item, child_clip, out, scrolls);
         }
     }
 
@@ -1561,6 +1666,39 @@ mod tests {
     }
 
     #[test]
+    fn scroll_area_offsets_its_content_and_its_hit_mapping() {
+        use crate::{scroll, set_data, Scope};
+        // 30 rows of 40 px inside a 300 px viewport: 1200 px of content, so it can scroll.
+        let rows: Vec<Scope> = (0..30).map(|i| Scope::new().set("n", format!("row {i}"))).collect();
+        set_data(Scope::new().list("rows", rows));
+        let src = r#"<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x" Layout="Absolute">
+            <ScrollArea X="0" Y="0" Width="390" Height="300">
+              <Repeater Items="rows">
+                <Stack x:Name="row" OnClick="pick" Height="40"><Label Text="{Bind n}"/></Stack>
+              </Repeater>
+            </ScrollArea>
+          </Panel>"#;
+        // 390 px wide = 1 physical px per design px; no safe area.
+        let (_, scrolls) = view_targets(src, 390, 300, None, Some((0.0, 0.0)));
+        assert_eq!(scrolls.len(), 1, "one scroll area");
+        let id = scrolls[0].id;
+        assert!(scroll::is_scrollable(id), "1200 px of content in a 300 px box scrolls");
+        // The row shown at a given y, resolved against the current offset (re-lays the view out each time).
+        let item_at = |y: f32| {
+            hit_test(&view_targets(src, 390, 300, None, Some((0.0, 0.0))).0, 10.0, y).and_then(|h| h.item)
+        };
+        assert_eq!(item_at(20.0), Some(0), "at the top, row 0 is under y=20");
+        assert_eq!(item_at(290.0), Some(7), "row 7 (280..320) is the last partly visible one");
+        // Drag the finger up 200 px: the content scrolls up by 200, so row 5 (200..240) is now under y=20.
+        assert!(scroll::scroll_by(id, -200.0));
+        assert_eq!(item_at(20.0), Some(5), "after scrolling, the tap maps to the scrolled-in row");
+        // Dragging far past the bottom clamps; the last row (29) becomes reachable and nothing is lost below it.
+        scroll::scroll_by(id, -100_000.0);
+        assert_eq!(item_at(290.0), Some(29), "clamped at the bottom, the last row sits at the viewport bottom");
+        assert!(render_view(src, 390, 300, None, Some((0.0, 0.0))).is_some());
+    }
+
+    #[test]
     fn renders_the_sample_and_an_empty_view_without_panicking() {
         assert!(render_view(crate::SAMPLE_KBVIEW, 1080, 2340, None, None).is_some());
         assert!(render_view("", 100, 100, None, None).is_some());
@@ -1605,6 +1743,9 @@ mod tests {
             item_stack: Vec::new(),
             texts: HashMap::new(),
             item_roots: HashMap::new(),
+            view_hash: 0,
+            scroll_ordinal: 0,
+            scrolls: HashMap::new(),
         };
         let node = b.build_el(&root, Slot::Flow).expect("node");
         let mut style = b.tree.style(node).expect("style").clone();

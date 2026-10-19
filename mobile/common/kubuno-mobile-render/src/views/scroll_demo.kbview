@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The renderer's scrolling sample, in the SHARED Kubuno view vocabulary. A fixed header stays put while a long
+  Repeater-driven list inside a ScrollArea is dragged by the finger - the foundational mobile scroll feature that
+  every list screen (drive's file list, maps' Directions sheet) relies on. The rows bind to data the sample app
+  seeds (`rows`); each row carries its OnClick so a tap after scrolling logs the correct item index.
+-->
+<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x" BackColor="#f8fafd">
+  <Stack Dock="Top" BackColor="#1a73e8" Padding="20, 64, 20, 18" Gap="4">
+    <Label Text="Défilement" Role="Title" FontWeight="SemiBold" ForeColor="#ffffff"/>
+    <Label Text="30 éléments - glisse pour faire défiler" Role="Caption" ForeColor="#d3e3fd"/>
+  </Stack>
+  <ScrollArea x:Name="list" Padding="16, 16, 16, 24">
+    <Repeater Items="rows" Gap="12">
+      <Stack x:Name="row" OnClick="pick_row" BackColor="#ffffff" CornerRadius="16" Elevation="Sm"
+             Direction="LeftToRight" CrossAlign="Center" Gap="14" Padding="16, 14, 16, 14">
+        <Panel BackColor="#e8f0fe" CornerRadius="12" Width="44" Height="44"/>
+        <Stack Stack.Fill="true" Gap="3">
+          <Label Text="{Bind title}" Role="Body" FontWeight="SemiBold" ForeColor="#202124"/>
+          <Label Text="{Bind detail}" Role="Caption" ForeColor="#5f6368"/>
+        </Stack>
+        <Icon Name="ChevronRight" Size="20" ForeColor="#9aa0a6"/>
+      </Stack>
+    </Repeater>
+  </ScrollArea>
+</Panel>

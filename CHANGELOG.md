@@ -10,6 +10,12 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **Mobile renderer: lists scroll by dragging.** A `ScrollArea` used to only clip its content; now a one-finger drag
+  over it scrolls it, so any list taller than the screen (a folder of files, a long sheet of directions) can be
+  reached by swiping instead of the app having to paginate or let its content overflow. The content follows the
+  finger and stops at the top and bottom, a tap on a row that scrolled into view still opens that exact row, and a
+  drag over the map still pans the map (and a pinch still zooms it). The standalone demo shows a 30-row sample to try
+  it. This is a foundational core feature every module mobile app relies on.
 - **Mobile renderer: a tap on a data-bound list row knows which record it hit.** A `Repeater`-expanded element now
   carries its item index through to the tap event, so a mobile app can open exactly the row the finger touched (a
   search result, a saved place, a route alternative) instead of guessing from coordinates. This is what lets the

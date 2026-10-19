@@ -18,11 +18,16 @@ mod data;
 mod host;
 mod icons;
 mod images;
+mod scroll;
 mod tasks;
 mod text_input;
 mod view;
 pub use data::{set_data, Scope, Value};
 pub use tasks::{post_ui, run_ui_tasks, set_waker};
+/// Gesture scrolling: the shell turns a one-finger drag over a `ScrollArea` into [`scroll_by`] on the id it got from
+/// [`Painter::resolve_drag`]. The engine clamps the offset and re-rasterises; a drag over no scroll area pans the
+/// host controls (a map) as before.
+pub use scroll::scroll_by;
 /// Text input of the general input controls: the shells translate keys into [`InputKey`] and pass them to
 /// [`input_key`]; apps read and set field values ([`input_value`], [`input_set_value`]) and may move the focus.
 pub use text_input::{
@@ -31,7 +36,7 @@ pub use text_input::{
 };
 pub use host::{register_host_control, HostCanvas, HostControl, HostElement, HostRect};
 pub use images::{decode_jpeg, register_image};
-pub use view::{hit_test, render_view, view_hits, Hit, Rgba};
+pub use view::{hit_test, render_view, view_hits, view_targets, Hit, Rgba, ScrollTarget};
 
 /// The rasteriser the renderer paints with, re-exported so an app's host controls use the very same version.
 pub use tiny_skia;
@@ -197,6 +202,8 @@ pub struct Painter {
     key: Option<(usize, usize, u32, u32, u64, u64)>,
     /// The tappable targets of the view currently in the target, for [`Self::resolve_tap`] (same geometry as drawn).
     hits: Vec<Hit>,
+    /// The scrollable areas of the view currently in the target, for [`Self::resolve_drag`] (same geometry as drawn).
+    scrolls: Vec<ScrollTarget>,
 }
 
 impl Painter {
@@ -261,7 +268,17 @@ impl Painter {
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
-        Ok(Self { pipeline, layout, sampler, tex_format, target: None, safe_area: None, key: None, hits: Vec::new() })
+        Ok(Self {
+            pipeline,
+            layout,
+            sampler,
+            tex_format,
+            target: None,
+            safe_area: None,
+            key: None,
+            hits: Vec::new(),
+            scrolls: Vec::new(),
+        })
     }
 
     /// Resolve a touch at `(x, y)` (physical px) against the view currently on screen, updating the keyboard focus and
@@ -280,6 +297,18 @@ impl Painter {
         text_input::blur();
         let handler = hit.events.iter().find(|(e, _)| e == "Click").map(|(_, h)| h.clone()).unwrap_or_default();
         Tap::Event(TapEvent { name: hit.name.clone(), handler, x, y, text: None, key: None, item: hit.item })
+    }
+
+    /// Resolve where a one-finger drag starting at `(x, y)` (physical px) should go: the id of the innermost
+    /// scrollable `ScrollArea` under the finger (so the shell scrolls THAT area with [`scroll_by`]), or `None` when
+    /// nothing scrollable is under the finger (so the shell pans the host controls - a map - as before). The scrolls
+    /// are in paint order, so the last match is the innermost.
+    pub fn resolve_drag(&self, x: f32, y: f32) -> Option<u64> {
+        self.scrolls
+            .iter()
+            .rev()
+            .find(|s| s.rect.contains(x, y) && scroll::is_scrollable(s.id))
+            .map(|s| s.id)
     }
 
     /// Set the safe-area insets (top: status bar / notch / Dynamic Island, bottom: home indicator / gesture bar)
@@ -306,14 +335,18 @@ impl Painter {
         // The data context contributes to the key, so a changed binding / repeater list re-rasterises.
         let state_version = crate::host::version()
             .wrapping_add(crate::data::version().wrapping_mul(1_000_003))
-            .wrapping_add(crate::text_input::version().wrapping_mul(1_000_033));
+            .wrapping_add(crate::text_input::version().wrapping_mul(1_000_033))
+            .wrapping_add(crate::scroll::version().wrapping_mul(1_000_037));
         let key = (src.as_ptr() as usize, src.len(), width, height, insets, state_version);
         if self.key != Some(key) || self.target.is_none() {
             let pixmap =
                 render_view(src, width, height, font, self.safe_area).ok_or("cannot allocate the view pixmap")?;
-            // Capture the tappable targets of this frame (same layout), for resolve_tap between frames, and tell the
-            // text input which editable fields this view has (for Enter's next-field and the fields' events).
-            self.hits = view_hits(src, width, height, font, self.safe_area);
+            // Capture the tappable targets and scrollable areas of this frame (same layout), for resolve_tap /
+            // resolve_drag between frames, and tell the text input which editable fields this view has (for Enter's
+            // next-field and the fields' events).
+            let (hits, scrolls) = view_targets(src, width, height, font, self.safe_area);
+            self.hits = hits;
+            self.scrolls = scrolls;
             register_input_fields(&self.hits);
             let stale = self.target.as_ref().is_none_or(|t| t.width != width || t.height != height);
             if stale {
@@ -386,10 +419,36 @@ impl Painter {
 /// exercises the shared control vocabulary; no module's app lives here (each ships its own in `<module>/mobile`).
 pub const SAMPLE_KBVIEW: &str = include_str!("views/home.kbview");
 
-/// The renderer's own sample as an [`App`]: what the shells' standalone demo build runs, to try the engine and a
-/// shell without any module.
-pub const SAMPLE_APP: App =
-    App { id: "sample", label: "Kubuno", views: &[SAMPLE_KBVIEW], setup: no_setup, on_event: None, view_index: None };
+/// A second sample screen: a long list inside a `ScrollArea`, authored in the same shared vocabulary. The standalone
+/// demo shows it so the gesture scrolling can be tried without any module - a fixed header stays put while the finger
+/// drags the Repeater-driven list, and tapping a row logs its index to prove the hit-testing follows the offset.
+pub const SCROLL_DEMO_KBVIEW: &str = include_str!("views/scroll_demo.kbview");
 
-/// An app with no host control or image to register.
-fn no_setup() {}
+/// The renderer's own sample as an [`App`]: what the shells' standalone demo build runs, to try the engine and a
+/// shell without any module. It shows the scrolling sample (the list long enough to drag), seeding its rows.
+pub const SAMPLE_APP: App = App {
+    id: "sample",
+    label: "Kubuno",
+    views: &[SCROLL_DEMO_KBVIEW],
+    setup: seed_scroll_demo,
+    on_event: Some(log_tapped_row),
+    view_index: None,
+};
+
+/// Seed the scrolling sample with 30 rows, so the standalone demo has a list tall enough to scroll.
+fn seed_scroll_demo() {
+    let rows = (1..=30)
+        .map(|i| {
+            Scope::new()
+                .set("title", format!("Élément {i}"))
+                .set("detail", format!("Ligne numéro {i} de la liste"))
+        })
+        .collect();
+    set_data(Scope::new().list("rows", rows));
+}
+
+/// The sample's only event: log which row was tapped. A tap after scrolling then shows that the hit-testing used the
+/// scroll offset (the correct `item` is reported).
+fn log_tapped_row(ev: &TapEvent) {
+    log::info!("KUBUNO: sample tap -> {:?} item={:?}", ev.name, ev.item);
+}

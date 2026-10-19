@@ -17,15 +17,16 @@ use std::sync::Arc;
 use android_activity::input::{Keycode, MetaState};
 use android_activity::{AndroidApp, MainEvent, PollEvent};
 use kubuno_mobile_render::{
-    gesture_pan, gesture_zoom, input_focused, input_key, App, FontHandle, InputKey, Painter, Tap,
+    gesture_pan, gesture_zoom, input_focused, input_key, scroll_by, App, FontHandle, InputKey, Painter, Tap,
 };
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
 use std::time::Duration;
 
-/// Touch-gesture state kept across poll iterations: one finger drags (pan), two fingers pinch (zoom), a quick tap
-/// (no drag) advances to the next screen.
+/// Touch-gesture state kept across poll iterations: one finger drags (scrolls a `ScrollArea` under it, else pans the
+/// host controls), two fingers pinch (zoom), a quick tap (no drag) is a tap. The drag target is resolved once per
+/// gesture (a scroll area's id, or `None` for a host-control pan) and kept for the whole drag.
 #[derive(Default)]
 struct Touch {
     down: bool,
@@ -35,6 +36,10 @@ struct Touch {
     last: (f32, f32),
     down_pos: (f32, f32),
     pinch_dist: f32,
+    /// Whether this drag's target has been resolved yet (once per gesture).
+    drag_resolved: bool,
+    /// The scroll area this drag scrolls (its id), or `None` to pan the host controls (a map).
+    scroll: Option<u64>,
 }
 
 fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
@@ -129,6 +134,9 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
         // quick tap advances to the next screen.
         if let Ok(mut iter) = app.input_events_iter() {
             let mut tap: Option<(f32, f32)> = None;
+            // The net single-finger drag of this iteration, accumulated in the closure and routed after the loop
+            // (routing needs the painter on `gpu`, which the input closure must not also borrow).
+            let mut pan: (f32, f32) = (0.0, 0.0);
             // Key-down events collected this iteration; applied to the focused field after the loop (the character map
             // lookup needs `app`, which the input closure must not also borrow).
             let mut keys: Vec<(Keycode, MetaState, i32)> = Vec::new();
@@ -157,6 +165,9 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                                 touch.pinch = false;
                                 touch.last = (x0, y0);
                                 touch.down_pos = (x0, y0);
+                                // A new gesture: its drag target is resolved on the first move.
+                                touch.drag_resolved = false;
+                                touch.scroll = None;
                             }
                             MotionAction::PointerDown if n >= 2 => {
                                 touch.pinch = true;
@@ -178,7 +189,9 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                                         touch.last = (x0, y0);
                                         touch.reseed = false;
                                     }
-                                    gesture_pan(x0 - touch.last.0, y0 - touch.last.1);
+                                    // Accumulate the drag; it is routed to scroll or pan after the loop.
+                                    pan.0 += x0 - touch.last.0;
+                                    pan.1 += y0 - touch.last.1;
                                     touch.last = (x0, y0);
                                     if dist((x0, y0), touch.down_pos) > SLOP {
                                         touch.moved = true;
@@ -209,6 +222,27 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                     break;
                 }
             }
+
+            // Route this iteration's single-finger drag: scroll the ScrollArea under the finger, or pan the host
+            // controls (a map) when there is nothing scrollable there. `pan` is only ever accumulated by a
+            // single-finger drag move, so a non-zero `pan` means real drag movement happened this iteration - apply
+            // it even when the finger's Up arrived in the same drain (which already cleared `touch.down`), otherwise
+            // the last chunk of a quick swipe would be dropped. The target is resolved once, from where the finger
+            // went down, and kept for the whole gesture.
+            if pan.0 != 0.0 || pan.1 != 0.0 {
+                if !touch.drag_resolved {
+                    touch.scroll =
+                        gpu.as_ref().and_then(|g| g.painter.resolve_drag(touch.down_pos.0, touch.down_pos.1));
+                    touch.drag_resolved = true;
+                }
+                match touch.scroll {
+                    Some(id) => {
+                        scroll_by(id, pan.1);
+                    }
+                    None => gesture_pan(pan.0, pan.1),
+                }
+            }
+
             if let Some((tx, ty)) = tap {
                 match kubuno_app.on_event {
                     // The app handles the tap: resolve it against the on-screen view and let the app update its state.
