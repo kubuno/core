@@ -327,6 +327,11 @@ pub struct Capabilities {
     pub owned_windows: bool,
     /// The owner window is disabled by the window system while a modal is up.
     pub os_modal: bool,
+    /// The window system draws and handles its own caption buttons at a fixed place, which the host
+    /// must leave free and must not duplicate (macOS: the native traffic lights at the top left,
+    /// decision D3's 2026-10-19 exception). The host then draws its title bar WITHOUT its own
+    /// minimise/maximise/close buttons. `false` on Windows and Linux, where the host draws them.
+    pub native_caption_buttons: bool,
 }
 
 /// The hook a backend calls with its pending events while the OS runs a modal loop of its own

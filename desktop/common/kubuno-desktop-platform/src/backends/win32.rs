@@ -292,7 +292,7 @@ impl Backend for Win32Backend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { native_hit_test: true, native_popup_grab: false, popup_positioning: true, owned_windows: true, os_modal: true }
+        Capabilities { native_hit_test: true, native_popup_grab: false, popup_positioning: true, owned_windows: true, os_modal: true, native_caption_buttons: false }
     }
 
     fn create_window(&self, id: WindowId, spec: &WindowSpec) -> Result<(), String> {

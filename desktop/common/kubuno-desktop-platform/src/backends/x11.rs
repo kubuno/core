@@ -1480,7 +1480,7 @@ impl Backend for X11Backend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { native_hit_test: false, native_popup_grab: false, popup_positioning: true, owned_windows: true, os_modal: false }
+        Capabilities { native_hit_test: false, native_popup_grab: false, popup_positioning: true, owned_windows: true, os_modal: false, native_caption_buttons: false }
     }
 
     fn create_window(&self, id: WindowId, spec: &WindowSpec) -> Result<(), String> {

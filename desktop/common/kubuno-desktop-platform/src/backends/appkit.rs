@@ -31,8 +31,8 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSCursor, NSCursorFrameResizeDirections, NSCursorFrameResizePosition, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventType, NSPanel, NSPopUpMenuWindowLevel, NSResponder, NSScreen, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow,
-    NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSPanel, NSPopUpMenuWindowLevel, NSResponder, NSScreen, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions,
+    NSView, NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CGFloat};
 use objc2_foundation::{
@@ -644,11 +644,111 @@ fn top_down(r: NSRect, h0: f64) -> RectD {
     RectD::new(r.origin.x as f32, (h0 - (r.origin.y + r.size.height)) as f32, r.size.width as f32, r.size.height as f32)
 }
 
+/// The application's short name (the executable's file stem), for the menu bar titles.
+fn app_name() -> String {
+    std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "Kubuno".into())
+}
+
+/// Installs the native macOS menu bar (decision D3, 2026-10-19 exception): the app menu (About,
+/// Settings, Hide, Quit), File, Edit, a View menu ("Affichage" in French), Window and Help, with the
+/// standard selectors that route through the responder chain to `NSApp` and the key window (an item
+/// whose selector nobody handles disables itself, as on any native app). Titles follow the UI
+/// language (French when `LANG` starts with `fr`). An application that wants its own commands in a
+/// menu adds or replaces items after the window opens; this is the native default every Kubuno macOS
+/// app shows.
+fn install_menu_bar(mtm: MainThreadMarker, app: &NSApplication) {
+    let french = std::env::var("LANG").is_ok_and(|l| l.to_ascii_lowercase().starts_with("fr"));
+    let tr = |fr: &str, en: &str| -> String { if french { fr } else { en }.to_string() };
+    let name = app_name();
+    let cmd = NSEventModifierFlags::Command;
+    let cmd_shift = NSEventModifierFlags::Command | NSEventModifierFlags::Shift;
+    let cmd_opt = NSEventModifierFlags::Command | NSEventModifierFlags::Option;
+    let cmd_ctrl = NSEventModifierFlags::Command | NSEventModifierFlags::Control;
+
+    // Adds an item (title, selector, key equivalent, modifiers) to `menu` and returns it.
+    let item = |menu: &NSMenu, title: &str, action: Option<Sel>, key: &str, mods: NSEventModifierFlags| {
+        let it = NSMenuItem::alloc(mtm);
+        // SAFETY: standard NSMenuItem initialiser with owned NSStrings and a standard selector.
+        let it = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(it, &NSString::from_str(title), action, &NSString::from_str(key)) };
+        if !key.is_empty() {
+            it.setKeyEquivalentModifierMask(mods);
+        }
+        menu.addItem(&it);
+        it
+    };
+    let sep = |menu: &NSMenu| menu.addItem(&NSMenuItem::separatorItem(mtm));
+    // A submenu attached to the bar under `title`.
+    let submenu = |bar: &NSMenu, title: &str| -> Retained<NSMenu> {
+        let holder = NSMenuItem::new(mtm);
+        let menu = NSMenu::alloc(mtm);
+        let menu = NSMenu::initWithTitle(menu, &NSString::from_str(title));
+        holder.setSubmenu(Some(&menu));
+        bar.addItem(&holder);
+        menu
+    };
+
+    let bar = NSMenu::new(mtm);
+
+    // The application menu (shown under the bold app name, whatever the first submenu's title is).
+    let app_menu = submenu(&bar, &name);
+    item(&app_menu, &format!("{} {name}", tr("À propos de", "About")), Some(sel!(orderFrontStandardAboutPanel:)), "", cmd);
+    sep(&app_menu);
+    item(&app_menu, &tr("Réglages…", "Settings…"), Some(sel!(showSettings:)), ",", cmd);
+    sep(&app_menu);
+    item(&app_menu, &format!("{} {name}", tr("Masquer", "Hide")), Some(sel!(hide:)), "h", cmd);
+    item(&app_menu, &tr("Masquer les autres", "Hide Others"), Some(sel!(hideOtherApplications:)), "h", cmd_opt);
+    item(&app_menu, &tr("Tout afficher", "Show All"), Some(sel!(unhideAllApplications:)), "", cmd);
+    sep(&app_menu);
+    item(&app_menu, &format!("{} {name}", tr("Quitter", "Quit")), Some(sel!(terminate:)), "q", cmd);
+
+    // File.
+    let file = submenu(&bar, &tr("Fichier", "File"));
+    item(&file, &tr("Nouveau", "New"), Some(sel!(newDocument:)), "n", cmd);
+    item(&file, &tr("Ouvrir…", "Open…"), Some(sel!(openDocument:)), "o", cmd);
+    sep(&file);
+    item(&file, &tr("Fermer", "Close"), Some(sel!(performClose:)), "w", cmd);
+    item(&file, &tr("Enregistrer", "Save"), Some(sel!(saveDocument:)), "s", cmd);
+    item(&file, &tr("Enregistrer sous…", "Save As…"), Some(sel!(saveDocumentAs:)), "s", cmd_shift);
+    sep(&file);
+    item(&file, &tr("Imprimer…", "Print…"), Some(sel!(printDocument:)), "p", cmd);
+
+    // Edit.
+    let edit = submenu(&bar, &tr("Édition", "Edit"));
+    item(&edit, &tr("Annuler", "Undo"), Some(sel!(undo:)), "z", cmd);
+    item(&edit, &tr("Rétablir", "Redo"), Some(sel!(redo:)), "z", cmd_shift);
+    sep(&edit);
+    item(&edit, &tr("Couper", "Cut"), Some(sel!(cut:)), "x", cmd);
+    item(&edit, &tr("Copier", "Copy"), Some(sel!(copy:)), "c", cmd);
+    item(&edit, &tr("Coller", "Paste"), Some(sel!(paste:)), "v", cmd);
+    sep(&edit);
+    item(&edit, &tr("Tout sélectionner", "Select All"), Some(sel!(selectAll:)), "a", cmd);
+
+    // View ("Affichage").
+    let view = submenu(&bar, &tr("Affichage", "View"));
+    item(&view, &tr("Activer le mode plein écran", "Enter Full Screen"), Some(sel!(toggleFullScreen:)), "f", cmd_ctrl);
+
+    // Window ("Fenêtre"): the standard windows menu.
+    let window_menu = submenu(&bar, &tr("Fenêtre", "Window"));
+    item(&window_menu, &tr("Réduire", "Minimize"), Some(sel!(performMiniaturize:)), "m", cmd);
+    item(&window_menu, &tr("Zoom", "Zoom"), Some(sel!(performZoom:)), "", cmd);
+    sep(&window_menu);
+    item(&window_menu, &tr("Tout ramener au premier plan", "Bring All to Front"), Some(sel!(arrangeInFront:)), "", cmd);
+    app.setWindowsMenu(Some(&window_menu));
+
+    // Help ("Aide").
+    let help = submenu(&bar, &tr("Aide", "Help"));
+    item(&help, &format!("{} {}", name, tr("Aide", "Help")), Some(sel!(showHelp:)), "?", cmd);
+    app.setHelpMenu(Some(&help));
+
+    app.setMainMenu(Some(&bar));
+}
+
 impl AppKitBackend {
     pub fn new() -> Result<Self, String> {
         let mtm = MainThreadMarker::new().ok_or("the AppKit backend must run on the main thread")?;
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        install_menu_bar(mtm, &app);
         app.finishLaunching();
         // `KUBUNO_APPKIT_BUFFERS=2` forces the two-surface presenter (measurements, fallback test).
         let forced_double = std::env::var("KUBUNO_APPKIT_BUFFERS").is_ok_and(|v| v.trim() == "2");
@@ -879,7 +979,7 @@ impl Backend for AppKitBackend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { native_hit_test: false, native_popup_grab: false, popup_positioning: true, owned_windows: true, os_modal: false }
+        Capabilities { native_hit_test: false, native_popup_grab: false, popup_positioning: true, owned_windows: true, os_modal: false, native_caption_buttons: true }
     }
 
     fn create_window(&self, id: WindowId, spec: &WindowSpec) -> Result<(), String> {
@@ -894,9 +994,14 @@ impl Backend for AppKitBackend {
         window.setTitle(&NSString::from_str(&spec.title));
         window.setTitlebarAppearsTransparent(true);
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        // Decision D3 (2026-10-19 exception): macOS keeps the NATIVE window buttons (the traffic
+        // lights) at their native positions, top left, with their native behaviour. The content view
+        // is full-size (`FullSizeContentView`), so Kubuno draws its title bar under them and leaves
+        // their area free; the host draws no caption buttons of its own (`native_caption_buttons`).
+        // The buttons float above the content view, so they receive their own clicks.
         for b in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
             if let Some(button) = window.standardWindowButton(b) {
-                button.setHidden(true);
+                button.setHidden(false);
             }
         }
         // Transparent where the frame is (the page's rounded corners); the system shadow follows
