@@ -935,7 +935,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xffff) as i16 as f32 / 120.0 * 100.0;
-            let (dx, dy) = if msg == WM_MOUSEWHEEL { (0.0, delta) } else { (delta, 0.0) };
+            // Windows' wheel delta is positive when the wheel rolls AWAY from the user (scroll up)
+            // and when it tilts right; the web sign (`Event::Wheel`) wants `dy > 0` for scroll down,
+            // so the vertical delta is negated. The horizontal delta's sign already matches.
+            let (dx, dy) = if msg == WM_MOUSEWHEEL { (0.0, -delta) } else { (delta, 0.0) };
             push(Event::Wheel { window: id, dx, dy });
             LRESULT(0)
         }

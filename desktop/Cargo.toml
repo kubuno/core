@@ -1,30 +1,51 @@
 # Kubuno Desktop: ONE Cargo workspace for every operating system (core repository, desktop/; the former
 # kubuno/desktop repository, merged on 2026-10-06), independent of the server's (../server) and of the shared
-# server crates' (../common).
+# server crates' (../common). It builds from desktop/ on Windows, Linux and macOS.
 #
-#   common/   what every desktop OS shares, complete and portable: the shell's app (kubuno-desktop-shell-common,
-#             with the platform extension points and their portable defaults), the sync daemon and the
-#             accounts/tokens/secrets/storage crates, and the portable layers of the
-#             framework (the .kbview grammar, model, metadata and macros, the resources and data models, the
-#             web views compiler)
-#   windows/  only what Windows does differently: the Win32 / Direct2D framework (kubuno-desktop, -ui,
-#             -controls, -views, ...), the shell's Windows interface and kubuno-desktop.exe
+#   common/   what every desktop OS shares (milestone M3 of docs/PORTABLE-DESKTOP.md): the whole framework
+#             (the facade kubuno-desktop, -ui, -controls, -views, the painting surface
+#             kubuno-drive-desktop-app-controls, printing, resources, data, storage components, the header menus
+#             and data, the gallery and the tools), the portable renderer (-gfx, -fonts, -raster), the platform
+#             layer (-platform: Win32, X11, Wayland and AppKit backends), the shell's app
+#             (kubuno-desktop-shell-common), the sync daemon and the accounts/tokens/secrets/storage crates, and the
+#             .kbview grammar, model, metadata and macros. What only Windows does (Direct2D, DirectWrite, the Win32
+#             host, OLE, UI Automation, XPS printing, the shell's file dialogs and tray) is compiled under
+#             `cfg(windows)` inside these crates.
+#   windows/  the shell's Windows face and kubuno-desktop.exe (kubuno-desktop-shell), its packaging and tools
 #   linux/, macos/  thin entry points running the shell's app with the portable defaults
 #
-# The module apps (chat, drive, office's Kubuno Documents, ...) live in their module's repository and take these crates by git tag from
-# https://github.com/kubuno/core: `desktop-v<version>` pins every crate of this workspace (desktop/README.md,
-# "Versions and tags"). The Windows-only crates are built on Windows only (CI selects packages per OS: -p).
+# The module apps (chat, drive, office's Kubuno Documents, ...) live in their module's repository and take these
+# crates by git tag from https://github.com/kubuno/core: `desktop-v<version>` pins every crate of this workspace
+# (desktop/README.md, "Versions and tags"); Cargo finds a crate by its name in the repository, wherever its folder is.
 [workspace]
 resolver = "2"
 members  = [
+    # The framework.
+    "common/kubuno-desktop",
+    "common/kubuno-desktop-app-storage-components",
+    "common/kubuno-desktop-controls",
+    "common/kubuno-desktop-data",
+    "common/kubuno-desktop-data-tool",
+    "common/kubuno-desktop-header-data",
+    "common/kubuno-desktop-print",
+    "common/kubuno-desktop-resources",
+    "common/kubuno-desktop-shell-controls",
+    "common/kubuno-desktop-ui",
+    "common/kubuno-desktop-views",
+    "common/kubuno-desktop-views-ls",
+    "common/kubuno-drive-desktop-app-controls",
+    # The control gallery: the sample application of the design system (UI reference).
+    "common/kubuno-desktop-gallery",
+    # The portable renderer and the platform layer.
+    "common/kubuno-desktop-fonts",
+    "common/kubuno-desktop-gfx",
+    "common/kubuno-desktop-platform",
+    "common/kubuno-desktop-raster",
+    # The portable layers below the framework, the shell's app and Kubuno Desktop's services.
     "common/kubuno-desktop-account",
     "common/kubuno-desktop-api-client",
     "common/kubuno-desktop-app-storage",
     "common/kubuno-desktop-data-macros",
-    "common/kubuno-desktop-fonts",
-    "common/kubuno-desktop-gfx",
-    "common/kubuno-desktop-raster",
-    "common/kubuno-desktop-platform",
     "common/kubuno-desktop-data-model",
     "common/kubuno-desktop-resources-macros",
     "common/kubuno-desktop-resources-model",
@@ -40,24 +61,8 @@ members  = [
     "common/kubuno-desktop-views-syntax",
     "common/kubuno-drive-desktop-shared",
     "common/kubuno-web-views-compiler-core",
-    # Windows: the Win32 / Direct2D framework (the facade kubuno-desktop, -ui, -controls, -views, the painting surface
-    # kubuno-drive-desktop-app-controls, the header menus and data), and the shell's Windows face and entry point.
-    "windows/kubuno-desktop",
-    "windows/kubuno-desktop-app-storage-components",
-    "windows/kubuno-desktop-controls",
-    "windows/kubuno-desktop-data",
-    # The control gallery: the sample application of the design system (UI reference).
-    "windows/kubuno-desktop-gallery",
-    "windows/kubuno-desktop-data-tool",
-    "windows/kubuno-desktop-header-data",
-    "windows/kubuno-desktop-print",
-    "windows/kubuno-desktop-resources",
+    # Each OS's face of the shell (kubuno-desktop.exe on Windows).
     "windows/kubuno-desktop-shell",
-    "windows/kubuno-desktop-shell-controls",
-    "windows/kubuno-desktop-ui",
-    "windows/kubuno-desktop-views",
-    "windows/kubuno-desktop-views-ls",
-    "windows/kubuno-drive-desktop-app-controls",
     "linux/kubuno-desktop-shell-linux",
     "macos/kubuno-desktop-shell-macos",
 ]
@@ -70,7 +75,7 @@ repository = "https://github.com/kubuno/core"
 
 [workspace.dependencies]
 kubuno-drive-desktop-shared       = { path = "common/kubuno-drive-desktop-shared" }
-kubuno-drive-desktop-app-controls = { path = "windows/kubuno-drive-desktop-app-controls" }
+kubuno-drive-desktop-app-controls = { path = "common/kubuno-drive-desktop-app-controls" }
 # The portable graphics vocabulary, the bundled UI font and the portable raster canvas (spike S1,
 # docs/PORTABLE-DESKTOP.md 5.2).
 kubuno-desktop-gfx                = { path = "common/kubuno-desktop-gfx" }
@@ -78,25 +83,25 @@ kubuno-desktop-fonts              = { path = "common/kubuno-desktop-fonts" }
 kubuno-desktop-raster             = { path = "common/kubuno-desktop-raster" }
 # The platform layer (spike S2, docs/PORTABLE-DESKTOP.md 4.8).
 kubuno-desktop-platform           = { path = "common/kubuno-desktop-platform" }
-kubuno-desktop-ui          = { path = "windows/kubuno-desktop-ui" }
-kubuno-desktop-controls    = { path = "windows/kubuno-desktop-controls" }
-kubuno-desktop-views       = { path = "windows/kubuno-desktop-views" }
+kubuno-desktop-ui          = { path = "common/kubuno-desktop-ui" }
+kubuno-desktop-controls    = { path = "common/kubuno-desktop-controls" }
+kubuno-desktop-views       = { path = "common/kubuno-desktop-views" }
 kubuno-desktop-views-macros = { path = "common/kubuno-desktop-views-macros" }
 kubuno-desktop-views-meta   = { path = "common/kubuno-desktop-views-meta" }
 kubuno-desktop-views-syntax = { path = "common/kubuno-desktop-views-syntax" }
 kubuno-desktop-views-model  = { path = "common/kubuno-desktop-views-model" }
 kubuno-web-views-compiler-core    = { path = "common/kubuno-web-views-compiler-core" }
-kubuno-desktop-data         = { path = "windows/kubuno-desktop-data" }
+kubuno-desktop-data         = { path = "common/kubuno-desktop-data" }
 kubuno-desktop-data-model   = { path = "common/kubuno-desktop-data-model" }
 kubuno-desktop-data-macros  = { path = "common/kubuno-desktop-data-macros" }
-kubuno-desktop-print        = { path = "windows/kubuno-desktop-print" }
-kubuno-desktop-app-storage-components = { path = "windows/kubuno-desktop-app-storage-components" }
+kubuno-desktop-print        = { path = "common/kubuno-desktop-print" }
+kubuno-desktop-app-storage-components = { path = "common/kubuno-desktop-app-storage-components" }
 kubuno-desktop-resources-model  = { path = "common/kubuno-desktop-resources-model" }
-kubuno-desktop-resources        = { path = "windows/kubuno-desktop-resources" }
+kubuno-desktop-resources        = { path = "common/kubuno-desktop-resources" }
 kubuno-desktop-resources-macros = { path = "common/kubuno-desktop-resources-macros" }
-kubuno-desktop              = { path = "windows/kubuno-desktop" }
-kubuno-desktop-shell-controls     = { path = "windows/kubuno-desktop-shell-controls" }
-kubuno-desktop-header-data        = { path = "windows/kubuno-desktop-header-data" }
+kubuno-desktop              = { path = "common/kubuno-desktop" }
+kubuno-desktop-shell-controls     = { path = "common/kubuno-desktop-shell-controls" }
+kubuno-desktop-header-data        = { path = "common/kubuno-desktop-header-data" }
 # The common crates (accounts, sync, secrets, storage).
 kubuno-desktop-account            = { path = "common/kubuno-desktop-account" }
 kubuno-desktop-api-client         = { path = "common/kubuno-desktop-api-client" }

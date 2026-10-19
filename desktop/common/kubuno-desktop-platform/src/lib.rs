@@ -257,7 +257,10 @@ pub enum Event {
     PointerLeave { window: WindowId },
     /// `clicks` is counted by [`Platform`] (1, 2, 3) with the system double-click time.
     PointerButton { window: WindowId, x: f32, y: f32, button: MouseButton, pressed: bool, clicks: u8 },
-    /// Wheel in DIP (100 DIP = one notch, the host's `WHEEL_NOTCH_DIP`).
+    /// Wheel travel in DIP (100 DIP = one notch, the host's `WHEEL_NOTCH_DIP`), web sign convention
+    /// (`WheelEvent.deltaX`/`deltaY`): `dy > 0` scrolls DOWN (the wheel rolled toward the user, the
+    /// content moves up), `dx > 0` scrolls RIGHT. Every backend reports this sign, whatever the
+    /// window system's own convention.
     Wheel { window: WindowId, dx: f32, dy: f32 },
     /// A key, as a Windows virtual-key code (`keys::vk`).
     Key { window: WindowId, vk: u16, pressed: bool, repeat: bool, mods: Modifiers },

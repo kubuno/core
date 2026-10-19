@@ -1,0 +1,12 @@
+<Project Sdk="Kubuno.Rust.Sdk/1.1.1">
+
+  <!-- Generated for the portable renderer / platform crates (docs/PORTABLE-DESKTOP.md). This file is
+       yours: it is never overwritten by a later run - edit it freely, or delete it and re-run the
+       "Kubuno: Generate Visual Studio Projects" command to get a fresh default. -->
+  <PropertyGroup>
+    <CargoPackage>kubuno-desktop-platform</CargoPackage>
+    <!-- One cargo build for the whole workspace, so each shared crate is compiled once. -->
+    <CargoBuildScope>Workspace</CargoBuildScope>
+  </PropertyGroup>
+
+</Project>

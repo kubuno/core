@@ -2276,6 +2276,7 @@ dependencies = [
  "accesskit",
  "accesskit_windows",
  "kubuno-desktop-gfx",
+ "kubuno-desktop-platform",
  "kubuno-desktop-raster",
  "kubuno-drive-desktop-app-controls",
  "log",
@@ -2463,6 +2464,7 @@ version = "0.1.6-alpha"
 dependencies = [
  "kubuno-desktop-resources-macros",
  "kubuno-desktop-resources-model",
+ "objc2-foundation 0.3.2",
  "tracing",
  "windows 0.62.2",
 ]
@@ -2652,6 +2654,7 @@ dependencies = [
 name = "kubuno-desktop-views"
 version = "0.1.6-alpha"
 dependencies = [
+ "chrono",
  "kubuno-desktop-controls",
  "kubuno-desktop-gfx",
  "kubuno-desktop-resources",

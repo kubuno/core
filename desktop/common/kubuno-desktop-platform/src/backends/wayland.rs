@@ -459,11 +459,13 @@ impl PointerHandler for WlState {
                     self.push(Event::PointerButton { window: id, x, y, button, pressed, clicks: 1 });
                 }
                 PointerEventKind::Axis { horizontal, vertical, .. } => {
+                    // Wayland's axis value is positive for scroll down / scroll right, which is the
+                    // web sign (`Event::Wheel`: `dy > 0` = down, `dx > 0` = right): kept as is.
                     let notch = |a: &smithay_client_toolkit::seat::pointer::AxisScroll| {
                         if a.discrete != 0 {
-                            -(a.discrete as f32) * 100.0
+                            a.discrete as f32 * 100.0
                         } else {
-                            -(a.absolute as f32)
+                            a.absolute as f32
                         }
                     };
                     self.push(Event::Wheel { window: id, dx: notch(&horizontal), dy: notch(&vertical) });

@@ -207,9 +207,11 @@ impl ApplicationHandler<()> for Collector<'_> {
                 Some(Event::PointerButton { window: id, x, y, button, pressed: state == ElementState::Pressed, clicks: 1 })
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                // winit reports a positive y when the wheel rolls up (away from the user); the web
+                // sign (`Event::Wheel`) wants `dy > 0` for scroll down, so y is negated.
                 let (dx, dy) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (x * 100.0, y * 100.0),
-                    MouseScrollDelta::PixelDelta(p) => (p.x as f32 / scale, p.y as f32 / scale),
+                    MouseScrollDelta::LineDelta(x, y) => (x * 100.0, -y * 100.0),
+                    MouseScrollDelta::PixelDelta(p) => (p.x as f32 / scale, -(p.y as f32) / scale),
                 };
                 Some(Event::Wheel { window: id, dx, dy })
             }

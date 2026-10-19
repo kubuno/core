@@ -10,6 +10,17 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **Kubuno desktop apps build and open a window on Linux and macOS (milestones M3 and M4, work in progress).** The
+  whole framework (the facade `kubuno-desktop`, `-ui`, `-controls`, `-views`, `-print`, `-resources`, `-data`, the
+  header menus and data, the gallery and the painting surface) moved from `desktop/windows/` to `desktop/common/` and
+  now compiles on Windows, Linux and macOS; only the shell's Windows face stays in `desktop/windows/`. What is specific
+  to Windows (Direct2D, the Win32 window, OLE, UI Automation, XPS printing, the system file dialogs and the
+  notification icon) is compiled under `cfg(windows)` inside these crates, and has an honest non-Windows path (the
+  system file dialogs, the notification area and printing report that they arrive with the platform services; a
+  document date, the UI culture and the splash content are portable). A new **portable host**
+  (`kubuno_desktop_controls::host`, on `kubuno-desktop-platform`) opens real windows with the framework's own title
+  bar, input, popups that overflow the window and nested modal dialogs, on the X11, Wayland and AppKit backends, and on
+  Windows too with `KUBUNO_HOST=platform`. The control gallery runs in a real window on every OS.
 - **Portable rendering spike (S1, work in progress on a branch).** Three new crates: `kubuno-desktop-gfx` (the
   backend-neutral graphics vocabulary: `Color` with the fields of `D2D1_COLOR_F`, `Rect`, `Point`, `Affine`, `Path`,
   `TextFormat`, `TextAlign`, `Image`, `Brush`, `Pen`), `kubuno-desktop-fonts` (the bundled UI font Selawik, SIL Open

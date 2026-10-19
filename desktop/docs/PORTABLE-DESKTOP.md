@@ -671,8 +671,15 @@ caption buttons). On Linux and macOS the host forces it:
   without compositor.
 - shadow: drawn by Kubuno in a transparent margin declared through `set_window_geometry` (Wayland) and
   `_GTK_FRAME_EXTENTS` (X11); `hasShadow` on macOS. Out of the parity scope (outside the client area).
-- caption buttons: **owner decision D3** for macOS (Windows-style buttons on the right, identical, versus the
-  traffic lights).
+- caption buttons: **owner decision D3**, revised 2026-10-19 to an EXCEPTION. macOS uses the **native window
+  buttons** (the traffic lights: close/minimise/zoom) at the **left** of the title bar, with their native behaviour
+  (hover reveals the glyphs and the full-screen split, the system draws and hit-tests them). Kubuno draws the rest of
+  the title bar around them and leaves their area free: NO Kubuno-drawn caption buttons on macOS. The window is a
+  titled `NSWindow` with `titlebarAppearsTransparent`, `titleVisibility = hidden` and a full-size content view, so the
+  content extends under the title bar and the buttons stay at their native positions. On macOS the application also
+  provides a **native menu bar** (`NSMenu`): the app menu (About, Settings, Hide, Quit), File, Edit, a View menu
+  ("Affichage" in French), Window and Help, wired to the app's commands and localised. Windows and Linux keep
+  Kubuno's own title bar and its caption buttons on the right.
 
 #### Input mapping
 
@@ -755,7 +762,7 @@ re-checked with `cargo deny` in CI.
 |---|---|---|
 | D1 | UI font bundled on all three OS (Windows included), replacing Segoe UI Variable | Yes; Selawik for least change, or Plus Jakarta Sans for desktop = web |
 | D2 | Document fonts: bundled metric-compatible set on all OS, or installed originals when present | Bundled set everywhere (parity); originals optional per user setting later |
-| D3 | macOS caption buttons | Identical (Kubuno buttons on the right) |
+| D3 | macOS caption buttons | EXCEPTION (2026-10-19): native traffic lights on the LEFT + native menu bar with a View menu; Kubuno draws the rest of the bar around them. Windows/Linux keep Kubuno's buttons on the right (see 4.8). |
 | D4 | macOS shortcuts | Command reported as Ctrl |
 | D5 | File picker | Native picker (portal / NSOpenPanel), Kubuno-drawn fallback |
 | D6 | Windows moves to the portable renderer | Yes, after M6, with Direct2D kept one release as fallback |
@@ -765,8 +772,13 @@ re-checked with `cargo deny` in CI.
 **Decided by the owner on 2026-10-16:** D1 = **Selawik**, bundled on all three OS (Windows included). D2 = **the
 system fonts of each OS** for documents (not a bundled metric-compatible set): document pagination may therefore
 differ slightly between OS while the interface stays identical. D6 = **yes**, Windows moves to the portable renderer
-at the end of the work, Direct2D kept as fallback until then. D3, D4, D5, D7 and D8 follow the recommendations above
+at the end of the work, Direct2D kept as fallback until then. D4, D5, D7 and D8 follow the recommendations above
 until the owner says otherwise.
+
+**Revised by the owner on 2026-10-19:** D3 is an **exception** to "identical on every OS": macOS uses the native
+traffic-light buttons at the left and a native menu bar (with a View menu), while Windows and Linux keep Kubuno's own
+title bar and caption buttons (see 4.8). The owner's reason: a macOS application must feel native where the platform
+has a strong convention (window controls and the menu bar), even though the client area stays pixel-identical.
 
 ### 5.2 Spikes
 

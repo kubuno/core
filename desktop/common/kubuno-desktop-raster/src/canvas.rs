@@ -558,6 +558,9 @@ enum ClipUse {
 enum Target<'a> {
     Pixmap(&'a mut Pixmap),
     Surface(Surface<'a>),
+    /// Recorded only: rasterised by [`RasterCanvas::finish_into`] into a surface handed over later
+    /// (a window system's buffer lent after the page has painted).
+    Deferred,
     /// Already rasterised (`finish` was called).
     Done,
 }
@@ -661,6 +664,33 @@ impl<'a> RasterCanvas<'a> {
         }
     }
 
+    /// A pass that only records: the frame is rasterised by [`RasterCanvas::finish_into`] into a surface of
+    /// `size` pixels lent later (a window system's buffer, borrowed only while it is written). Dropped
+    /// without `finish_into`, nothing is rasterised.
+    pub fn recording(ctx: &'a RasterContext, size: (u32, u32), scale: f32, theme: &'a Theme, formats: &'a TextFormats) -> Self {
+        Self::with_target(ctx, Target::Deferred, (size.0.max(1), size.1.max(1)), scale, theme, formats)
+    }
+
+    /// Rasterises a recording pass ([`RasterCanvas::recording`]) into `surface` (of the recorded size),
+    /// only the tiles that changed since the last frame `damage` tracked when one is given (the damaged
+    /// rectangles are left in it). A pass with another target rasterises into that target instead.
+    pub fn finish_into(&self, surface: Surface<'_>, damage: Option<&mut Damage>) -> crate::tiles::FrameStats {
+        let deferred = matches!(*self.target.borrow(), Target::Deferred);
+        if !deferred {
+            return self.finish();
+        }
+        *self.target.borrow_mut() = Target::Done;
+        let record_ms = self.started.elapsed().as_secs_f64() * 1000.0;
+        let list = std::mem::replace(&mut *self.list.borrow_mut(), DisplayList::new(self.size.0, self.size.1));
+        let (threads, tile) = self.options.get().unwrap_or_else(|| (crate::tiles::thread_count(), crate::tiles::tile_size()));
+        let stats = crate::tiles::render_with(&list, surface, damage, threads, tile);
+        let stats = crate::tiles::FrameStats { record_ms, ..stats };
+        self.ctx.last.set(stats);
+        self.ctx.add_profile("raster", stats.raster_ms);
+        self.ctx.glyphs.borrow_mut().evict_unused(1 << 16);
+        stats
+    }
+
     /// Rasterises only the tiles that changed since the last pass tracked by `damage` (the same
     /// surface's previous frame); the damaged rectangles are left in `damage` for the presenter.
     pub fn with_damage(self, damage: &'a mut Damage) -> Self {
@@ -721,7 +751,7 @@ impl<'a> RasterCanvas<'a> {
                 crate::tiles::render_with(&list, surface, damage.as_deref_mut(), threads, tile)
             }
             Target::Surface(s) => crate::tiles::render_with(&list, s, damage.as_deref_mut(), threads, tile),
-            Target::Done => return self.ctx.last.get(),
+            Target::Deferred | Target::Done => return self.ctx.last.get(),
         };
         let stats = crate::tiles::FrameStats { record_ms, ..stats };
         self.ctx.last.set(stats);
