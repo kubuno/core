@@ -26,8 +26,10 @@ pub use data::{set_data, Scope, Value};
 pub use tasks::{post_ui, run_ui_tasks, set_waker};
 /// Gesture scrolling: the shell turns a one-finger drag over a `ScrollArea` into [`scroll_by`] on the id it got from
 /// [`Painter::resolve_drag`]. The engine clamps the offset and re-rasterises; a drag over no scroll area pans the
-/// host controls (a map) as before.
-pub use scroll::scroll_by;
+/// host controls (a map) as before. An app may also jump an area to its newest content with [`scroll_to_end`] on the
+/// id [`scroll_area_id`] gives it (the complement to authoring `ScrollArea Anchor="End"`).
+pub use scroll::{scroll_by, scroll_to_end};
+pub use view::scroll_area_id;
 /// Text input of the general input controls: the shells translate keys into [`InputKey`] and pass them to
 /// [`input_key`]; apps read and set field values ([`input_value`], [`input_set_value`]) and may move the focus.
 pub use text_input::{
@@ -35,7 +37,11 @@ pub use text_input::{
     set_value as input_set_value, value as input_value, FieldSpec, Key as InputKey,
 };
 pub use host::{register_host_control, HostCanvas, HostControl, HostElement, HostRect};
-pub use images::{decode_jpeg, register_image};
+/// Images an `Image="…"` box shows: [`register_image`] for an app's embedded ('static) JPEG, and
+/// [`register_dynamic_image`] for bytes fetched at runtime (a server thumbnail / avatar / photo), bound per repeater
+/// row with `Image="{Bind key}"`. The dynamic set is byte-capped and LRU-evicted; [`release_images`] frees it when
+/// the app is hidden, and [`unregister_dynamic_image`] drops one key.
+pub use images::{decode_jpeg, register_dynamic_image, register_image, release_images, unregister_dynamic_image};
 pub use view::{hit_test, render_view, view_hits, view_targets, Hit, Rgba, ScrollTarget};
 
 /// The rasteriser the renderer paints with, re-exported so an app's host controls use the very same version.
@@ -336,7 +342,8 @@ impl Painter {
         let state_version = crate::host::version()
             .wrapping_add(crate::data::version().wrapping_mul(1_000_003))
             .wrapping_add(crate::text_input::version().wrapping_mul(1_000_033))
-            .wrapping_add(crate::scroll::version().wrapping_mul(1_000_037));
+            .wrapping_add(crate::scroll::version().wrapping_mul(1_000_037))
+            .wrapping_add(crate::images::version().wrapping_mul(1_000_039));
         let key = (src.as_ptr() as usize, src.len(), width, height, insets, state_version);
         if self.key != Some(key) || self.target.is_none() {
             let pixmap =
@@ -419,29 +426,54 @@ impl Painter {
 /// exercises the shared control vocabulary; no module's app lives here (each ships its own in `<module>/mobile`).
 pub const SAMPLE_KBVIEW: &str = include_str!("views/home.kbview");
 
-/// A second sample screen: a long list inside a `ScrollArea`, authored in the same shared vocabulary. The standalone
-/// demo shows it so the gesture scrolling can be tried without any module - a fixed header stays put while the finger
-/// drags the Repeater-driven list, and tapping a row logs its index to prove the hit-testing follows the offset.
+/// A second sample screen: a long list inside a `ScrollArea`, authored in the same shared vocabulary. A fixed header
+/// stays put while the finger drags the Repeater-driven list; tapping a row logs its index to prove the hit-testing
+/// follows the scroll offset.
 pub const SCROLL_DEMO_KBVIEW: &str = include_str!("views/scroll_demo.kbview");
 
+/// The binding-primitives sample screen, authored in the shared vocabulary: a `Repeater` of rows each with a bound
+/// server image (`Image="{Bind thumb}"`), a bound colour (`BackColor`/`ForeColor`), and a conditional element
+/// (`Icon Visible="{Bind starred}"`), inside a `ScrollArea Anchor="End"` that opens on the newest row. The standalone
+/// demo shows it so the four foundational primitives can be tried without any module.
+pub const PRIMITIVES_DEMO_KBVIEW: &str = include_str!("views/primitives_demo.kbview");
+
+/// A small JPEG the primitives demo registers as its rows' (dynamic) images, standing in for the server thumbnails a
+/// real app downloads. Reused across rows under distinct keys to exercise the per-row `Image="{Bind …}"` binding and
+/// the dynamic image registry.
+const DEMO_JPEG: &[u8] = include_bytes!("../tests/fixtures/sample.jpg");
+
 /// The renderer's own sample as an [`App`]: what the shells' standalone demo build runs, to try the engine and a
-/// shell without any module. It shows the scrolling sample (the list long enough to drag), seeding its rows.
+/// shell without any module. It shows the binding-primitives sample, seeding its rows and registering their images.
 pub const SAMPLE_APP: App = App {
     id: "sample",
     label: "Kubuno",
-    views: &[SCROLL_DEMO_KBVIEW],
-    setup: seed_scroll_demo,
+    views: &[PRIMITIVES_DEMO_KBVIEW],
+    setup: seed_primitives_demo,
     on_event: Some(log_tapped_row),
     view_index: None,
 };
 
-/// Seed the scrolling sample with 30 rows, so the standalone demo has a list tall enough to scroll.
-fn seed_scroll_demo() {
-    let rows = (1..=30)
+/// Seed the primitives demo with 24 rows and register their images, so the standalone demo exercises every binding
+/// primitive at once: a per-row dynamic image, a per-row bound colour, a conditional star, and an end-anchored
+/// scroll area long enough to drag.
+fn seed_primitives_demo() {
+    let rows = (1..=24)
         .map(|i| {
+            let key = format!("thumb{i}");
+            // Every row but each fifth registers an image; the others leave the box showing its background colour,
+            // which also proves an unresolved image key falls back cleanly.
+            let has_image = i % 5 != 0;
+            if has_image {
+                register_dynamic_image(&key, DEMO_JPEG);
+            }
+            let starred = i % 3 == 0; // a conditional star on every third row
             Scope::new()
+                .set("thumb", if has_image { key } else { String::new() })
                 .set("title", format!("Élément {i}"))
-                .set("detail", format!("Ligne numéro {i} de la liste"))
+                .set("detail", format!("Ligne {i} - image, couleur et visibilité liées"))
+                .set("starred", if starred { "true" } else { "false" })
+                .set("row_bg", if starred { "#fff7e0" } else { "#ffffff" })
+                .set("title_color", if i % 4 == 0 { "#1a73e8" } else { "#202124" })
         })
         .collect();
     set_data(Scope::new().list("rows", rows));

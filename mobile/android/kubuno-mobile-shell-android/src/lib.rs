@@ -8,6 +8,7 @@
 //! demo `android_main` showing the renderer's sample screen, to try the engine and this shell without any module; a
 //! module's crate depends on this shell with `default-features = false`.
 
+mod safe_area;
 mod secret_store;
 
 pub use secret_store::AndroidSecretStore;
@@ -387,7 +388,15 @@ impl Gpu {
         };
         surface.configure(&device, &config);
 
-        let painter = Painter::new(&device, format).map_err(|e| e.to_string())?;
+        let mut painter = Painter::new(&device, format).map_err(|e| e.to_string())?;
+        // Lay the content out below the status bar and above the navigation / gesture bar (the shell draws edge to
+        // edge). iOS reads these from UIKit; on Android we read the platform inset resources through JNI.
+        if let Some((top, bottom)) = safe_area::system_insets_px() {
+            log::info!("KUBUNO: safe-area insets = top {top} px, bottom {bottom} px");
+            painter.set_safe_area(top, bottom);
+        } else {
+            log::warn!("KUBUNO: no safe-area insets read; using the renderer default");
+        }
         let font = load_system_font();
         if font.is_none() {
             log::warn!("KUBUNO: no system font found; text will be skipped");

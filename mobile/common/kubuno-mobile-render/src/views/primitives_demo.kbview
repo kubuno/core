@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The renderer's "binding primitives" sample, in the SHARED Kubuno view vocabulary. It exercises the four
+  foundational engine features at once, so every mobile list screen can rely on them instead of per-app workarounds:
+    - a bound server image per row:  <Stack Image="{Bind thumb}"/>   (the dynamic image registry, byte-capped LRU);
+    - a conditional element:          <Icon Visible="{Bind starred}"/> (shown only when the bound flag is set);
+    - a bound colour:                 BackColor="{Bind row_bg}", ForeColor="{Bind title_color}" (per-row colour);
+    - a ScrollArea Anchor="End":      the list opens on the NEWEST row (like a chat), not the oldest.
+  The rows bind to data the sample app seeds (`rows`); each row carries its OnClick so a tap after scrolling logs the
+  correct item index.
+-->
+<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x" BackColor="#f8fafd">
+  <Stack Dock="Top" BackColor="#1a73e8" Padding="20, 64, 20, 18" Gap="4">
+    <Label Text="Primitives de liaison" Role="Title" FontWeight="SemiBold" ForeColor="#ffffff"/>
+    <Label Text="Image liée · couleur liée · visibilité · ancrage bas" Role="Caption" ForeColor="#d3e3fd"/>
+  </Stack>
+  <ScrollArea x:Name="feed" Anchor="End" Padding="16, 16, 16, 24">
+    <Repeater Items="rows" Gap="12">
+      <Stack x:Name="row" OnClick="pick_row" BackColor="{Bind row_bg}" CornerRadius="16" Elevation="Sm"
+             Direction="LeftToRight" CrossAlign="Center" Gap="14" Padding="14, 12, 16, 12">
+        <Stack Image="{Bind thumb}" BackColor="#e8f0fe" CornerRadius="12" Width="48" Height="48"/>
+        <Stack Stack.Fill="true" Gap="3">
+          <Label Text="{Bind title}" Role="Body" FontWeight="SemiBold" ForeColor="{Bind title_color}"/>
+          <Label Text="{Bind detail}" Role="Caption" ForeColor="#5f6368"/>
+        </Stack>
+        <Icon Name="Star" Size="20" ForeColor="#f9ab00" Visible="{Bind starred}"/>
+        <Icon Name="ChevronRight" Size="20" ForeColor="#9aa0a6"/>
+      </Stack>
+    </Repeater>
+  </ScrollArea>
+</Panel>

@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use kubuno_mobile_render::{render_view, FontHandle, SAMPLE_KBVIEW};
+use kubuno_mobile_render::{render_view, FontHandle, SAMPLE_APP, SAMPLE_KBVIEW};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -32,4 +32,12 @@ fn main() {
     let pm = render_view(SAMPLE_KBVIEW, width, height, Some(&font), None).expect("render");
     pm.save_png(out.join("sample.png")).expect("save png");
     println!("sample: {:?}", t.elapsed());
+
+    // The binding-primitives sample: run the app's setup (it seeds the rows and registers their images) and render
+    // its single screen. With `Anchor="End"` the first render opens on the newest rows (the bottom of the list).
+    (SAMPLE_APP.setup)();
+    let t = std::time::Instant::now();
+    let pm = render_view(SAMPLE_APP.views[0], width, height, Some(&font), None).expect("render");
+    pm.save_png(out.join("primitives.png")).expect("save png");
+    println!("primitives: {:?}", t.elapsed());
 }
