@@ -10,6 +10,37 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **Mobile renderer: four foundational binding primitives for every list screen.** The renderer gained the data
+  bindings mobile apps kept working around with fragile tricks, so screens stay declarative:
+  - **Server images bound per row.** An `Image` box can bind its source to a key (`Image="{Bind thumb}"`), resolved
+    per `Repeater` row, against a runtime image registry an app fills from its downloads
+    (`register_dynamic_image(key, bytes)`); embedded (`register_image`) images keep working. The decoded rasters and
+    the registered bytes each live in a byte-capped, least-recently-used cache, a decode guard rejects an over-large
+    image, and `release_images()` frees them when the app is hidden. This replaces the per-app host-control image hack
+    (e.g. the Photos thumbnail grid).
+  - **Bound colours.** `BackColor` and `ForeColor` accept a binding (`BackColor="{Bind row_bg}"`), so a row's box or
+    text takes a colour from the data - no more encoding colour as a separate element.
+  - **Conditional visibility.** `Visible="{Bind flag}"` (or a literal `Visible="false"`) drops an element entirely
+    when the flag is falsy or absent: it is not laid out, painted or hit-tested. This replaces the "Repeater over a
+    0-or-1 list" trick used to show an element conditionally (an unread dot, a star, a sender's name).
+  - **Scroll anchoring to the newest content.** A `ScrollArea Anchor="End"` opens at the bottom and stays pinned to
+    the newest content as it grows (until the user scrolls up), so a conversation opens on its latest message instead
+    of its oldest. An app can also jump an area to its end imperatively with `scroll_to_end(id)` using the id
+    `scroll_area_id(src, name)` gives it.
+  - **Android status-bar safe area.** The Android shell now reads the platform's status-bar and navigation-bar insets
+    and lays the content out inside them (iOS already did), so a screen's header no longer sits under the status bar's
+    clock and icons.
+  The standalone demo screen now exercises all of these at once.
+- **Mobile renderer: lists scroll by dragging.** A `ScrollArea` used to only clip its content; now a one-finger drag
+  over it scrolls it, so any list taller than the screen (a folder of files, a long sheet of directions) can be
+  reached by swiping instead of the app having to paginate or let its content overflow. The content follows the
+  finger and stops at the top and bottom, a tap on a row that scrolled into view still opens that exact row, and a
+  drag over the map still pans the map (and a pinch still zooms it). The standalone demo shows a 30-row sample to try
+  it. This is a foundational core feature every module mobile app relies on.
+- **Mobile renderer: a tap on a data-bound list row knows which record it hit.** A `Repeater`-expanded element now
+  carries its item index through to the tap event, so a mobile app can open exactly the row the finger touched (a
+  search result, a saved place, a route alternative) instead of guessing from coordinates. This is what lets the
+  module mobile apps wire real, per-row behaviour onto their `.kbview` lists.
 - **One ribbon for every module, in `@kubuno/ui`.** The Office-style ribbon used by Office, App, Build and Flow was
   copied into each of them and the copies had drifted apart (Build had lost the mobile ribbon and the menu buttons,
   App and Flow the double-click and the larger icons). The complete one, from Office, is now `Ribbon` /

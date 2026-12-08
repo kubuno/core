@@ -6,6 +6,11 @@
 //! scope, then the root. Setting the data bumps a version the painter folds into its cache key, so a changed context
 //! re-rasterises even when the view source did not change. Like the host-control registry, it lives on the UI thread.
 
+// `ROOT` wraps a `Scope` (a `HashMap`, whose `new()` is not a const fn), so the `thread_local!` below cannot use a
+// `const` initializer; some clippy versions mis-flag it (the suggested `const` fix does not compile). The attribute
+// has to sit on the module, because the lint fires on the macro invocation, where an item-level `allow` is ignored.
+#![allow(clippy::missing_const_for_thread_local)]
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 

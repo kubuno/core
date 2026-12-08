@@ -64,6 +64,17 @@ impl HostRect {
     pub fn contains(&self, px: f32, py: f32) -> bool {
         px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
     }
+
+    /// The overlap of two boxes, or `None` when they do not overlap. Used to clip a scrolled element's hit box to
+    /// its `ScrollArea` viewport, so a row scrolled out of sight does not catch taps meant for whatever is next to
+    /// the area.
+    pub fn intersect(&self, other: HostRect) -> Option<HostRect> {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let r = (self.x + self.w).min(other.x + other.w);
+        let b = (self.y + self.h).min(other.y + other.h);
+        (r > x && b > y).then_some(HostRect { x, y, w: r - x, h: b - y })
+    }
 }
 
 /// Read access to the `.kbview` element a host control is painting.

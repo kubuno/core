@@ -188,6 +188,7 @@ pub fn handle_key(key: Key) -> Vec<TapEvent> {
             y: 0.0,
             text: Some(text.to_string()),
             key: key.map(str::to_string),
+            item: None,
         };
         match key {
             Key::Text(s) => {

@@ -18,11 +18,18 @@ mod data;
 mod host;
 mod icons;
 mod images;
+mod scroll;
 mod tasks;
 mod text_input;
 mod view;
 pub use data::{set_data, Scope, Value};
 pub use tasks::{post_ui, run_ui_tasks, set_waker};
+/// Gesture scrolling: the shell turns a one-finger drag over a `ScrollArea` into [`scroll_by`] on the id it got from
+/// [`Painter::resolve_drag`]. The engine clamps the offset and re-rasterises; a drag over no scroll area pans the
+/// host controls (a map) as before. An app may also jump an area to its newest content with [`scroll_to_end`] on the
+/// id [`scroll_area_id`] gives it (the complement to authoring `ScrollArea Anchor="End"`).
+pub use scroll::{scroll_by, scroll_to_end};
+pub use view::scroll_area_id;
 /// Text input of the general input controls: the shells translate keys into [`InputKey`] and pass them to
 /// [`input_key`]; apps read and set field values ([`input_value`], [`input_set_value`]) and may move the focus.
 pub use text_input::{
@@ -30,8 +37,12 @@ pub use text_input::{
     set_value as input_set_value, value as input_value, FieldSpec, Key as InputKey,
 };
 pub use host::{register_host_control, HostCanvas, HostControl, HostElement, HostRect};
-pub use images::{decode_jpeg, register_image};
-pub use view::{hit_test, render_view, view_hits, Hit, Rgba};
+/// Images an `Image="…"` box shows: [`register_image`] for an app's embedded ('static) JPEG, and
+/// [`register_dynamic_image`] for bytes fetched at runtime (a server thumbnail / avatar / photo), bound per repeater
+/// row with `Image="{Bind key}"`. The dynamic set is byte-capped and LRU-evicted; [`release_images`] frees it when
+/// the app is hidden, and [`unregister_dynamic_image`] drops one key.
+pub use images::{decode_jpeg, register_dynamic_image, register_image, release_images, unregister_dynamic_image};
+pub use view::{hit_test, render_view, view_hits, view_targets, Hit, Rgba, ScrollTarget};
 
 /// The rasteriser the renderer paints with, re-exported so an app's host controls use the very same version.
 pub use tiny_skia;
@@ -78,6 +89,9 @@ pub struct TapEvent {
     pub text: Option<String>,
     /// The key behind an `OnKeyDown` / `OnSearch` (`"Enter"`); `None` otherwise.
     pub key: Option<String>,
+    /// The `Repeater` item index of the tapped element (the innermost repeater when nested), so the app knows which
+    /// row of a bound list was tapped; `None` for an element outside any repeater or for a keyboard event.
+    pub item: Option<usize>,
 }
 
 /// Tell the text input which editable fields the view on screen has (from its [`view_hits`]): their declarations,
@@ -194,6 +208,8 @@ pub struct Painter {
     key: Option<(usize, usize, u32, u32, u64, u64)>,
     /// The tappable targets of the view currently in the target, for [`Self::resolve_tap`] (same geometry as drawn).
     hits: Vec<Hit>,
+    /// The scrollable areas of the view currently in the target, for [`Self::resolve_drag`] (same geometry as drawn).
+    scrolls: Vec<ScrollTarget>,
 }
 
 impl Painter {
@@ -258,7 +274,17 @@ impl Painter {
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
-        Ok(Self { pipeline, layout, sampler, tex_format, target: None, safe_area: None, key: None, hits: Vec::new() })
+        Ok(Self {
+            pipeline,
+            layout,
+            sampler,
+            tex_format,
+            target: None,
+            safe_area: None,
+            key: None,
+            hits: Vec::new(),
+            scrolls: Vec::new(),
+        })
     }
 
     /// Resolve a touch at `(x, y)` (physical px) against the view currently on screen, updating the keyboard focus and
@@ -276,7 +302,19 @@ impl Painter {
         }
         text_input::blur();
         let handler = hit.events.iter().find(|(e, _)| e == "Click").map(|(_, h)| h.clone()).unwrap_or_default();
-        Tap::Event(TapEvent { name: hit.name.clone(), handler, x, y, text: None, key: None })
+        Tap::Event(TapEvent { name: hit.name.clone(), handler, x, y, text: None, key: None, item: hit.item })
+    }
+
+    /// Resolve where a one-finger drag starting at `(x, y)` (physical px) should go: the id of the innermost
+    /// scrollable `ScrollArea` under the finger (so the shell scrolls THAT area with [`scroll_by`]), or `None` when
+    /// nothing scrollable is under the finger (so the shell pans the host controls - a map - as before). The scrolls
+    /// are in paint order, so the last match is the innermost.
+    pub fn resolve_drag(&self, x: f32, y: f32) -> Option<u64> {
+        self.scrolls
+            .iter()
+            .rev()
+            .find(|s| s.rect.contains(x, y) && scroll::is_scrollable(s.id))
+            .map(|s| s.id)
     }
 
     /// Set the safe-area insets (top: status bar / notch / Dynamic Island, bottom: home indicator / gesture bar)
@@ -303,14 +341,19 @@ impl Painter {
         // The data context contributes to the key, so a changed binding / repeater list re-rasterises.
         let state_version = crate::host::version()
             .wrapping_add(crate::data::version().wrapping_mul(1_000_003))
-            .wrapping_add(crate::text_input::version().wrapping_mul(1_000_033));
+            .wrapping_add(crate::text_input::version().wrapping_mul(1_000_033))
+            .wrapping_add(crate::scroll::version().wrapping_mul(1_000_037))
+            .wrapping_add(crate::images::version().wrapping_mul(1_000_039));
         let key = (src.as_ptr() as usize, src.len(), width, height, insets, state_version);
         if self.key != Some(key) || self.target.is_none() {
             let pixmap =
                 render_view(src, width, height, font, self.safe_area).ok_or("cannot allocate the view pixmap")?;
-            // Capture the tappable targets of this frame (same layout), for resolve_tap between frames, and tell the
-            // text input which editable fields this view has (for Enter's next-field and the fields' events).
-            self.hits = view_hits(src, width, height, font, self.safe_area);
+            // Capture the tappable targets and scrollable areas of this frame (same layout), for resolve_tap /
+            // resolve_drag between frames, and tell the text input which editable fields this view has (for Enter's
+            // next-field and the fields' events).
+            let (hits, scrolls) = view_targets(src, width, height, font, self.safe_area);
+            self.hits = hits;
+            self.scrolls = scrolls;
             register_input_fields(&self.hits);
             let stale = self.target.as_ref().is_none_or(|t| t.width != width || t.height != height);
             if stale {
@@ -383,10 +426,61 @@ impl Painter {
 /// exercises the shared control vocabulary; no module's app lives here (each ships its own in `<module>/mobile`).
 pub const SAMPLE_KBVIEW: &str = include_str!("views/home.kbview");
 
-/// The renderer's own sample as an [`App`]: what the shells' standalone demo build runs, to try the engine and a
-/// shell without any module.
-pub const SAMPLE_APP: App =
-    App { id: "sample", label: "Kubuno", views: &[SAMPLE_KBVIEW], setup: no_setup, on_event: None, view_index: None };
+/// A second sample screen: a long list inside a `ScrollArea`, authored in the same shared vocabulary. A fixed header
+/// stays put while the finger drags the Repeater-driven list; tapping a row logs its index to prove the hit-testing
+/// follows the scroll offset.
+pub const SCROLL_DEMO_KBVIEW: &str = include_str!("views/scroll_demo.kbview");
 
-/// An app with no host control or image to register.
-fn no_setup() {}
+/// The binding-primitives sample screen, authored in the shared vocabulary: a `Repeater` of rows each with a bound
+/// server image (`Image="{Bind thumb}"`), a bound colour (`BackColor`/`ForeColor`), and a conditional element
+/// (`Icon Visible="{Bind starred}"`), inside a `ScrollArea Anchor="End"` that opens on the newest row. The standalone
+/// demo shows it so the four foundational primitives can be tried without any module.
+pub const PRIMITIVES_DEMO_KBVIEW: &str = include_str!("views/primitives_demo.kbview");
+
+/// A small JPEG the primitives demo registers as its rows' (dynamic) images, standing in for the server thumbnails a
+/// real app downloads. Reused across rows under distinct keys to exercise the per-row `Image="{Bind …}"` binding and
+/// the dynamic image registry.
+const DEMO_JPEG: &[u8] = include_bytes!("../tests/fixtures/sample.jpg");
+
+/// The renderer's own sample as an [`App`]: what the shells' standalone demo build runs, to try the engine and a
+/// shell without any module. It shows the binding-primitives sample, seeding its rows and registering their images.
+pub const SAMPLE_APP: App = App {
+    id: "sample",
+    label: "Kubuno",
+    views: &[PRIMITIVES_DEMO_KBVIEW],
+    setup: seed_primitives_demo,
+    on_event: Some(log_tapped_row),
+    view_index: None,
+};
+
+/// Seed the primitives demo with 24 rows and register their images, so the standalone demo exercises every binding
+/// primitive at once: a per-row dynamic image, a per-row bound colour, a conditional star, and an end-anchored
+/// scroll area long enough to drag.
+fn seed_primitives_demo() {
+    let rows = (1..=24)
+        .map(|i| {
+            let key = format!("thumb{i}");
+            // Every row but each fifth registers an image; the others leave the box showing its background colour,
+            // which also proves an unresolved image key falls back cleanly.
+            let has_image = i % 5 != 0;
+            if has_image {
+                register_dynamic_image(&key, DEMO_JPEG);
+            }
+            let starred = i % 3 == 0; // a conditional star on every third row
+            Scope::new()
+                .set("thumb", if has_image { key } else { String::new() })
+                .set("title", format!("Élément {i}"))
+                .set("detail", format!("Ligne {i} - image, couleur et visibilité liées"))
+                .set("starred", if starred { "true" } else { "false" })
+                .set("row_bg", if starred { "#fff7e0" } else { "#ffffff" })
+                .set("title_color", if i % 4 == 0 { "#1a73e8" } else { "#202124" })
+        })
+        .collect();
+    set_data(Scope::new().list("rows", rows));
+}
+
+/// The sample's only event: log which row was tapped. A tap after scrolling then shows that the hit-testing used the
+/// scroll offset (the correct `item` is reported).
+fn log_tapped_row(ev: &TapEvent) {
+    log::info!("KUBUNO: sample tap -> {:?} item={:?}", ev.name, ev.item);
+}

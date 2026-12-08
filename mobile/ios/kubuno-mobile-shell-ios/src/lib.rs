@@ -14,7 +14,9 @@ pub use secret_store::KeychainSecretStore;
 
 use std::sync::Arc;
 
-use kubuno_mobile_render::{input_focused, input_key, App, FontHandle, InputKey, Painter, Tap};
+use kubuno_mobile_render::{
+    gesture_pan, input_focused, input_key, scroll_by, App, FontHandle, InputKey, Painter, Tap,
+};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Touch, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -33,11 +35,24 @@ struct Gpu {
 }
 
 /// The winit application: the GPU once the window exists, the app (its screens, event handling and screen choice)
-/// and the shell's own cycling index (used only until the app is wired with `view_index`).
+/// and the shell's own cycling index (used only until the app is wired with `view_index`), plus the one-finger
+/// drag state (a tap fires on release when the finger did not move; a drag scrolls a `ScrollArea` under it or pans
+/// the host controls).
 struct Shell {
     gpu: Option<Gpu>,
     app: App,
     idx: usize,
+    /// The finger id of the drag in progress (one finger tracked; extra fingers are ignored - no pinch here yet).
+    finger: Option<u64>,
+    /// Where the tracked finger went down, and its last position (physical px).
+    down: Option<(f32, f32)>,
+    last: (f32, f32),
+    /// Whether the tracked finger has moved past the tap threshold (then it is a drag, not a tap).
+    moved: bool,
+    /// Whether this drag's target has been resolved yet (once per gesture).
+    drag_resolved: bool,
+    /// The scroll area this drag scrolls (its id), or `None` to pan the host controls.
+    scroll: Option<u64>,
 }
 
 impl ApplicationHandler for Shell {
@@ -76,33 +91,8 @@ impl ApplicationHandler for Shell {
                     g.window.request_redraw();
                 }
             }
-            // A tap (down edge of a touch): the app resolves and handles it when wired, else the demo advances.
-            WindowEvent::Touch(Touch { phase: TouchPhase::Started, location, .. }) => {
-                let (x, y) = (location.x as f32, location.y as f32);
-                match self.app.on_event {
-                    Some(on_event) => {
-                        if let Some(g) = self.gpu.as_ref() {
-                            match g.painter.resolve_tap(x, y) {
-                                Tap::Event(ev) => {
-                                    log::info!("KUBUNO: tap -> {:?} / {}", ev.name, ev.handler);
-                                    on_event(&ev);
-                                }
-                                // A hardware or Simulator keyboard types into the field at once; showing the on-screen
-                                // iOS keyboard (a UIKeyInput first responder) is still to come.
-                                Tap::Focused => log::info!("KUBUNO: tap -> focus text field"),
-                                Tap::Ignored => {}
-                            }
-                        }
-                    }
-                    None => {
-                        self.idx = (self.idx + 1) % self.app.views.len();
-                        log::info!("KUBUNO: tap -> view {}/{}", self.idx + 1, self.app.views.len());
-                    }
-                }
-                if let Some(g) = self.gpu.as_ref() {
-                    g.window.request_redraw();
-                }
-            }
+            // A touch: a drag scrolls / pans (on Moved); a tap fires on release when the finger did not move.
+            WindowEvent::Touch(touch) => self.on_touch(touch),
             // Keyboard input (a hardware or Simulator keyboard) while a field is focused: the shell only translates the
             // key; the engine edits the field and returns the events the view declared, which go to the app.
             WindowEvent::KeyboardInput { event, .. }
@@ -142,6 +132,90 @@ impl ApplicationHandler for Shell {
     // A worker thread posted a UI task and woke the loop (through the event-loop proxy): run it and redraw.
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
         kubuno_mobile_render::run_ui_tasks();
+        if let Some(g) = self.gpu.as_ref() {
+            g.window.request_redraw();
+        }
+    }
+}
+
+impl Shell {
+    /// Handle a touch: track one finger, scroll / pan on drag, and fire a tap on release when it did not move.
+    fn on_touch(&mut self, t: Touch) {
+        // A drag beyond this many physical px is a drag, not a tap.
+        const SLOP: f32 = 10.0;
+        let (x, y) = (t.location.x as f32, t.location.y as f32);
+        match t.phase {
+            TouchPhase::Started => {
+                // Track the first finger down; ignore extra fingers (no pinch here yet).
+                if self.finger.is_none() {
+                    self.finger = Some(t.id);
+                    self.down = Some((x, y));
+                    self.last = (x, y);
+                    self.moved = false;
+                    self.drag_resolved = false;
+                    self.scroll = None;
+                }
+            }
+            TouchPhase::Moved if self.finger == Some(t.id) => {
+                let (dx, dy) = (x - self.last.0, y - self.last.1);
+                self.last = (x, y);
+                let down = self.down.unwrap_or((x, y));
+                if ((x - down.0).powi(2) + (y - down.1).powi(2)).sqrt() > SLOP {
+                    self.moved = true;
+                }
+                // Resolve the drag target once, from where the finger went down.
+                if !self.drag_resolved {
+                    self.scroll = self.gpu.as_ref().and_then(|g| g.painter.resolve_drag(down.0, down.1));
+                    self.drag_resolved = true;
+                }
+                match self.scroll {
+                    Some(id) => {
+                        scroll_by(id, dy);
+                    }
+                    None => gesture_pan(dx, dy),
+                }
+                if let Some(g) = self.gpu.as_ref() {
+                    g.window.request_redraw();
+                }
+            }
+            TouchPhase::Ended if self.finger == Some(t.id) => {
+                if !self.moved {
+                    self.fire_tap(x, y);
+                }
+                self.finger = None;
+                self.down = None;
+            }
+            TouchPhase::Cancelled if self.finger == Some(t.id) => {
+                self.finger = None;
+                self.down = None;
+                self.moved = false;
+            }
+            _ => {}
+        }
+    }
+
+    /// A tap (finger down then up without moving): the app resolves and handles it when wired, else the demo advances.
+    fn fire_tap(&mut self, x: f32, y: f32) {
+        match self.app.on_event {
+            Some(on_event) => {
+                if let Some(g) = self.gpu.as_ref() {
+                    match g.painter.resolve_tap(x, y) {
+                        Tap::Event(ev) => {
+                            log::info!("KUBUNO: tap -> {:?} / {}", ev.name, ev.handler);
+                            on_event(&ev);
+                        }
+                        // A hardware or Simulator keyboard types into the field at once; showing the on-screen iOS
+                        // keyboard (a UIKeyInput first responder) is still to come.
+                        Tap::Focused => log::info!("KUBUNO: tap -> focus text field"),
+                        Tap::Ignored => {}
+                    }
+                }
+            }
+            None => {
+                self.idx = (self.idx + 1) % self.app.views.len();
+                log::info!("KUBUNO: tap -> view {}/{}", self.idx + 1, self.app.views.len());
+            }
+        }
         if let Some(g) = self.gpu.as_ref() {
             g.window.request_redraw();
         }
@@ -372,6 +446,16 @@ pub fn run(app: App) {
     kubuno_mobile_render::set_waker(move || {
         let _ = proxy.send_event(());
     });
-    let mut shell = Shell { gpu: None, app, idx: 0 };
+    let mut shell = Shell {
+        gpu: None,
+        app,
+        idx: 0,
+        finger: None,
+        down: None,
+        last: (0.0, 0.0),
+        moved: false,
+        drag_resolved: false,
+        scroll: None,
+    };
     event_loop.run_app(&mut shell).expect("run app");
 }

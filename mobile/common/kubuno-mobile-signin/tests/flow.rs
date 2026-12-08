@@ -35,7 +35,7 @@ fn type_and_enter(name: &str, text: &str) {
 }
 
 fn tap(handler: &str) {
-    handle(&TapEvent { name: None, handler: handler.into(), x: 0.0, y: 0.0, text: None, key: None });
+    handle(&TapEvent { name: None, handler: handler.into(), x: 0.0, y: 0.0, text: None, key: None, item: None });
 }
 
 fn pump_until(what: &str, cond: impl Fn() -> bool) {

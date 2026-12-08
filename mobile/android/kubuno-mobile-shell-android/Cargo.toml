@@ -26,6 +26,8 @@ kubuno-mobile-account = { workspace = true }
 jni                   = "0.22"
 android-activity      = { workspace = true }
 ndk                  = { workspace = true }
+# The activity jobject android-activity publishes, used to read the status-bar / navigation-bar inset resources.
+ndk-context          = "0.1"
 wgpu                 = { workspace = true }
 raw-window-handle    = { workspace = true }
 pollster             = { workspace = true }

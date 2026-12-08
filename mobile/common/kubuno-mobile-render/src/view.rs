@@ -121,7 +121,7 @@ pub fn render_view(
     // Keep fractional positions: everything is drawn anti-aliased, and rounding a text box down by a fraction
     // of a pixel would make it ellipsize text that fits.
     tree.disable_rounding();
-    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new() };
+    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new(), resolved: HashMap::new(), item_roots: HashMap::new(), view_hash: view_hash(src), scroll_ordinal: 0, scrolls: HashMap::new() };
     let root_node = b.build_el(&root, Slot::Flow)?;
     // The root fills the safe area.
     if let Ok(style) = b.tree.style(root_node) {
@@ -160,6 +160,9 @@ pub struct Hit {
     pub field: Option<FieldSpec>,
     /// For an editable field, its static `Text` (resolved): its value until something is typed.
     pub text: Option<String>,
+    /// The index of the `Repeater` item this element was expanded for, if any (the innermost repeater when nested):
+    /// what tells an app which row of a bound list was tapped. `None` for an element outside any repeater.
+    pub item: Option<usize>,
 }
 
 /// The editable-field declaration of an input control, from the shared vocabulary's attributes: `InputType="Password"`
@@ -200,20 +203,33 @@ fn event_handlers(el: &Element) -> Vec<(String, String)> {
 /// (physical px) and its handlers, in paint order (ancestors before descendants) - so [`hit_test`] can take the last
 /// (topmost) match. Same layout as [`render_view`]; an unparseable or zero-size view has none.
 pub fn view_hits(src: &str, width: u32, height: u32, font: Option<&FontHandle>, safe_area: Option<(f32, f32)>) -> Vec<Hit> {
+    view_targets(src, width, height, font, safe_area).0
+}
+
+/// The tappable targets of a view ([`view_hits`]) together with its scrollable `ScrollArea`s ([`ScrollTarget`]), in
+/// one layout pass. The hit boxes already reflect each `ScrollArea`'s current scroll offset, so a tap on a scrolled
+/// row resolves to the right element and `item`; the scroll targets let the shell route a drag to the right area.
+pub fn view_targets(
+    src: &str,
+    width: u32,
+    height: u32,
+    font: Option<&FontHandle>,
+    safe_area: Option<(f32, f32)>,
+) -> (Vec<Hit>, Vec<ScrollTarget>) {
     if width == 0 || height == 0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let Some(root) = Document::cast(parse(src).syntax()).and_then(|d| d.root_element()) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let dpr = (width as f32 / DESIGN_WIDTH).max(0.1);
     let (top, bottom) = safe_area.unwrap_or((SAFE_TOP * dpr, SAFE_BOTTOM * dpr));
     let safe_h = (height as f32 - top - bottom).max(1.0);
     let mut tree = TaffyTree::new();
     tree.disable_rounding();
-    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new() };
+    let mut b = Builder { tree, els: HashMap::new(), font, dpr, bottom, hosts: RefCell::new(Vec::new()), item_stack: Vec::new(), texts: HashMap::new(), resolved: HashMap::new(), item_roots: HashMap::new(), view_hash: view_hash(src), scroll_ordinal: 0, scrolls: HashMap::new() };
     let Some(root_node) = b.build_el(&root, Slot::Flow) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     if let Ok(style) = b.tree.style(root_node) {
         let mut style = style.clone();
@@ -221,15 +237,46 @@ pub fn view_hits(src: &str, width: u32, height: u32, font: Option<&FontHandle>, 
         let _ = b.tree.set_style(root_node, style);
     }
     b.compute(root_node, width as f32, safe_h);
-    let mut out = Vec::new();
-    b.collect_hits(root_node, 0.0, top, &mut out);
-    out
+    let mut hits = Vec::new();
+    let mut scrolls = Vec::new();
+    b.collect_hits(root_node, 0.0, top, None, None, &mut hits, &mut scrolls);
+    (hits, scrolls)
 }
 
 /// The topmost tappable target containing `(x, y)` (physical px), or `None`. Iterates the paint-ordered list in
 /// reverse so a child wins over the ancestor it sits in.
 pub fn hit_test(hits: &[Hit], x: f32, y: f32) -> Option<&Hit> {
     hits.iter().rev().find(|h| h.rect.contains(x, y))
+}
+
+/// A scrollable `ScrollArea` of a view: its stable id (so its offset survives a re-render) and its laid-out box
+/// (physical px). The shell hit-tests a drag's start point against these to learn which area a one-finger drag
+/// scrolls (see [`crate::scroll`]); a drag over none of them pans the host controls (a map) as before.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollTarget {
+    /// The area's stable scroll id, passed to [`crate::scroll::scroll_by`].
+    pub id: u64,
+    /// Its laid-out box (the viewport), physical px.
+    pub rect: HostRect,
+}
+
+/// A stable per-screen namespace for `ScrollArea` ids (FNV-1a of the view source), so two screens' areas never share
+/// an offset even when they sit at the same position.
+pub(crate) fn view_hash(src: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in src.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// The stable scroll id of the `ScrollArea x:Name="…"` of `src`, matching the id the renderer uses internally. An app
+/// passes it to [`crate::scroll::scroll_to_end`] (or [`crate::scroll_by`]) to drive that area imperatively - e.g. to
+/// jump a chat to its newest message after sending one. The area must carry an `x:Name` (an unnamed area's id is
+/// position-based and not addressable this way).
+pub fn scroll_area_id(src: &str, x_name: &str) -> u64 {
+    view_hash(src) ^ view_hash(x_name)
 }
 
 /// Builds the taffy tree from the element tree, then paints it.
@@ -249,6 +296,26 @@ struct Builder<'a> {
     /// The resolved text of each text node (its `{Bind …}` evaluated at build time, with the item scope then active),
     /// used at paint time when the item scope is gone.
     texts: HashMap<NodeId, String>,
+    /// For each node, the resolved value of any *bound* attribute whose binding must be evaluated with the item scope
+    /// that was active at build time (the scope is gone at paint): currently `Image`, `BackColor`, `ForeColor`. A
+    /// literal (non-`{Bind}`) attribute is not stored - paint reads it straight from the element.
+    resolved: HashMap<NodeId, HashMap<String, String>>,
+    /// For each node that is a top-level child of a `Repeater` template expansion, the item index it was built for.
+    /// The index flows down to its descendants during hit collection, so a tap on any part of a row knows its row.
+    item_roots: HashMap<NodeId, usize>,
+    /// The per-screen namespace for this view's `ScrollArea` ids (FNV of the source).
+    view_hash: u64,
+    /// How many `ScrollArea`s have been built so far: each gets a position-stable id within the screen.
+    scroll_ordinal: u32,
+    /// The stable scroll id of each `ScrollArea` layout node, so paint and hit collection apply its offset.
+    scrolls: HashMap<NodeId, u64>,
+}
+
+/// Whether a resolved `Visible` value counts as shown. Falsy = empty, `false`, `0`, `no`, `off` (case-insensitive,
+/// trimmed); everything else (including a plain non-empty string) is truthy. An absent bound key resolves to the
+/// empty string, so a missing flag hides the element.
+fn is_truthy(value: &str) -> bool {
+    !matches!(value.trim().to_ascii_lowercase().as_str(), "" | "false" | "0" | "no" | "off")
 }
 
 /// If `raw` is a binding (`{Bind path}` or `{Binding Path=path}` / `{Binding path}`), its path; else `None`.
@@ -294,6 +361,24 @@ impl Builder<'_> {
     /// A text element's resolved text (its `Text` attribute or inline content, with any `{Bind …}` evaluated).
     fn text_of(&self, el: &Element) -> String {
         self.resolve(&label_text(el))
+    }
+
+    /// Resolve the *bound* attributes whose value must be evaluated with the current repeater item scope (gone at
+    /// paint time) and stash them per node: `Image` (the source key), `BackColor` and `ForeColor` (colours). A
+    /// literal (non-`{Bind}`) attribute is left for paint to read straight from the element. Called from the build
+    /// wrapper, so the item scope that was active when the element was built is the one that resolves it.
+    fn record_bound_attrs(&mut self, node: NodeId, el: &Element) {
+        let mut found: HashMap<String, String> = HashMap::new();
+        for name in ["Image", "BackColor", "ForeColor"] {
+            if let Some(raw) = attr(el, name) {
+                if binding_path(&raw).is_some() {
+                    found.insert(name.to_string(), self.resolve(&raw));
+                }
+            }
+        }
+        if !found.is_empty() {
+            self.resolved.insert(node, found);
+        }
     }
 
     // ── Layout ───────────────────────────────────────────────────────────────────────────────────────────
@@ -351,8 +436,28 @@ impl Builder<'_> {
         Some(node)
     }
 
-    /// Build the layout node of `el` (and its subtree).
+    /// Build the layout node of `el` (and its subtree), honouring a `Visible` binding and recording its bound
+    /// attributes for paint.
+    ///
+    /// `Visible` is the view vocabulary's conditional: a `Visible="{Bind flag}"` (or a literal `Visible="false"`)
+    /// that resolves to a falsy value (`false`/`0`/`no`/`off`/empty, or an absent bound key) drops the element
+    /// entirely - it is never laid out, painted or hit-tested, and the layout collapses as if it were absent. This
+    /// is the engine's answer to showing an element only when a bound flag is set (an unread dot, a star, a chat
+    /// bubble's sender name), without the per-condition `Repeater` workarounds the apps used.
     fn build_el(&mut self, el: &Element, slot: Slot) -> Option<NodeId> {
+        if let Some(raw) = attr(el, "Visible") {
+            if !is_truthy(&self.resolve(&raw)) {
+                return None;
+            }
+        }
+        let node = self.build_el_inner(el, slot)?;
+        self.record_bound_attrs(node, el);
+        Some(node)
+    }
+
+    /// Build the layout node of `el` (and its subtree). The `build_el` wrapper handles `Visible` and bound-attribute
+    /// recording around this.
+    fn build_el_inner(&mut self, el: &Element, slot: Slot) -> Option<NodeId> {
         let d = self.dpr;
         let name = el.name().unwrap_or_default();
         match name.as_str() {
@@ -378,10 +483,12 @@ impl Builder<'_> {
                 let items = path.map(|p| self.lookup_list(&p)).unwrap_or_default();
                 let templates: Vec<Element> = el.children().collect();
                 let mut kids: Vec<NodeId> = Vec::new();
-                for item in items {
+                for (idx, item) in items.into_iter().enumerate() {
                     self.item_stack.push(item);
                     for t in &templates {
                         if let Some(n) = self.build_el(t, slot) {
+                            // Tag this item's root node with its index; descendants inherit it in `collect_hits`.
+                            self.item_roots.insert(n, idx);
                             kids.push(n);
                         }
                     }
@@ -496,6 +603,14 @@ impl Builder<'_> {
                     el.children().filter_map(|c| self.build_el(&c, Slot::ScrollChild)).collect();
                 let node = self.tree.new_with_children(style, &kids).ok()?;
                 self.els.insert(node, el.clone());
+                // Give this ScrollArea a position-stable id within the screen (an `x:Name` overrides the ordinal, so a
+                // named area keeps its offset even if other areas appear around it) so its offset survives re-renders.
+                let id = match attr(el, "x:Name") {
+                    Some(name) => self.view_hash ^ view_hash(&name),
+                    None => self.view_hash ^ (self.scroll_ordinal as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                };
+                self.scroll_ordinal += 1;
+                self.scrolls.insert(node, id);
                 Some(node)
             }
             // A Panel / UserControl / Card / unknown box.
@@ -613,10 +728,12 @@ impl Builder<'_> {
         };
         let name = el.name().unwrap_or_default();
         let text_override = self.texts.get(&node).map(String::as_str);
-        self.paint_element(el, &name, x, y, w, h, pm, clip, text_override);
+        let resolved = self.resolved.get(&node);
+        self.paint_element(el, &name, x, y, w, h, pm, clip, text_override, resolved);
 
         if name == "ScrollArea" {
-            // Clip the scrolled content to the viewport.
+            // Shift the content up by the current scroll offset, clipped to the viewport.
+            let offset = self.scroll_offset(node, h);
             let mask = sk::Mask::new(pm.width(), pm.height()).and_then(|mut m| {
                 let r = sk::Rect::from_xywh(x, y, w.max(1.0), h.max(1.0))?;
                 m.fill_path(&sk::PathBuilder::from_rect(r), sk::FillRule::Winding, false, sk::Transform::identity());
@@ -630,7 +747,7 @@ impl Builder<'_> {
                 Some(m)
             });
             for c in children {
-                self.paint(c, x, y, pm, mask.as_ref().or(clip));
+                self.paint(c, x, y - offset, pm, mask.as_ref().or(clip));
             }
         } else {
             for c in children {
@@ -639,22 +756,84 @@ impl Builder<'_> {
         }
     }
 
+    /// The total laid-out height of a `ScrollArea`'s content (physical px): the bottom edge of its lowest child plus
+    /// its own bottom padding. The children keep their natural size (they do not shrink to the viewport), so this is
+    /// the full scroll height; their positions are relative to this node, so the extent is in its own space.
+    fn content_height(&self, node: NodeId) -> f32 {
+        let mut bottom = 0.0_f32;
+        for c in self.tree.children(node).unwrap_or_default() {
+            if let Ok(l) = self.tree.layout(c) {
+                bottom = bottom.max(l.location.y + l.size.height);
+            }
+        }
+        let pad_bottom = self.els.get(&node).map(|el| four(el, "Padding", self.dpr).3).unwrap_or(0.0);
+        bottom + pad_bottom
+    }
+
+    /// The clamped vertical scroll offset of the `ScrollArea` `node`, given its viewport height `viewport`. Records
+    /// the content and viewport with [`crate::scroll`] (so the stored offset is re-clamped) and returns it; 0 for a
+    /// node that is not a scroll area.
+    fn scroll_offset(&self, node: NodeId, viewport: f32) -> f32 {
+        match self.scrolls.get(&node) {
+            Some(&id) => crate::scroll::clamp_and_get(id, viewport, self.content_height(node), self.anchor_end(node)),
+            None => 0.0,
+        }
+    }
+
+    /// Whether the `ScrollArea` `node` anchors to the end (`Anchor="End"`): it opens on the newest content and stays
+    /// pinned there while content grows, until the user scrolls up (see [`crate::scroll::clamp_and_get`]).
+    fn anchor_end(&self, node: NodeId) -> bool {
+        self.els.get(&node).and_then(|el| attr(el, "Anchor")).as_deref() == Some("End")
+    }
+
     /// Collect the tappable targets of `node`'s subtree (same geometry as [`Self::paint`]): every element with an
-    /// `x:Name` or an event attribute, with its absolute box. Ancestors before descendants.
-    fn collect_hits(&self, node: NodeId, ox: f32, oy: f32, out: &mut Vec<Hit>) {
+    /// `x:Name` or an event attribute, with its absolute box. Ancestors before descendants. A `ScrollArea` shifts its
+    /// descendants up by its scroll offset (so a tap resolves to the row actually on screen) and records itself as a
+    /// [`ScrollTarget`] (so the shell can route a drag to it).
+    #[allow(clippy::too_many_arguments)]
+    fn collect_hits(
+        &self,
+        node: NodeId,
+        ox: f32,
+        oy: f32,
+        item: Option<usize>,
+        clip: Option<HostRect>,
+        out: &mut Vec<Hit>,
+        scrolls: &mut Vec<ScrollTarget>,
+    ) {
         let Ok(l) = self.tree.layout(node) else { return };
         let (x, y, w, h) = (ox + l.location.x, oy + l.location.y, l.size.width, l.size.height);
+        // A repeater item root switches the current item index; its descendants keep it.
+        let item = self.item_roots.get(&node).copied().or(item);
         if let Some(el) = self.els.get(&node) {
             let name = attr(el, "x:Name");
             let events = event_handlers(el);
             let field = field_spec(el);
             if name.is_some() || !events.is_empty() || field.is_some() {
-                let text = field.as_ref().map(|_| self.resolve(&attr(el, "Text").unwrap_or_default()));
-                out.push(Hit { name, events, rect: HostRect { x, y, w, h }, field, text });
+                // Clip the hit box to the enclosing scroll viewport (as paint clips the pixels): a row scrolled out of
+                // sight catches no taps.
+                let rect = HostRect { x, y, w, h };
+                if let Some(rect) = clip.map_or(Some(rect), |c| rect.intersect(c)) {
+                    let text = field.as_ref().map(|_| self.resolve(&attr(el, "Text").unwrap_or_default()));
+                    out.push(Hit { name, events, rect, field, text, item });
+                }
             }
         }
+        // A scroll area records its (clipped) viewport, narrows the clip for its descendants, and offsets them so
+        // their hit boxes match what is on screen.
+        let (child_oy, child_clip) = match self.scrolls.get(&node) {
+            Some(&id) => {
+                let view = HostRect { x, y, w, h };
+                let view = clip.map_or(Some(view), |c| view.intersect(c));
+                if let Some(view) = view {
+                    scrolls.push(ScrollTarget { id, rect: view });
+                }
+                (y - crate::scroll::clamp_and_get(id, h, self.content_height(node), self.anchor_end(node)), view.or(clip))
+            }
+            None => (y, clip),
+        };
         for c in self.tree.children(node).unwrap_or_default() {
-            self.collect_hits(c, x, y, out);
+            self.collect_hits(c, x, child_oy, item, child_clip, out, scrolls);
         }
     }
 
@@ -689,17 +868,18 @@ impl Builder<'_> {
         pm: &mut sk::Pixmap,
         clip: Option<&sk::Mask>,
         text_override: Option<&str>,
+        resolved: Option<&HashMap<String, String>>,
     ) {
         let d = self.dpr;
         let font = self.font;
         let grey = Rgba::rgb(0x5f, 0x63, 0x68);
         match name {
             "Label" | "TextBlock" => {
-                self.paint_box(el, x, y, w, h, pm, clip);
+                self.paint_box(el, x, y, w, h, pm, clip, resolved);
                 let p = four(el, "Padding", d);
                 let (ix, iy, iw, ih) = (x + p.0, y + p.1, w - p.0 - p.2, h - p.1 - p.3);
                 let px = role_px(attr(el, "Role").as_deref()) * d;
-                let color = attr_color(el, "ForeColor").unwrap_or(INK);
+                let color = color_override(resolved, el, "ForeColor").unwrap_or(INK);
                 let text = text_override.map(str::to_string).unwrap_or_else(|| label_text(el));
                 if text.is_empty() {
                     return;
@@ -848,28 +1028,41 @@ impl Builder<'_> {
                     }
                 }
                 // A container: its box (shadow, background, border); children are painted by the caller.
-                None => self.paint_box(el, x, y, w, h, pm, clip),
+                None => self.paint_box(el, x, y, w, h, pm, clip, resolved),
             },
         }
     }
 
     /// An element's box: its elevation shadow, its `BackColor` (or `Surface`) rounded to `CornerRadius`, its border.
+    /// `BackColor` and the `Image` source key may be bound (`{Bind …}`); their resolved per-node values arrive in
+    /// `resolved`.
     #[allow(clippy::too_many_arguments)]
-    fn paint_box(&self, el: &Element, x: f32, y: f32, w: f32, h: f32, pm: &mut sk::Pixmap, clip: Option<&sk::Mask>) {
+    fn paint_box(
+        &self,
+        el: &Element,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        pm: &mut sk::Pixmap,
+        clip: Option<&sk::Mask>,
+        resolved: Option<&HashMap<String, String>>,
+    ) {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
         let d = self.dpr;
         let radius = (attr_f32(el, "CornerRadius").unwrap_or(0.0) * d).min(w / 2.0).min(h / 2.0);
-        let bg = attr_color(el, "BackColor").or_else(|| surface_color(attr(el, "Surface").as_deref()));
+        let bg = color_override(resolved, el, "BackColor").or_else(|| surface_color(attr(el, "Surface").as_deref()));
         if let Some(level) = elevation_level(attr(el, "Elevation").as_deref()) {
             draw_shadow(pm, x, y, w, h, radius, level, d, clip);
         }
         if let Some(bg) = bg {
             fill_rrect(pm, x, y, x + w, y + h, radius, bg, clip);
         }
-        // A photo background (`Image="key"`): the decoded image, cover-fit and clipped to the box.
-        if let Some(key) = attr(el, "Image") {
+        // A photo background (`Image="key"` or `Image="{Bind key}"`): the decoded image, cover-fit and clipped to the
+        // box. The key may be bound per repeater row (resolved at build time).
+        if let Some(key) = attr_override(resolved, el, "Image") {
             if let Some(img) = crate::images::image(&key) {
                 draw_image_cover(pm, x, y, w, h, radius, &img, clip);
             }
@@ -1360,7 +1553,24 @@ fn surface_color(surface: Option<&str>) -> Option<Rgba> {
 
 /// Resolve a Kubuno colour value: a theme token (default-theme values) or a literal `#RRGGBB`/`#AARRGGBB`.
 fn attr_color(el: &Element, name: &str) -> Option<Rgba> {
-    let v = attr(el, name)?;
+    parse_color(&attr(el, name)?)
+}
+
+/// The colour of a possibly-bound colour attribute: the value resolved from the repeater item scope at build time
+/// ([`Builder::record_bound_attrs`]) when the attribute was a `{Bind …}`, else the element's literal value. So
+/// `BackColor="{Bind row_bg}"` / `ForeColor="{Bind sender_color}"` paint a per-row colour from the data.
+fn color_override(resolved: Option<&HashMap<String, String>>, el: &Element, name: &str) -> Option<Rgba> {
+    attr_override(resolved, el, name).and_then(|v| parse_color(&v))
+}
+
+/// The value of attribute `name`, preferring a resolved (bound) override recorded for this node over the element's
+/// literal attribute.
+fn attr_override(resolved: Option<&HashMap<String, String>>, el: &Element, name: &str) -> Option<String> {
+    resolved.and_then(|m| m.get(name).cloned()).or_else(|| attr(el, name))
+}
+
+/// Resolve a Kubuno colour string: a theme token (default-theme values) or a literal `#RRGGBB`/`#AARRGGBB`.
+fn parse_color(v: &str) -> Option<Rgba> {
     let v = v.trim();
     if v.starts_with('#') {
         return parse_hex_color(v);
@@ -1543,14 +1753,140 @@ mod tests {
           </Panel>"#;
         // The template is built once per item, with each item scope active for its `{Bind name}`.
         let hits = view_hits(src, 390, 800, None, Some((0.0, 0.0)));
-        assert_eq!(hits.iter().filter(|h| h.name.as_deref() == Some("row")).count(), 3);
+        let rows: Vec<&Hit> = hits.iter().filter(|h| h.name.as_deref() == Some("row")).collect();
+        assert_eq!(rows.len(), 3);
+        // Each expanded row carries its item index, in order, so a tap knows which record it hit.
+        assert_eq!(rows.iter().map(|h| h.item).collect::<Vec<_>>(), vec![Some(0), Some(1), Some(2)]);
         assert!(render_view(src, 390, 800, None, Some((0.0, 0.0))).is_some());
+    }
+
+    #[test]
+    fn scroll_area_offsets_its_content_and_its_hit_mapping() {
+        use crate::{scroll, set_data, Scope};
+        // 30 rows of 40 px inside a 300 px viewport: 1200 px of content, so it can scroll.
+        let rows: Vec<Scope> = (0..30).map(|i| Scope::new().set("n", format!("row {i}"))).collect();
+        set_data(Scope::new().list("rows", rows));
+        let src = r#"<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x" Layout="Absolute">
+            <ScrollArea X="0" Y="0" Width="390" Height="300">
+              <Repeater Items="rows">
+                <Stack x:Name="row" OnClick="pick" Height="40"><Label Text="{Bind n}"/></Stack>
+              </Repeater>
+            </ScrollArea>
+          </Panel>"#;
+        // 390 px wide = 1 physical px per design px; no safe area.
+        let (_, scrolls) = view_targets(src, 390, 300, None, Some((0.0, 0.0)));
+        assert_eq!(scrolls.len(), 1, "one scroll area");
+        let id = scrolls[0].id;
+        assert!(scroll::is_scrollable(id), "1200 px of content in a 300 px box scrolls");
+        // The row shown at a given y, resolved against the current offset (re-lays the view out each time).
+        let item_at = |y: f32| {
+            hit_test(&view_targets(src, 390, 300, None, Some((0.0, 0.0))).0, 10.0, y).and_then(|h| h.item)
+        };
+        assert_eq!(item_at(20.0), Some(0), "at the top, row 0 is under y=20");
+        assert_eq!(item_at(290.0), Some(7), "row 7 (280..320) is the last partly visible one");
+        // Drag the finger up 200 px: the content scrolls up by 200, so row 5 (200..240) is now under y=20.
+        assert!(scroll::scroll_by(id, -200.0));
+        assert_eq!(item_at(20.0), Some(5), "after scrolling, the tap maps to the scrolled-in row");
+        // Dragging far past the bottom clamps; the last row (29) becomes reachable and nothing is lost below it.
+        scroll::scroll_by(id, -100_000.0);
+        assert_eq!(item_at(290.0), Some(29), "clamped at the bottom, the last row sits at the viewport bottom");
+        assert!(render_view(src, 390, 300, None, Some((0.0, 0.0))).is_some());
     }
 
     #[test]
     fn renders_the_sample_and_an_empty_view_without_panicking() {
         assert!(render_view(crate::SAMPLE_KBVIEW, 1080, 2340, None, None).is_some());
         assert!(render_view("", 100, 100, None, None).is_some());
+    }
+
+    #[test]
+    fn visibility_binding_and_literal_hide_an_element_entirely() {
+        use crate::{set_data, Scope};
+        assert!(is_truthy("yes") && is_truthy("1") && is_truthy("true"));
+        assert!(!is_truthy("") && !is_truthy("false") && !is_truthy("0") && !is_truthy(" Off "));
+        // Three rows, each with a `starred` flag: true, false, and absent (so it resolves to empty = hidden).
+        set_data(Scope::new().list(
+            "rows",
+            vec![Scope::new().set("starred", "true"), Scope::new().set("starred", "false"), Scope::new()],
+        ));
+        let src = r#"<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x">
+            <Repeater Items="rows">
+              <Stack x:Name="row" Height="40">
+                <Icon x:Name="star" Name="Star" Size="20" Visible="{Bind starred}"/>
+              </Stack>
+            </Repeater>
+          </Panel>"#;
+        let hits = view_hits(src, 390, 800, None, Some((0.0, 0.0)));
+        assert_eq!(hits.iter().filter(|h| h.name.as_deref() == Some("row")).count(), 3, "every row is laid out");
+        let stars: Vec<&Hit> = hits.iter().filter(|h| h.name.as_deref() == Some("star")).collect();
+        assert_eq!(stars.len(), 1, "only the row whose flag is truthy keeps its star");
+        assert_eq!(stars[0].item, Some(0), "it is the first row's star");
+        // A literal `Visible="false"` also drops the element; `Visible="true"` keeps it.
+        let lit = r#"<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x" Layout="Absolute">
+            <Stack x:Name="a" Visible="false" X="0" Y="0" Width="10" Height="10"/>
+            <Stack x:Name="b" Visible="true" X="0" Y="20" Width="10" Height="10"/>
+          </Panel>"#;
+        let hits = view_hits(lit, 390, 400, None, Some((0.0, 0.0)));
+        assert!(hits.iter().all(|h| h.name.as_deref() != Some("a")), "Visible=false is absent");
+        assert!(hits.iter().any(|h| h.name.as_deref() == Some("b")), "Visible=true is present");
+    }
+
+    #[test]
+    fn bound_colour_paints_the_resolved_per_row_colour() {
+        use crate::{set_data, Scope};
+        set_data(Scope::new().set("bg", "#ff0000"));
+        let src = r#"<Panel xmlns="https://kubuno.com/views" Layout="Absolute">
+            <Stack X="0" Y="0" Width="390" Height="100" BackColor="{Bind bg}"/>
+          </Panel>"#;
+        let pm = render_view(src, 390, 400, None, Some((0.0, 0.0))).expect("render");
+        let p = pm.pixel(10, 10).expect("pixel");
+        assert_eq!((p.red(), p.green(), p.blue()), (0xff, 0x00, 0x00), "BackColor bound to #ff0000 is painted");
+    }
+
+    #[test]
+    fn a_bound_image_resolves_per_repeater_row() {
+        use crate::{register_dynamic_image, set_data, Scope};
+        const JPEG: &[u8] = include_bytes!("../tests/fixtures/sample.jpg");
+        register_dynamic_image("row_a", JPEG);
+        // row_b has no registered image: its box keeps its blue background.
+        set_data(Scope::new().list(
+            "rows",
+            vec![Scope::new().set("thumb", "row_a"), Scope::new().set("thumb", "row_b")],
+        ));
+        let src = r##"<Stack xmlns="https://kubuno.com/views" Direction="TopToBottom">
+            <Repeater Items="rows">
+              <Stack Image="{Bind thumb}" BackColor="#0000ff" Width="390" Height="100"/>
+            </Repeater>
+          </Stack>"##;
+        // 390 px wide => 1 physical px per design px; two 100 px rows stacked from the top.
+        let pm = render_view(src, 390, 220, None, Some((0.0, 0.0))).expect("render");
+        let blue = |x: u32, y: u32| {
+            let p = pm.pixel(x, y).expect("pixel");
+            (p.red(), p.green(), p.blue()) == (0x00, 0x00, 0xff)
+        };
+        assert!(!blue(195, 50), "row 0 shows its bound image over the background");
+        assert!(blue(195, 150), "row 1 has no image for its key: the box keeps its background colour");
+    }
+
+    #[test]
+    fn an_end_anchored_scroll_area_opens_on_the_newest_row() {
+        use crate::{set_data, Scope};
+        let rows: Vec<Scope> = (0..30).map(|i| Scope::new().set("n", format!("row {i}"))).collect();
+        set_data(Scope::new().list("rows", rows));
+        // A unique source (the `Anchor="End"` attribute) so this area's scroll id is fresh for this test.
+        let src = r#"<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x" Layout="Absolute">
+            <ScrollArea x:Name="feed" Anchor="End" X="0" Y="0" Width="390" Height="300">
+              <Repeater Items="rows">
+                <Stack x:Name="row" OnClick="pick" Height="40"><Label Text="{Bind n}"/></Stack>
+              </Repeater>
+            </ScrollArea>
+          </Panel>"#;
+        // 30 rows of 40 px = 1200 px of content in a 300 px viewport (max offset 900). End-anchored, the first
+        // layout opens at the bottom, so the newest row (29) sits at the viewport bottom and row 0 is scrolled off.
+        let hits = view_targets(src, 390, 300, None, Some((0.0, 0.0))).0;
+        let item_at = |y: f32| hit_test(&hits, 10.0, y).and_then(|h| h.item);
+        assert_eq!(item_at(290.0), Some(29), "opens anchored at the end: the newest row is at the bottom");
+        assert_ne!(item_at(10.0), Some(0), "the oldest row is scrolled off the top on open");
     }
 
     #[test]
@@ -1591,6 +1927,11 @@ mod tests {
             hosts: RefCell::new(Vec::new()),
             item_stack: Vec::new(),
             texts: HashMap::new(),
+            resolved: HashMap::new(),
+            item_roots: HashMap::new(),
+            view_hash: 0,
+            scroll_ordinal: 0,
+            scrolls: HashMap::new(),
         };
         let node = b.build_el(&root, Slot::Flow).expect("node");
         let mut style = b.tree.style(node).expect("style").clone();
