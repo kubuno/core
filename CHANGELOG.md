@@ -145,9 +145,14 @@ number at release time, and CI publishes that section as the GitHub Release note
   store, and the live map that uses it are next).
 
 ### Fixed
+- **The mobile account and sign-in libraries appear in the Visual Studio solution.** `kubuno-mobile-account` and
+  `kubuno-mobile-signin` had no project file, so `Kubuno.Core.slnx` did not show them and they could not be built
+  or tested from Visual Studio; they are now listed as `Kubuno.Mobile.Account` and `Kubuno.Mobile.Signin` under
+  **Mobile/Common**, next to the mobile renderer.
 - **Ctrl+wheel zooms the desktop view designer.** In the Visual Studio design preview of a `.kbview`
   (the Direct2D `view_embed` surface), Ctrl+wheel now zooms the view (centred on the pointer) instead of
   scrolling, matching the web/mobile design surface and every other visual editor; the Zoom menu follows.
+- **The desktop framework README names the current release.** `desktop/README.md` now cites version `0.1.6-alpha` and the `desktop-v0.1.6-alpha` tag in its version and dependency examples instead of `0.1.2-alpha`.
 
 ### Changed
 - **The desktop control gallery is a sample application of the core.** The gallery that shows every general control of
