@@ -1,9 +1,14 @@
 //! The Kubuno Android shell: a pure-Rust `NativeActivity` (no Java/Kotlin, no Tauri/webview), shared by every
 //! module's Android app.
 //!
-//! It owns the Android window and the GPU: it builds a `wgpu` surface straight from the NDK `NativeWindow`, loads
-//! a device font, turns touches into gestures and drives the portable renderer ([`kubuno_mobile_render`]). It holds
-//! no app: a module's Android crate (e.g. `maps/mobile/android/kubuno-maps-mobile-android`) defines the
+//! It owns the Android window: it loads a device font, turns touches into gestures and drives the portable renderer
+//! ([`kubuno_mobile_render`]), which paints straight into the window's own buffer - `ANativeWindow_lock` hands out
+//! the next buffer of the window's queue as plain CPU memory (RGBX 8888, the renderer's pixel layout), the renderer
+//! paints the rows that changed, `ANativeWindow_unlockAndPost` shows it. No GPU device, no texture, no copy of the
+//! frame: the window's buffers are the only frame memory. Only the rows a change dirtied are repainted (the window
+//! copies the rest from the previous buffer), and nothing is posted while nothing changes.
+//!
+//! It holds no app: a module's Android crate (e.g. `maps/mobile/android/kubuno-maps-mobile-android`) defines the
 //! `android_main` of its APK and calls [`run`] with its [`App`]. The `standalone` feature (on by default) keeps a
 //! demo `android_main` showing the renderer's sample screen, to try the engine and this shell without any module; a
 //! module's crate depends on this shell with `default-features = false`.
@@ -14,16 +19,23 @@ mod secret_store;
 pub use secret_store::AndroidSecretStore;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use android_activity::input::{Keycode, MetaState};
 use android_activity::{AndroidApp, MainEvent, PollEvent};
 use kubuno_mobile_render::{
-    gesture_pan, gesture_zoom, input_focused, input_key, scroll_by, App, FontHandle, InputKey, Painter, Tap,
+    gesture_pan, gesture_zoom, input_focused, input_key, scroll_by, App, Damage, FontHandle, Frame, InputKey, Tap, ViewRenderer,
 };
-use raw_window_handle::{
-    AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
-};
-use std::time::Duration;
+use ndk::hardware_buffer_format::HardwareBufferFormat;
+use ndk::native_window::{NativeWindow, Rect};
+
+/// Set at build time (`KUBUNO_PERF_LOG=1 cargo apk build …`) to log every presented frame's timing: what was
+/// repainted, the paint time and the post time. Off in normal builds (no logging per frame).
+const PERF_LOG: bool = option_env!("KUBUNO_PERF_LOG").is_some();
+
+/// How long the loop waits for an event while frames are being shown, and once idle.
+const POLL_ACTIVE: Duration = Duration::from_millis(250);
+const POLL_IDLE: Duration = Duration::from_secs(5);
 
 /// Touch-gesture state kept across poll iterations: one finger drags (scrolls a `ScrollArea` under it, else pans the
 /// host controls), two fingers pinch (zoom), a quick tap (no drag) is a tap. The drag target is resolved once per
@@ -47,14 +59,11 @@ fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
 
-/// Everything that only exists once the surface (NativeWindow) is available.
-struct Gpu {
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    painter: Painter,
-    font: Option<FontHandle>,
+/// The window being drawn, while it exists (between `InitWindow` and `TerminateWindow`).
+struct Surface {
+    window: NativeWindow,
+    /// The window's buffers no longer hold what the renderer last painted (new window, resize, redraw request).
+    stale: bool,
 }
 
 /// The standalone demo APK: the renderer's sample screen. A module's own Android crate disables this feature and
@@ -84,7 +93,12 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
     let waker = app.create_waker();
     kubuno_mobile_render::set_waker(move || waker.wake());
 
-    let mut gpu: Option<Gpu> = None;
+    let font = load_system_font();
+    if font.is_none() {
+        log::warn!("KUBUNO: no system font found; text will be skipped");
+    }
+    let mut renderer = ViewRenderer::new();
+    let mut surface: Option<Surface> = None;
     let mut quit = false;
     // The app's screens: tap anywhere to advance to the next one.
     let views = kubuno_app.views;
@@ -96,47 +110,65 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
     let mut touch = Touch::default();
     // Whether the soft keyboard was last asked to show (it follows the text input's focus).
     let mut keyboard_up = false;
+    // When the last frame was shown: the loop polls slowly and frees the renderer's scratch once idle.
+    let mut last_frame = Instant::now();
+    let mut trimmed = false;
 
     while !quit {
         // Apply any results background work posted back to the UI thread (updates the app's state / data context).
         kubuno_mobile_render::run_ui_tasks();
-        // The app chooses the screen from its own state when it is wired (view_index); otherwise the shell cycles.
-        let view_now = kubuno_app.view_index.map(|f| f().min(views.len() - 1)).unwrap_or(view_idx);
-        let current = views[view_now];
-        let (sw, sh) = gpu
+        let (sw, sh) = surface
             .as_ref()
-            .map(|g| (g.config.width as f32, g.config.height as f32))
+            .map(|s| (s.window.width() as f32, s.window.height() as f32))
             .unwrap_or((1080.0, 2340.0));
-        app.poll_events(Some(Duration::from_millis(250)), |event| match event {
+        let idle = last_frame.elapsed() > Duration::from_secs(2);
+        if idle && !trimmed {
+            renderer.trim();
+            trimmed = true;
+        }
+        app.poll_events(Some(if idle { POLL_IDLE } else { POLL_ACTIVE }), |event| match event {
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
-                log::info!("KUBUNO: InitWindow -> creating wgpu surface + renderer");
-                match pollster::block_on(Gpu::new(&app)) {
-                    Ok(g) => {
-                        log::info!("KUBUNO: gpu ready ({}x{})", g.config.width, g.config.height);
-                        gpu = Some(g);
+                surface = app.native_window().and_then(|window| {
+                    // The renderer's layout: premultiplied 8-bit RGBA, opaque (the compositor need not blend it).
+                    if let Err(e) = window.set_buffers_geometry(0, 0, Some(HardwareBufferFormat::R8G8B8X8_UNORM)) {
+                        log::error!("KUBUNO: cannot set the window's buffer format: {e}");
+                        return None;
                     }
-                    Err(e) => log::error!("KUBUNO: gpu init failed: {e}"),
-                }
+                    log::info!("KUBUNO: window {}x{} (CPU buffers)", window.width(), window.height());
+                    // Lay the content out below the status bar and above the navigation / gesture bar (the shell draws
+                    // edge to edge). iOS reads these from UIKit; on Android we read the platform inset resources
+                    // through JNI.
+                    if let Some((top, bottom)) = safe_area::system_insets_px() {
+                        log::info!("KUBUNO: safe-area insets = top {top} px, bottom {bottom} px");
+                        renderer.set_safe_area(top, bottom);
+                    } else {
+                        log::warn!("KUBUNO: no safe-area insets read; using the renderer default");
+                    }
+                    Some(Surface { window, stale: true })
+                });
             }
             PollEvent::Main(MainEvent::TerminateWindow { .. }) => {
-                log::info!("KUBUNO: TerminateWindow -> dropping surface");
-                gpu = None;
+                log::info!("KUBUNO: TerminateWindow");
+                surface = None;
+                renderer.trim();
             }
-            PollEvent::Main(MainEvent::RedrawNeeded { .. }) => {
-                if let Some(g) = gpu.as_mut() {
-                    g.render(current);
+            PollEvent::Main(
+                MainEvent::RedrawNeeded { .. } | MainEvent::WindowResized { .. } | MainEvent::ContentRectChanged { .. },
+            ) => {
+                if let Some(s) = surface.as_mut() {
+                    s.stale = true;
                 }
             }
             PollEvent::Main(MainEvent::Destroy) => quit = true,
             _ => {}
         });
 
-        // Gestures: one finger pans, two fingers pinch-zoom (both routed to the app's host controls, e.g. a map), a
-        // quick tap advances to the next screen.
+        // Gestures: one finger scrolls the `ScrollArea` under it (else pans the app's host controls, e.g. a map), two
+        // fingers pinch-zoom (host controls), a quick tap is a tap.
         if let Ok(mut iter) = app.input_events_iter() {
             let mut tap: Option<(f32, f32)> = None;
             // The net single-finger drag of this iteration, accumulated in the closure and routed after the loop
-            // (routing needs the painter on `gpu`, which the input closure must not also borrow).
+            // (routing needs the renderer, which the input closure must not also borrow).
             let mut pan: (f32, f32) = (0.0, 0.0);
             // Key-down events collected this iteration; applied to the focused field after the loop (the character map
             // lookup needs `app`, which the input closure must not also borrow).
@@ -223,7 +255,6 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                     break;
                 }
             }
-
             // Route this iteration's single-finger drag: scroll the ScrollArea under the finger, or pan the host
             // controls (a map) when there is nothing scrollable there. `pan` is only ever accumulated by a
             // single-finger drag move, so a non-zero `pan` means real drag movement happened this iteration - apply
@@ -232,8 +263,7 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
             // went down, and kept for the whole gesture.
             if pan.0 != 0.0 || pan.1 != 0.0 {
                 if !touch.drag_resolved {
-                    touch.scroll =
-                        gpu.as_ref().and_then(|g| g.painter.resolve_drag(touch.down_pos.0, touch.down_pos.1));
+                    touch.scroll = renderer.resolve_drag(touch.down_pos.0, touch.down_pos.1);
                     touch.drag_resolved = true;
                 }
                 match touch.scroll {
@@ -247,24 +277,20 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
             if let Some((tx, ty)) = tap {
                 match kubuno_app.on_event {
                     // The app handles the tap: resolve it against the on-screen view and let the app update its state.
-                    Some(on_event) => {
-                        if let Some(g) = gpu.as_ref() {
-                            match g.painter.resolve_tap(tx, ty) {
-                                Tap::Event(ev) => {
-                                    log::info!("KUBUNO: tap -> {:?} / {}", ev.name, ev.handler);
-                                    on_event(&ev);
-                                }
-                                // Tapping a field always brings the keyboard back (the user may have dismissed it
-                                // while the field kept the focus).
-                                Tap::Focused => {
-                                    log::info!("KUBUNO: tap -> focus text field");
-                                    app.show_soft_input(true);
-                                    keyboard_up = true;
-                                }
-                                Tap::Ignored => {}
-                            }
+                    Some(on_event) => match renderer.resolve_tap(tx, ty) {
+                        Tap::Event(ev) => {
+                            log::info!("KUBUNO: tap -> {:?} / {}", ev.name, ev.handler);
+                            on_event(&ev);
                         }
-                    }
+                        // Tapping a field always brings the keyboard back (the user may have dismissed it while the
+                        // field kept the focus).
+                        Tap::Focused => {
+                            log::info!("KUBUNO: tap -> focus text field");
+                            app.show_soft_input(true);
+                            keyboard_up = true;
+                        }
+                        Tap::Ignored => {}
+                    },
                     // Not wired yet: the demo advances to the next screen.
                     None => {
                         view_idx = (view_idx + 1) % views.len();
@@ -316,129 +342,71 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
             keyboard_up = want_keyboard;
         }
 
-        if let Some(g) = gpu.as_mut() {
+        if let Some(s) = surface.as_mut() {
             let view_now = kubuno_app.view_index.map(|f| f().min(views.len() - 1)).unwrap_or(view_idx);
-            g.render(views[view_now]);
+            if present(s, &mut renderer, font.as_ref(), views[view_now]) {
+                last_frame = Instant::now();
+                trimmed = false;
+            }
         }
     }
 }
 
-impl Gpu {
-    async fn new(app: &AndroidApp) -> Result<Self, Box<dyn std::error::Error>> {
-        let window = app.native_window().ok_or("no native window yet")?;
-        let width = window.width().max(1) as u32;
-        let height = window.height().max(1) as u32;
-
-        // Prefer Vulkan: the emulator's GLES 3.0 backend caps textures at 2048 (< phone height) and lacks
-        // the compute features vello needs. Vulkan supports the full size + compute.
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
-            ..Default::default()
-        });
-
-        // Build a surface straight from the ANativeWindow pointer (no winit, no Java).
-        let rwh = RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window.ptr().cast()));
-        let rdh = RawDisplayHandle::Android(AndroidDisplayHandle::new());
-        let surface = unsafe {
-            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                raw_display_handle: rdh,
-                raw_window_handle: rwh,
-            })?
-        };
-
-        let adapters = instance.enumerate_adapters(wgpu::Backends::VULKAN | wgpu::Backends::GL);
-        let adapter = adapters
-            .iter()
-            .find(|a| {
-                a.get_info().backend == wgpu::Backend::Vulkan && a.is_surface_supported(&surface)
-            })
-            .or_else(|| adapters.iter().find(|a| a.is_surface_supported(&surface)))
-            .ok_or("no suitable GPU adapter")?;
-        log::info!("KUBUNO: adapter = {:?}", adapter.get_info());
-
-        let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    label: Some("kubuno-device"),
-                    required_features: wgpu::Features::empty(),
-                    required_limits: adapter.limits(),
-                },
-                None,
-            )
-            .await?;
-
-        let caps = surface.get_capabilities(adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| *f == wgpu::TextureFormat::Rgba8Unorm || *f == wgpu::TextureFormat::Bgra8Unorm)
-            .unwrap_or(caps.formats[0]);
-        let max = device.limits().max_texture_dimension_2d;
-        let (width, height) = (width.min(max), height.min(max));
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width,
-            height,
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&device, &config);
-
-        let mut painter = Painter::new(&device, format).map_err(|e| e.to_string())?;
-        // Lay the content out below the status bar and above the navigation / gesture bar (the shell draws edge to
-        // edge). iOS reads these from UIKit; on Android we read the platform inset resources through JNI.
-        if let Some((top, bottom)) = safe_area::system_insets_px() {
-            log::info!("KUBUNO: safe-area insets = top {top} px, bottom {bottom} px");
-            painter.set_safe_area(top, bottom);
-        } else {
-            log::warn!("KUBUNO: no safe-area insets read; using the renderer default");
-        }
-        let font = load_system_font();
-        if font.is_none() {
-            log::warn!("KUBUNO: no system font found; text will be skipped");
-        }
-
-        Ok(Self {
-            surface,
-            device,
-            queue,
-            config,
-            painter,
-            font,
-        })
+/// Bring the window up to date with `view`: ask the renderer what changed, lock the window's next buffer for those
+/// rows, let the renderer paint them into it and post it. Returns whether a frame was posted (nothing is posted when
+/// nothing changed).
+fn present(s: &mut Surface, renderer: &mut ViewRenderer, font: Option<&FontHandle>, view: &str) -> bool {
+    let (w, h) = (s.window.width().max(0) as u32, s.window.height().max(0) as u32);
+    if w == 0 || h == 0 {
+        return false;
     }
-
-    fn render(&mut self, view: &str) {
-        let frame = match self.surface.get_current_texture() {
-            Ok(f) => f,
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                self.surface.configure(&self.device, &self.config);
-                return;
-            }
-            Err(e) => {
-                log::warn!("KUBUNO: surface error: {e:?}");
-                return;
-            }
-        };
-
-        if let Err(e) = self.painter.paint_view(
-            &self.device,
-            &self.queue,
-            &frame,
-            self.config.width,
-            self.config.height,
-            self.font.as_ref(),
-            view,
-        ) {
-            log::warn!("KUBUNO: paint failed: {e}");
-            return;
-        }
-        frame.present();
+    if s.stale {
+        renderer.invalidate();
     }
+    let t0 = Instant::now();
+    let (top, bottom) = match renderer.prepare(view, w, h, font) {
+        Damage::None => return false,
+        Damage::Full => (0, h),
+        Damage::Rows { top, bottom } => (top, bottom),
+    };
+    let t_layout = t0.elapsed();
+    // The rows to repaint; the window widens them when it cannot copy the rest from the previous buffer (a new
+    // buffer, a buffer that is not the last one shown) - then everything it asks for is repainted.
+    let mut dirty = Rect { left: 0, top: top as i32, right: w as i32, bottom: bottom as i32 };
+    let mut guard = match s.window.lock(Some(&mut dirty)) {
+        Ok(g) => g,
+        Err(e) => {
+            log::warn!("KUBUNO: cannot lock the window buffer: {e}");
+            return false;
+        }
+    };
+    let (bw, bh, stride) = (guard.width() as u32, guard.height() as u32, guard.stride() as u32);
+    let Some(bytes) = guard.bytes() else {
+        log::warn!("KUBUNO: the window buffer has an unknown pixel format ({:?})", guard.format());
+        return false;
+    };
+    // SAFETY: the locked buffer is CPU-mapped memory of `stride * height` pixels the window lends us until it is
+    // unlocked; every row the renderer reads it has painted first in this pass (the band's background is filled
+    // before anything is blended onto it).
+    let data = unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<u8>(), bytes.len()) };
+    let (top, bottom) = (dirty.top.clamp(0, bh as i32) as u32, dirty.bottom.clamp(0, bh as i32) as u32);
+    let t1 = Instant::now();
+    let mut frame = Frame { data, width: bw.min(w), height: bh.min(h), stride };
+    renderer.paint(&mut frame, top, bottom, font);
+    let t_paint = t1.elapsed();
+    let t2 = Instant::now();
+    // Unlock and post the buffer.
+    drop(guard);
+    s.stale = false;
+    if PERF_LOG {
+        log::info!(
+            "KUBUNO: perf frame rows {top}..{bottom} of {bh} layout+prepare={:.2}ms paint={:.2}ms post={:.2}ms",
+            t_layout.as_secs_f64() * 1e3,
+            t_paint.as_secs_f64() * 1e3,
+            t2.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    true
 }
 
 /// Load a usable system TTF (Roboto ships on every Android device) and hand its bytes to the renderer.
@@ -455,20 +423,24 @@ fn load_system_font() -> Option<FontHandle> {
     for path in CANDIDATES {
         if let Ok(bytes) = std::fs::read(path) {
             log::info!("KUBUNO: loaded font {path} ({} bytes)", bytes.len());
-            let mut font = FontHandle::from_bytes(bytes.clone());
+            let mut bold = None;
             for bpath in BOLD {
                 match std::fs::read(bpath) {
                     // Some device font names (e.g. DroidSans-Bold) are symlinks to the regular face: only use a
                     // bold file that actually differs, otherwise fall back to synthesised (stroked) bold.
                     Ok(bbytes) if bbytes != bytes => {
                         log::info!("KUBUNO: loaded bold font {bpath} ({} bytes)", bbytes.len());
-                        font = font.with_bold(bbytes);
+                        bold = Some(bbytes);
                         break;
                     }
                     _ => {}
                 }
             }
-            return Some(font);
+            let font = FontHandle::from_bytes(bytes);
+            return Some(match bold {
+                Some(b) => font.with_bold(b),
+                None => font,
+            });
         }
     }
     None

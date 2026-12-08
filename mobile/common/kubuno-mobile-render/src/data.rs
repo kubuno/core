@@ -64,7 +64,11 @@ impl Scope {
 }
 
 thread_local! {
+    // Clippy on Android targets reports these initialisers as missing `const` (a false positive: `Scope::new` is not
+    // const, `VERSION` already is).
+    #[allow(clippy::missing_const_for_thread_local)]
     static ROOT: RefCell<Scope> = RefCell::new(Scope::new());
+    #[allow(clippy::missing_const_for_thread_local)]
     static VERSION: Cell<u64> = const { Cell::new(0) };
 }
 

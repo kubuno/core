@@ -2418,11 +2418,11 @@ dependencies = [
  "kubuno-desktop-fonts",
  "kubuno-desktop-gfx",
  "kubuno-drive-desktop-app-controls",
+ "kubuno-render-core",
  "kurbo",
  "libm",
  "parley",
  "png",
- "rayon",
  "skrifa",
  "softbuffer",
  "tiny-skia 0.12.0",
@@ -2734,6 +2734,13 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "kubuno-render-core"
+version = "0.1.0"
+dependencies = [
+ "rayon",
 ]
 
 [[package]]

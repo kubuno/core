@@ -1,13 +1,12 @@
 [package]
 name        = "kubuno-mobile-render"
-description = "The portable (OS-neutral) Kubuno mobile renderer: lays out a `.kbcontrol`/`.kbview` with taffy (CSS flexbox), rasterises it on the CPU with tiny-skia (soft shadows, glyph-outline text, Lucide icons) and presents it on a wgpu surface. The OS shell (android/, ios/) owns the window and the wgpu surface and calls in; this crate never touches a window system."
+description = "The portable (OS-neutral) Kubuno mobile renderer: lays out a `.kbcontrol`/`.kbview` with taffy (CSS flexbox) once per view state and rasterises it on the CPU with tiny-skia (soft shadows, glyph-outline text, Lucide icons) straight into the frame buffer the OS shell hands it, repainting only what changed. The OS shell (android/, ios/) owns the window and presents the buffer; this crate never touches a window system or a GPU."
 version.workspace    = true
 edition.workspace    = true
 license.workspace    = true
 repository.workspace = true
 
 [dependencies]
-wgpu      = { workspace = true }
 skrifa    = { workspace = true }
 log       = { workspace = true }
 taffy        = { workspace = true }
@@ -18,6 +17,10 @@ jpeg-decoder = { workspace = true }
 # Parse a real `.kbview`/`.kbcontrol` with the shared grammar (same parser as web and desktop) and
 # render the resulting control tree. The renderer walks the typed AST directly.
 kubuno-desktop-views-syntax = { workspace = true }
+
+# The CPU-raster engine shared with the desktop: the deterministic band-parallel scheduler (every core,
+# one frame buffer, boundaries fixed regardless of the thread count) and the byte-capped glyph coverage cache.
+kubuno-render-core = { workspace = true }
 
 [dev-dependencies]
 # `examples/render_views` writes the rasterised views as PNG files for a quick look without a device.

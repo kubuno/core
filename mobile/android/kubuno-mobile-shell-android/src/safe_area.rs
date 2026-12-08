@@ -5,7 +5,7 @@
 //! overlap an app's header. iOS reads `safeAreaInsets` from UIKit; Android has no equivalent on the NDK
 //! `NativeWindow`, so we read the platform's `status_bar_height` and `navigation_bar_height` dimension resources
 //! through JNI (present on every API level, in physical pixels) and hand them to the renderer with
-//! [`kubuno_mobile_render::Painter::set_safe_area`]. Pure JNI from the NativeActivity, like the secret store - no
+//! [`kubuno_mobile_render::ViewRenderer::set_safe_area`]. Pure JNI from the NativeActivity, like the secret store - no
 //! Java/Kotlin of our own.
 
 use jni::objects::{JObject, JValue};

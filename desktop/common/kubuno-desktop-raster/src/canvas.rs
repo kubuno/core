@@ -300,7 +300,7 @@ impl RasterContext {
     /// (hits, misses) of the glyph cache since the context was created.
     pub fn glyph_cache_stats(&self) -> (u64, u64) {
         let g = self.glyphs.borrow();
-        (g.hits, g.misses)
+        (g.hits(), g.misses())
     }
 
     /// A flattened shape from the cache, built by `make` on a miss.

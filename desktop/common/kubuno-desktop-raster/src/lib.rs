@@ -20,7 +20,6 @@ mod geom;
 mod glyphs;
 mod gradient;
 mod images;
-mod lru;
 mod paint;
 mod render;
 mod sample;
@@ -29,6 +28,10 @@ mod shadow;
 mod sysfonts;
 mod text;
 pub mod tiles;
+
+// The byte-capped LRU now lives in the shared raster engine; re-export it as `crate::lru` so every
+// cache here (`crate::lru::Lru`) is unchanged.
+pub(crate) use kubuno_render_core::lru;
 
 pub use canvas::{clip_masks_built, fluent_glyph_icon, RasterCanvas, RasterContext};
 pub use scan::IRect;

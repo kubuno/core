@@ -16,9 +16,9 @@
 //! for a password field) and a caret in the focused field. Like the data context, this lives on the UI thread; every
 //! change bumps a version the painter folds into its cache key.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 use crate::TapEvent;
 
@@ -76,8 +76,14 @@ struct Input {
     fields: Vec<ViewField>,
 }
 
-thread_local! {
-    static INPUT: RefCell<Input> = RefCell::new(Input::default());
+/// The text-input state of the process. It was a UI-thread `thread_local`; it is now one locked value
+/// so the band-parallel painter (`crate::frame`) reads the focused field and its text from every worker
+/// thread. A mobile app has one UI thread, so there is still one focus and one set of values.
+static INPUT: LazyLock<Mutex<Input>> = LazyLock::new(|| Mutex::new(Input::default()));
+
+fn with_input<R>(f: impl FnOnce(&mut Input) -> R) -> R {
+    let mut input = INPUT.lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut input)
 }
 
 /// Bumped on every change so the painter re-rasterises when a value or the focus changes.
@@ -97,8 +103,7 @@ pub(crate) fn version() -> u64 {
 pub(crate) fn set_view_fields(mut fields: Vec<ViewField>) {
     // Stable: fields without a TabIndex keep their document order, after those that have one.
     fields.sort_by_key(|f| f.spec.tab_index.unwrap_or(i32::MAX));
-    let dropped = INPUT.with(|i| {
-        let mut i = i.borrow_mut();
+    let dropped = with_input(|i| {
         i.fields = fields;
         let gone = i.focused.as_ref().is_some_and(|n| !i.fields.iter().any(|f| &f.name == n));
         if gone {
@@ -114,8 +119,7 @@ pub(crate) fn set_view_fields(mut fields: Vec<ViewField>) {
 /// Give the keyboard focus to field `name` (a tap on it does this; an app may too, e.g. to open a screen with the
 /// keyboard up). The field keeps any value already typed into it.
 pub fn focus(name: &str) {
-    let changed = INPUT.with(|i| {
-        let mut i = i.borrow_mut();
+    let changed = with_input(|i| {
         if i.focused.as_deref() == Some(name) {
             return false;
         }
@@ -129,7 +133,7 @@ pub fn focus(name: &str) {
 
 /// Drop the keyboard focus. Typed values are kept.
 pub fn blur() {
-    let had = INPUT.with(|i| i.borrow_mut().focused.take().is_some());
+    let had = with_input(|i| i.focused.take().is_some());
     if had {
         bump();
     }
@@ -137,30 +141,29 @@ pub fn blur() {
 
 /// The `x:Name` of the focused field, if any. The shell shows the soft keyboard while there is one.
 pub fn focused() -> Option<String> {
-    INPUT.with(|i| i.borrow().focused.clone())
+    with_input(|i| i.focused.clone())
 }
 
 /// Whether field `name` holds the keyboard focus.
 pub fn is_focused(name: &str) -> bool {
-    INPUT.with(|i| i.borrow().focused.as_deref() == Some(name))
+    with_input(|i| i.focused.as_deref() == Some(name))
 }
 
 /// What has been typed into field `name` (or set by the app), `None` if nothing was - the field then shows its static
 /// `Text`.
 pub fn value(name: &str) -> Option<String> {
-    INPUT.with(|i| i.borrow().values.get(name).cloned())
+    with_input(|i| i.values.get(name).cloned())
 }
 
 /// Set field `name`'s value (prefill, or reset). Shown at once.
 pub fn set_value(name: &str, value: &str) {
-    INPUT.with(|i| i.borrow_mut().values.insert(name.to_string(), value.to_string()));
+    with_input(|i| i.values.insert(name.to_string(), value.to_string()));
     bump();
 }
 
 /// Forget every typed value and drop the focus (e.g. once a sign-in form has been sent, so no password stays in memory).
 pub fn clear() {
-    INPUT.with(|i| {
-        let mut i = i.borrow_mut();
+    with_input(|i| {
         i.values.clear();
         i.focused = None;
     });
@@ -171,8 +174,7 @@ pub fn clear() {
 /// shell to hand to the app. Nothing happens (and no event is returned) when no field is focused.
 pub fn handle_key(key: Key) -> Vec<TapEvent> {
     let mut events = Vec::new();
-    let changed = INPUT.with(|i| {
-        let mut i = i.borrow_mut();
+    let changed = with_input(|i| {
         let Some(name) = i.focused.clone() else { return false };
         // The focused field's declaration (a field focused before its view was laid out behaves as a plain TextField).
         let field = i.fields.iter().find(|f| f.name == name).cloned().unwrap_or_else(|| ViewField {
@@ -262,6 +264,7 @@ mod tests {
 
     #[test]
     fn typing_edits_the_focused_field_and_raises_text_changed() {
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         set_view_fields(vec![field("query", "SearchField", &[("TextChanged", "typed"), ("Search", "run")], None)]);
         assert!(handle_key(Key::Text("x".into())).is_empty(), "no focus: keys are ignored");
@@ -284,6 +287,7 @@ mod tests {
 
     #[test]
     fn enter_walks_the_form_in_tab_order_then_raises_key_down_on_the_last_field() {
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         set_view_fields(vec![
             field("password", "TextField", &[("KeyDown", "sign_in")], Some(2)),
@@ -304,6 +308,7 @@ mod tests {
 
     #[test]
     fn max_length_caps_the_value_and_a_vanished_field_loses_the_focus() {
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         let mut code = field("code", "TextField", &[], None);
         code.spec.max_len = Some(6);

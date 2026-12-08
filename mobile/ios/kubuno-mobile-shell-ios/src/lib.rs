@@ -1,47 +1,59 @@
 //! The Kubuno iOS shell: a pure-Rust app host (no Swift/Objective-C of our own, no UIKit written by hand), shared
 //! by every module's iOS app.
 //!
-//! winit owns the `UIWindow` and the run loop; it hands us a `CAMetalLayer`-backed surface that `wgpu` renders into
-//! with the Metal backend, driving the portable renderer ([`kubuno_mobile_render`]) over the app's `.kbview` screens -
-//! the very same files the Android shell renders. It holds no app: a module's iOS crate (e.g.
+//! winit owns the `UIWindow` and the run loop. The portable renderer ([`kubuno_mobile_render`]) paints the app's
+//! `.kbview` screens - the very same files the Android shell renders - into one CPU frame buffer, and the frame is
+//! shown through the window view's own Core Animation layer (`present`): strips of the layer whose contents are images
+//! over the buffer's rows, so a change re-uploads only the strips it touched. No GPU device, texture or swap chain of
+//! our own, and nothing is drawn while nothing changes. It holds no app: a module's iOS crate (e.g.
 //! `maps/mobile/ios/kubuno-maps-mobile-ios`) calls [`run`] with its [`App`]. The `standalone` feature (on by
-//! default) keeps a demo binary showing the renderer's sample screen. Packaged into a
-//! `.app` bundle and run in the iOS Simulator or on an iPhone from a Mac. Tap anywhere to advance to the next screen.
+//! default) keeps a demo binary showing the renderer's sample screen. Packaged into a `.app` bundle and run in the
+//! iOS Simulator or on an iPhone from a Mac. Tap anywhere to advance to the next screen.
 
+mod present;
 mod secret_store;
 
 pub use secret_store::KeychainSecretStore;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use kubuno_mobile_render::{
-    gesture_pan, input_focused, input_key, scroll_by, App, FontHandle, InputKey, Painter, Tap,
+    gesture_pan, input_focused, input_key, scroll_by, App, Damage, FontHandle, Frame, InputKey, Tap, ViewRenderer,
 };
+use present::{FrameMem, Strips};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Touch, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
-/// Everything that only exists once a window (and its Metal layer) is available.
-struct Gpu {
+/// Set at build time (`KUBUNO_PERF_LOG=1 cargo build …`) to log every presented frame's timing. Off in normal builds.
+const PERF_LOG: bool = option_env!("KUBUNO_PERF_LOG").is_some();
+
+/// How long after the last frame the renderer's scratch memory is released.
+const IDLE_TRIM: Duration = Duration::from_secs(2);
+
+/// Everything that only exists once a window is available.
+struct Display {
     window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    painter: Painter,
-    font: Option<FontHandle>,
+    /// The frame buffer the renderer paints into and the layer shows.
+    frame: Arc<FrameMem>,
+    strips: Option<Strips>,
 }
 
-/// The winit application: the GPU once the window exists, the app (its screens, event handling and screen choice)
-/// and the shell's own cycling index (used only until the app is wired with `view_index`), plus the one-finger
+/// The winit application: the window once it exists, the renderer, the app (its screens, event handling and screen
+/// choice) and the shell's own cycling index (used only until the app is wired with `view_index`), plus the one-finger
 /// drag state (a tap fires on release when the finger did not move; a drag scrolls a `ScrollArea` under it or pans
 /// the host controls).
 struct Shell {
-    gpu: Option<Gpu>,
+    display: Option<Display>,
+    renderer: ViewRenderer,
+    font: Option<FontHandle>,
     app: App,
     idx: usize,
+    /// When to release the renderer's scratch memory (two seconds after the last frame).
+    trim_at: Option<Instant>,
     /// The finger id of the drag in progress (one finger tracked; extra fingers are ignored - no pinch here yet).
     finger: Option<u64>,
     /// Where the tracked finger went down, and its last position (physical px).
@@ -57,7 +69,7 @@ struct Shell {
 
 impl ApplicationHandler for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.gpu.is_some() {
+        if self.display.is_some() {
             return;
         }
         let window = match event_loop.create_window(Window::default_attributes()) {
@@ -67,14 +79,12 @@ impl ApplicationHandler for Shell {
                 return;
             }
         };
-        match pollster::block_on(Gpu::new(window)) {
-            Ok(g) => {
-                log::info!("KUBUNO: gpu ready ({}x{})", g.config.width, g.config.height);
-                g.window.request_redraw();
-                self.gpu = Some(g);
-            }
-            Err(e) => log::error!("KUBUNO: gpu init failed: {e}"),
-        }
+        let size = window.inner_size();
+        let display = Display::new(window, size.width.max(1), size.height.max(1));
+        log::info!("KUBUNO: window {}x{} (CPU frame, Core Animation strips)", display.frame.width, display.frame.height);
+        display.window.request_redraw();
+        self.display = Some(display);
+        self.renderer.invalidate();
     }
 
     fn window_event(
@@ -86,9 +96,18 @@ impl ApplicationHandler for Shell {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
-                if let Some(g) = self.gpu.as_mut() {
-                    g.resize(size.width, size.height);
-                    g.window.request_redraw();
+                if let Some(d) = self.display.take() {
+                    if size.width > 0 && size.height > 0 {
+                        let window = d.window.clone();
+                        // The old strips leave the layer before the new ones are added.
+                        drop(d);
+                        let d = Display::new(window, size.width, size.height);
+                        d.window.request_redraw();
+                        self.display = Some(d);
+                        self.renderer.invalidate();
+                    } else {
+                        self.display = Some(d);
+                    }
                 }
             }
             // A touch: a drag scrolls / pans (on Moved); a tap fires on release when the finger did not move.
@@ -110,8 +129,8 @@ impl ApplicationHandler for Shell {
                         on_event(&ev);
                     }
                 }
-                if let Some(g) = self.gpu.as_ref() {
-                    g.window.request_redraw();
+                if let Some(d) = self.display.as_ref() {
+                    d.window.request_redraw();
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -119,10 +138,10 @@ impl ApplicationHandler for Shell {
                 kubuno_mobile_render::run_ui_tasks();
                 let idx = self.app.view_index.map(|f| f().min(self.app.views.len() - 1)).unwrap_or(self.idx);
                 let view = self.app.views[idx];
-                if let Some(g) = self.gpu.as_mut() {
-                    g.render(view);
-                    // Keep presenting so the first frames after launch are not missed.
-                    g.window.request_redraw();
+                if let Some(d) = self.display.as_ref() {
+                    if d.present(&mut self.renderer, self.font.as_ref(), view) {
+                        self.trim_at = Some(Instant::now() + IDLE_TRIM);
+                    }
                 }
             }
             _ => {}
@@ -132,8 +151,21 @@ impl ApplicationHandler for Shell {
     // A worker thread posted a UI task and woke the loop (through the event-loop proxy): run it and redraw.
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
         kubuno_mobile_render::run_ui_tasks();
-        if let Some(g) = self.gpu.as_ref() {
-            g.window.request_redraw();
+        if let Some(d) = self.display.as_ref() {
+            d.window.request_redraw();
+        }
+    }
+
+    // Nothing to draw until the next event; release the renderer's scratch once the window has been idle a while.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        match self.trim_at {
+            Some(t) if Instant::now() >= t => {
+                self.renderer.trim();
+                self.trim_at = None;
+                event_loop.set_control_flow(ControlFlow::Wait);
+            }
+            Some(t) => event_loop.set_control_flow(ControlFlow::WaitUntil(t)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
         }
     }
 }
@@ -165,7 +197,7 @@ impl Shell {
                 }
                 // Resolve the drag target once, from where the finger went down.
                 if !self.drag_resolved {
-                    self.scroll = self.gpu.as_ref().and_then(|g| g.painter.resolve_drag(down.0, down.1));
+                    self.scroll = self.renderer.resolve_drag(down.0, down.1);
                     self.drag_resolved = true;
                 }
                 match self.scroll {
@@ -174,8 +206,8 @@ impl Shell {
                     }
                     None => gesture_pan(dx, dy),
                 }
-                if let Some(g) = self.gpu.as_ref() {
-                    g.window.request_redraw();
+                if let Some(d) = self.display.as_ref() {
+                    d.window.request_redraw();
                 }
             }
             TouchPhase::Ended if self.finger == Some(t.id) => {
@@ -197,138 +229,94 @@ impl Shell {
     /// A tap (finger down then up without moving): the app resolves and handles it when wired, else the demo advances.
     fn fire_tap(&mut self, x: f32, y: f32) {
         match self.app.on_event {
-            Some(on_event) => {
-                if let Some(g) = self.gpu.as_ref() {
-                    match g.painter.resolve_tap(x, y) {
-                        Tap::Event(ev) => {
-                            log::info!("KUBUNO: tap -> {:?} / {}", ev.name, ev.handler);
-                            on_event(&ev);
-                        }
-                        // A hardware or Simulator keyboard types into the field at once; showing the on-screen iOS
-                        // keyboard (a UIKeyInput first responder) is still to come.
-                        Tap::Focused => log::info!("KUBUNO: tap -> focus text field"),
-                        Tap::Ignored => {}
-                    }
+            Some(on_event) => match self.renderer.resolve_tap(x, y) {
+                Tap::Event(ev) => {
+                    log::info!("KUBUNO: tap -> {:?} / {}", ev.name, ev.handler);
+                    on_event(&ev);
                 }
-            }
+                // A hardware or Simulator keyboard types into the field at once; showing the on-screen iOS keyboard
+                // (a UIKeyInput first responder) is still to come.
+                Tap::Focused => log::info!("KUBUNO: tap -> focus text field"),
+                Tap::Ignored => {}
+            },
             None => {
                 self.idx = (self.idx + 1) % self.app.views.len();
                 log::info!("KUBUNO: tap -> view {}/{}", self.idx + 1, self.app.views.len());
             }
         }
-        if let Some(g) = self.gpu.as_ref() {
-            g.window.request_redraw();
+        if let Some(d) = self.display.as_ref() {
+            d.window.request_redraw();
         }
     }
 }
 
-impl Gpu {
-    async fn new(window: Arc<Window>) -> Result<Self, Box<dyn std::error::Error>> {
-        let size = window.inner_size();
-        let (width, height) = (size.width.max(1), size.height.max(1));
-
-        // iOS runs on Metal.
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::METAL,
-            ..Default::default()
-        });
-        let surface = instance.create_surface(window.clone())?;
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
-                force_fallback_adapter: false,
-                compatible_surface: Some(&surface),
-            })
-            .await
-            .ok_or("no suitable GPU adapter")?;
-        log::info!("KUBUNO: adapter = {:?}", adapter.get_info());
-
-        let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    label: Some("kubuno-device"),
-                    required_features: wgpu::Features::empty(),
-                    required_limits: adapter.limits(),
-                },
-                None,
-            )
-            .await?;
-
-        let caps = surface.get_capabilities(&adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| *f == wgpu::TextureFormat::Bgra8Unorm || *f == wgpu::TextureFormat::Rgba8Unorm)
-            .unwrap_or(caps.formats[0]);
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width,
-            height,
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&device, &config);
-
-        let painter = Painter::new(&device, format).map_err(|e| e.to_string())?;
-        let font = load_system_font();
-        if font.is_none() {
-            log::warn!("KUBUNO: no usable font found; text will be skipped");
+impl Display {
+    fn new(window: Arc<Window>, width: u32, height: u32) -> Self {
+        let frame = FrameMem::new(width, height);
+        let strips = new_strips(&window, width, height);
+        if strips.is_none() {
+            log::error!("KUBUNO: no Core Animation layer to show the frame in");
         }
-
-        Ok(Self {
-            window,
-            surface,
-            device,
-            queue,
-            config,
-            painter,
-            font,
-        })
+        Display { window, frame, strips }
     }
 
-    fn resize(&mut self, width: u32, height: u32) {
-        if width == 0 || height == 0 {
-            return;
-        }
-        self.config.width = width;
-        self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
-    }
-
-    fn render(&mut self, view: &str) {
+    /// Bring the window up to date with `view`: ask the renderer what changed, paint those rows into the frame and
+    /// show the strips they touch. Returns whether anything was drawn.
+    fn present(&self, renderer: &mut ViewRenderer, font: Option<&FontHandle>, view: &str) -> bool {
         // Lay the content out between the status bar / notch / Dynamic Island and the home indicator.
         if let Some((top, bottom)) = safe_area_px(&self.window) {
-            self.painter.set_safe_area(top, bottom);
+            renderer.set_safe_area(top, bottom);
         }
-        let frame = match self.surface.get_current_texture() {
-            Ok(f) => f,
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                self.surface.configure(&self.device, &self.config);
-                return;
-            }
-            Err(e) => {
-                log::warn!("KUBUNO: surface error: {e:?}");
-                return;
-            }
+        let f = &self.frame;
+        let t0 = Instant::now();
+        let (top, bottom) = match renderer.prepare(view, f.width, f.height, font) {
+            Damage::None => return false,
+            Damage::Full => (0, f.height),
+            Damage::Rows { top, bottom } => (top, bottom),
         };
-        if let Err(e) = self.painter.paint_view(
-            &self.device,
-            &self.queue,
-            &frame,
-            self.config.width,
-            self.config.height,
-            self.font.as_ref(),
-            view,
-        ) {
-            log::warn!("KUBUNO: paint failed: {e}");
-            return;
+        let t1 = Instant::now();
+        // SAFETY: on the UI thread, and the slice lives only for this paint.
+        let data = unsafe { f.bytes_mut() };
+        let mut frame = Frame { data, width: f.width, height: f.height, stride: f.stride };
+        renderer.paint(&mut frame, top, bottom, font);
+        let t2 = Instant::now();
+        if let Some(strips) = &self.strips {
+            strips.show(&self.frame, top, bottom);
         }
-        frame.present();
+        if PERF_LOG {
+            log::info!(
+                "KUBUNO: perf frame rows {top}..{bottom} of {} layout+prepare={:.2}ms paint={:.2}ms show={:.2}ms",
+                f.height,
+                (t1 - t0).as_secs_f64() * 1e3,
+                (t2 - t1).as_secs_f64() * 1e3,
+                t2.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        true
     }
+}
+
+/// The strips over the CALayer of the window's UIView.
+#[cfg(target_os = "ios")]
+fn new_strips(window: &Window, width: u32, height: u32) -> Option<Strips> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let RawWindowHandle::UiKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
+    // SAFETY: winit hands out the live UIView backing this window; `layer` is a plain getter of the layer the view keeps
+    // alive as long as itself, and the strips are added to it as sublayers.
+    unsafe {
+        let view: &AnyObject = handle.ui_view.cast::<AnyObject>().as_ref();
+        let layer: *mut AnyObject = msg_send![view, layer];
+        Strips::new(layer.as_ref()?, width, height, window.scale_factor())
+    }
+}
+
+/// Off iOS (the shell is type-checked on the development host) there is no layer.
+#[cfg(not(target_os = "ios"))]
+fn new_strips(_window: &Window, _width: u32, _height: u32) -> Option<Strips> {
+    Some(Strips)
 }
 
 /// The window's safe-area insets (top, bottom) in physical pixels, read from the UIKit view's `safeAreaInsets`.
@@ -446,10 +434,17 @@ pub fn run(app: App) {
     kubuno_mobile_render::set_waker(move || {
         let _ = proxy.send_event(());
     });
+    let font = load_system_font();
+    if font.is_none() {
+        log::warn!("KUBUNO: no usable font found; text will be skipped");
+    }
     let mut shell = Shell {
-        gpu: None,
+        display: None,
+        renderer: ViewRenderer::new(),
+        font,
         app,
         idx: 0,
+        trim_at: None,
         finger: None,
         down: None,
         last: (0.0, 0.0),

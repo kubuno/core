@@ -41,6 +41,42 @@ number at release time, and CI publishes that section as the GitHub Release note
   carries its item index through to the tap event, so a mobile app can open exactly the row the finger touched (a
   search result, a saved place, a route alternative) instead of guessing from coordinates. This is what lets the
   module mobile apps wire real, per-row behaviour onto their `.kbview` lists.
+- **The mobile renderer caches glyph outlines.** Reading a glyph's outline from the font is the costly part of
+  drawing a line of text, and the outline is the same wherever the glyph lands, so each one is now read once into a
+  byte-capped, process-wide cache (the shared raster's LRU, freed when the window goes idle) and then only shifted
+  into each line's path. The assembled path and its fill are unchanged, so the text is byte-for-byte identical; the
+  cache only skips re-parsing the outline. Text-heavy screen changes are about 10-17% faster and a typed key repaints
+  a field in well under a millisecond, with fewer allocations per frame.
+- **The mobile renderer paints on every core.** A full repaint of a screen without a host control (a navigation,
+  a resize, a scroll) is now rasterised across all the device's cores: the frame's rows are cut into fixed-height
+  bands and each core paints its own bands straight into their rows of the one frame buffer, so there is no
+  per-thread copy of the screen. The bands fall on boundaries that do not depend on the core count, and each band
+  is painted from global frame coordinates, so the screen gets exactly the same bytes whether one core or all of
+  them paint it. The decoded-image cache, the parsed-icon cache and the text-input state, previously per-thread, are
+  now one process-wide cache each (so the workers share them and the process holds at most one copy, parsing each
+  icon once for the whole process), which also lowers the memory a device with many cores would otherwise spend. A
+  screen with a host control (e.g. Maps' map) and a small repaint (a caret, a typed key) still paint on the one UI
+  thread, unchanged. Measured on a 4-core host, a full repaint of the sample and the sign-in screens is 2.4x-3.7x
+  faster; the parallel output is byte-for-byte identical whatever the core count, and differs from a single seamless
+  pass by at most a one-step anti-aliasing seam on about 0.006% of pixels at the fixed band boundaries (SSIM >=
+  0.99999).
+- **A shared CPU-raster engine, `kubuno-render-core`.** The pieces the desktop renderer
+  (`kubuno-desktop-raster`) and the mobile renderer (`kubuno-mobile-render`) have in common are now one
+  crate under `common/`, with no framework and - deliberately - no graphics or font library, so it links
+  into both workspaces even though they pin different `tiny-skia` / `skrifa` versions: a byte-capped LRU, the
+  deterministic `Fx` hash, a version-neutral glyph coverage cache (the caller rasterises the outline with its
+  own font stack and this crate keys, caches and evicts the 8-bit mask), and a deterministic band-parallel
+  scheduler (one process-wide pool, the work handed to every core, each band a disjoint slice of the one frame
+  buffer, boundaries independent of the thread count). The desktop raster re-exports the moved pieces, so its
+  public API is unchanged.
+- **A reproducible benchmark of the mobile renderer.** `kubuno-mobile-bench` renders real `.kbview` screens
+  offscreen at a device resolution, through the same path the Android and iOS shells use, and reports the frame
+  time (median and p95) for a screen change, a repaint and a typed key, the allocations per frame, the heap peak
+  and the process memory (RSS / private bytes on Windows, RSS / PSS on Linux and Android, the physical footprint on
+  macOS and iOS). It writes every frame as a PNG with a pixel hash and compares two runs (identical pixels, or the
+  differing pixels and the SSIM), so a change to the renderer can be checked for speed, memory and output on
+  Windows, Linux, macOS, Android and the iOS Simulator. The modules' screens (Maps, Drive, Mail, Photos) are
+  benched through a generated driver (`make_driver.sh`), so the core never depends on a module.
 - **One ribbon for every module, in `@kubuno/ui`.** The Office-style ribbon used by Office, App, Build and Flow was
   copied into each of them and the copies had drifted apart (Build had lost the mobile ribbon and the menu buttons,
   App and Flow the double-click and the larger icons). The complete one, from Office, is now `Ribbon` /
@@ -155,6 +191,25 @@ number at release time, and CI publishes that section as the GitHub Release note
 - **The desktop framework README names the current release.** `desktop/README.md` now cites version `0.1.6-alpha` and the `desktop-v0.1.6-alpha` tag in its version and dependency examples instead of `0.1.2-alpha`.
 
 ### Changed
+- **The binding primitives and gesture scrolling run on the shared CPU raster.** The mobile renderer's per-row server
+  images (`Image="{Bind key}"`, with the byte-capped dynamic image registry), bound `BackColor` / `ForeColor`,
+  `Visible` conditionals, `ScrollArea` drag scrolling with `Anchor="End"`, the repeater item index on a tap and the
+  Android status-bar safe area now sit on top of the CPU raster renderer (`kubuno-render-core`): a scroll drag lays
+  the view out again with the new offset, the dynamic images share the process-wide decoded-image cache, and the
+  Android and iOS shells route drags to `ViewRenderer::resolve_drag` instead of the former GPU painter.
+- **The mobile apps draw faster, with less memory.** The mobile renderer lays a screen out once per state instead
+  of twice per frame, and keeps that layout while only a map moves or a key is typed; a typed key repaints just the
+  rows of the text fields; nothing is redrawn while nothing changes (the Android app used to repaint four times a
+  second, the iPhone app at every display refresh). On Android the screen is painted straight into the window's own
+  buffers (no GPU device, texture or copy of the frame any more), on iOS it is shown through the view's Core
+  Animation layer, re-uploading only the strips that changed. Scrolling lists are clipped to their rows instead of
+  through a screen-sized mask, drop shadows reuse their buffers and blur several times faster, the photos a screen
+  shows are decoded in parallel (and their cache is capped), and long texts are wrapped and shortened in linear
+  time. Measured on the reference screens (Android emulator, Linux, macOS and the iOS Simulator): a screen change
+  is about 1.3x to 3x faster (roughly twice as fast on average), a typed key 3x to 5x faster, and a still screen
+  now draws nothing at all. The renderer allocates about a tenth as much per frame (its per-frame heap churn drops
+  from about 18 MB to under 2 MB), its own native heap is a few MB smaller, and dropping the GPU stack frees about
+  5 MB of mapped libraries.
 - **The desktop control gallery is a sample application of the core.** The gallery that shows every general control of
   the desktop design system (`kubuno-desktop-ui` and its WinForms replicas) in every variant and state, light and
   dark, was an example hidden inside the `kubuno-desktop-ui` crate. It is now its own project,

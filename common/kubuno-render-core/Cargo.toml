@@ -1,0 +1,12 @@
+[package]
+name        = "kubuno-render-core"
+version     = "0.1.0"
+edition     = "2021"
+license     = "AGPL-3.0-or-later"
+repository  = "https://github.com/kubuno/core"
+description = "The shareable CPU-raster engine of Kubuno, used by both the desktop (../desktop/common/kubuno-desktop-raster) and the mobile (../mobile/common/kubuno-mobile-render) renderers: a byte-capped LRU, the deterministic Fx hash, a version-neutral glyph coverage cache (the caller rasterises the outline with its own skrifa/tiny-skia, this crate only keys, caches and evicts the resulting 8-bit coverage), and a deterministic band-parallel scheduler (one process-wide pool, work handed out to all cores, each band a disjoint slice of the one frame buffer). No graphics or font library is pulled in, so the same crate links into two workspaces that pin different tiny-skia / skrifa versions."
+
+[dependencies]
+# The only dependency: a process-wide thread pool so a frame's bands rasterise on every core without
+# spawning a thread per frame. Everything else is std, so this crate carries no graphics/font version.
+rayon = "1.12"
