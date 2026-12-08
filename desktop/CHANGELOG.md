@@ -9,6 +9,8 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+## [0.1.7-alpha] - 2026-12-08
+
 ### Added
 - **Kubuno desktop apps build and open a window on Linux and macOS (milestones M3 and M4, work in progress).** The
   whole framework (the facade `kubuno-desktop`, `-ui`, `-controls`, `-views`, `-print`, `-resources`, `-data`, the
