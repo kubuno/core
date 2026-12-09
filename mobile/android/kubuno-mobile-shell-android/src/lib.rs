@@ -13,6 +13,8 @@
 //! demo `android_main` showing the renderer's sample screen, to try the engine and this shell without any module; a
 //! module's crate depends on this shell with `default-features = false`.
 
+mod clipboard;
+mod jni_util;
 mod platform;
 mod safe_area;
 mod secret_store;

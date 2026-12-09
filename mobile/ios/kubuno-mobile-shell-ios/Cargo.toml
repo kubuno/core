@@ -40,5 +40,7 @@ log                  = { workspace = true }
 # 0.30 uses).
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.5"
+# NSString (and, for the other platform services, NSURL / NSData / NSArray) for the UIKit bridges.
+objc2-foundation = { version = "0.2", features = ["NSString"] }
 # The Keychain (generic passwords) behind the secret store.
 security-framework = "3"

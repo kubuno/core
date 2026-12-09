@@ -10,6 +10,8 @@
 //! default) keeps a demo binary showing the renderer's sample screen. Packaged into a `.app` bundle and run in the
 //! iOS Simulator or on an iPhone from a Mac. Tap anywhere to advance to the next screen.
 
+#[cfg(target_os = "ios")]
+mod clipboard;
 mod platform;
 mod present;
 mod secret_store;

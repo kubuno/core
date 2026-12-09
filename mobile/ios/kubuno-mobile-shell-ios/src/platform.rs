@@ -7,6 +7,8 @@ use kubuno_mobile_platform::storage::{self, FixedStorage};
 /// Install every service this shell implements.
 pub fn install_all(app_id: &str) {
     install_storage(app_id);
+    #[cfg(target_os = "ios")]
+    kubuno_mobile_platform::clipboard::install(Arc::new(crate::clipboard::IosClipboard));
 }
 
 /// Private storage: `Library/Application Support/<app id>` (durable, not user visible) and `Library/Caches/<app id>`

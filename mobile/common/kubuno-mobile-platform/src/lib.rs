@@ -9,8 +9,10 @@
 //! | Capability | Module |
 //! |---|---|
 //! | Per-app private storage (files dir, cache dir) | [`storage`] |
+//! | Clipboard (text) | [`clipboard`] |
 
 mod error;
+pub mod clipboard;
 pub mod storage;
 
 pub use error::PlatformError;

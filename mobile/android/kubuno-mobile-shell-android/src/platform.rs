@@ -8,6 +8,7 @@ use kubuno_mobile_platform::storage::{self, FixedStorage};
 /// Install every service this shell implements.
 pub fn install_all(app: &AndroidApp) {
     install_storage(app);
+    kubuno_mobile_platform::clipboard::install(Arc::new(crate::clipboard::AndroidClipboard));
 }
 
 /// Private storage: `<files dir>/kubuno-app` (next to the secret store's own folder, which stays separate) and the

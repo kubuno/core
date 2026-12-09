@@ -1199,6 +1199,7 @@ dependencies = [
  "kubuno-mobile-render",
  "log",
  "objc2",
+ "objc2-foundation",
  "raw-window-handle",
  "security-framework",
  "winit",
