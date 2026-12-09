@@ -9,6 +9,10 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+### Changed
+
+- `BUILD.md` brought up to date: Visual Studio build through the `.rsproj` projects and `Kubuno.Rust.Sdk` 1.1.2, Strawberry Perl on the `PATH` for the vendored OpenSSL, a shared `CARGO_TARGET_DIR`, the current crate layout, the English baseline with French `.kbres` resources, and removal of obsolete instructions.
+
 ## [0.1.10-alpha] - 2026-12-09
 
 ### Changed
