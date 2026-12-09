@@ -10,9 +10,11 @@
 //! |---|---|
 //! | Per-app private storage (files dir, cache dir) | [`storage`] |
 //! | Clipboard (text) | [`clipboard`] |
+//! | File / photo picker | [`picker`] |
 
 mod error;
 pub mod clipboard;
+pub mod picker;
 pub mod storage;
 
 pub use error::PlatformError;

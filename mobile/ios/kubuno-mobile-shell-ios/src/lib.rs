@@ -12,8 +12,12 @@
 
 #[cfg(target_os = "ios")]
 mod clipboard;
+#[cfg(target_os = "ios")]
+mod picker;
 mod platform;
 mod present;
+#[cfg(target_os = "ios")]
+mod uikit;
 mod secret_store;
 
 pub use secret_store::KeychainSecretStore;

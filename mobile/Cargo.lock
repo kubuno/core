@@ -1194,6 +1194,7 @@ dependencies = [
 name = "kubuno-mobile-shell-ios"
 version = "0.1.1-alpha"
 dependencies = [
+ "block2",
  "kubuno-mobile-account",
  "kubuno-mobile-platform",
  "kubuno-mobile-render",

@@ -9,6 +9,8 @@ pub fn install_all(app_id: &str) {
     install_storage(app_id);
     #[cfg(target_os = "ios")]
     kubuno_mobile_platform::clipboard::install(Arc::new(crate::clipboard::IosClipboard));
+    #[cfg(target_os = "ios")]
+    kubuno_mobile_platform::picker::install(Arc::new(crate::picker::IosPicker));
 }
 
 /// Private storage: `Library/Application Support/<app id>` (durable, not user visible) and `Library/Caches/<app id>`

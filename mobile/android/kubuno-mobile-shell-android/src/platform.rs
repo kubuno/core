@@ -3,11 +3,16 @@
 use std::sync::Arc;
 
 use android_activity::AndroidApp;
+use kubuno_mobile_platform::picker::UnsupportedPicker;
 use kubuno_mobile_platform::storage::{self, FixedStorage};
 
 /// Install every service this shell implements.
 pub fn install_all(app: &AndroidApp) {
     install_storage(app);
+    // No file picker: see the module documentation of `picker` in this crate.
+    kubuno_mobile_platform::picker::install(Arc::new(UnsupportedPicker(
+        "Android returns a picked file to Activity.onActivityResult, which a pure-Rust NativeActivity cannot receive (needs a small Java/Kotlin glue)",
+    )));
     kubuno_mobile_platform::clipboard::install(Arc::new(crate::clipboard::AndroidClipboard));
 }
 
