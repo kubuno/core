@@ -1,4 +1,4 @@
-<Project Sdk="Kubuno.Rust.Sdk/1.1.1">
+<Project Sdk="Kubuno.Rust.Sdk/1.1.2">
 
   <!-- The web target's .kbview compiler (vskubuno docs/WEB-VIEWS.md, WV-2). -->
   <PropertyGroup>
