@@ -736,7 +736,7 @@ mod tests {
         };
         r.disable_refused = Some("l'annuaire n'a retourné aucune entrée".into());
         let s = r.summary();
-        assert!(s.contains("3 compte(s) vus"));
+        assert!(s.contains("3 account(s) seen"));
         assert!(s.contains("Deactivation suspended"));
         // Bounded, whatever the directory answered.
         assert!(s.chars().count() <= super::super::client::MAX_ERROR_LEN + 1);
