@@ -9,6 +9,8 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+## [0.1.11-alpha] - 2026-12-10
+
 ### Added
 
 - **macOS: the traffic lights are vertically centred in the app's title band** (new `Platform::set_native_caption_band`, called by the portable host every frame), like Finder or Safari in a tall title bar, instead of staying at the top of a taller band. They keep their native x positions and size.
