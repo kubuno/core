@@ -193,6 +193,7 @@ number at release time, and CI publishes that section as the GitHub Release note
 - **The desktop framework README names the current release.** `desktop/README.md` now cites version `0.1.6-alpha` and the `desktop-v0.1.6-alpha` tag in its version and dependency examples instead of `0.1.2-alpha`.
 
 ### Changed
+- Visual Studio web projects (`.esproj`) now reference `Kubuno.Web.Sdk` 1.0.2, the version shipped with the Kubuno Visual Studio extension, which removes the MSB4240 conflicting-version warning when building a solution.
 - Rust projects now build with `Kubuno.Rust.Sdk` 1.1.2, which fixes the workspace build arguments being passed to cargo as a single argument.
 - **English baseline for the interface, French preserved** (thanks to Phoenix-Grand, GitHub PR #1). The administration, settings, roles and privileges, detectors, SSO, Marketplace and data-export screens, the built-in groups and audiences, the factory settings and the server validation messages now start from English text, with French kept in the catalogues. The web console shows the server's English messages in French when the language is French (`serverMessages.fr.json`), and the English catalogue is checked against the French one by tests.
 - Seeded data is unchanged: the first administrator is still created with the display name "Administrateur".
