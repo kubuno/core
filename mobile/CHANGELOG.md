@@ -9,6 +9,14 @@ workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repositor
 
 ## [Unreleased]
 
+### Added
+- Multiline text fields: `TextArea`, or a `TextField` with `Multiline="True"` / `AcceptsReturn="True"` (the desktop's names). The text wraps to the field's width, Enter inserts a line break (`AcceptsReturn="false"` makes it submit again), the height follows the text between `MinLines` (default 3) and `MaxLines`, and a field shorter than its text scrolls by whole lines to keep the caret in view. `WordWrap="false"` / `TextWrapping="NoWrap"` stops the wrapping. `OnTextChanged`, `x:Name` and `Text="{Bind ...}"` work as for a single-line field.
+- A caret in multiline fields: new `InputKey` variants `Left`, `Right`, `Up`, `Down` (the column is kept across lines), `Home`, `End` and `Delete`; text is inserted and deleted at the caret, and a tap puts it under the finger. The Android shell maps the D-pad, Home, End and forward-delete keys, the iOS shell the arrow, Home, End and Delete keys. `input_set_value` with the text a field already holds no longer moves its caret.
+- Inline rich text: a `TextBlock` / `Label` may contain `Run`, `Span`, `Bold`, `Italic`, `Underline`, `Strikethrough` and `LineBreak`. Runs take `FontWeight`, `FontStyle`, `TextDecorations`, `ForeColor` (`Foreground`), `Background` (`Highlight`) and `FontSize`, any of which may be bound, as may `Run.Text`. The runs wrap across each other and a line is as tall as its tallest run.
+- `MinHeight` and `MaxHeight` on any element, and `TextWrapping="Wrap"` as an alias of `Overflow="Wrap"` on a plain text block.
+- The `RotateCcw` icon.
+- `FieldSpec::multiline` / `accepts_return`, `FieldGeometry` and `Hit::geometry` (where a multiline field's text sits); `FontHandle` is now `Clone`.
+
 ## [0.1.5-alpha] - 2026-12-09
 
 ### Fixed

@@ -73,6 +73,62 @@ bash java/build-apk.sh --target x86_64-linux-android     # emulator; aarch64-lin
 The legacy Kotlin libraries and the Rust engine coexist during the migration: Gradle ignores `Cargo.toml`, Cargo ignores
 Gradle's build files.
 
+## Text controls
+
+Besides the layout and box attributes shared by every element (`Width`, `Height`, `MinHeight`, `MaxHeight`, `Margin`,
+`Padding`, `BackColor`, `CornerRadius`...), the renderer's text controls read these attributes.
+
+**`TextBlock` / `Label`** - `Text` (or the element's text content), `Role` (size), `FontWeight`, `ForeColor`, `TextAlign`
+(9 positions). A plain block is cut with an ellipsis; `Overflow="Wrap"` or `TextWrapping="Wrap"` wraps it.
+
+**Inline rich text** - a `TextBlock` that contains inline elements is a paragraph of styled runs, wrapped across the
+runs (a word that continues over two runs is not split; a line is as tall as its tallest run; `TextWrapping="NoWrap"`
+turns the wrapping off).
+
+```xml
+<TextBlock Role="Body">
+  Plain, <Bold>bold</Bold>, <Italic>italic</Italic>, <Underline>underlined</Underline>
+  <Run Text="{Bind name}" FontWeight="Bold" ForeColor="#d93025" TextDecorations="Underline"/>.
+  <LineBreak/>
+  <Span FontStyle="Italic" FontSize="12">styles every run inside it</Span>
+</TextBlock>
+```
+
+| Element | Meaning |
+| --- | --- |
+| `Run` | one run: `Text` (may be `{Bind ...}`) or its text content |
+| `Span` | a container whose style its content inherits |
+| `Bold`, `Italic`, `Underline`, `Strikethrough` | a `Span` with that style |
+| `LineBreak` | a forced line break |
+
+Run attributes (all may be bound): `FontWeight` (`Bold`, `SemiBold`... or `Normal`), `FontStyle` (`Italic` or `Normal`;
+italic is synthesised by shearing the glyphs), `TextDecorations` (`Underline`, `Strikethrough`, `None`), `ForeColor`
+(alias `Foreground`), `Background` (alias `Highlight`, a colour behind the run), `FontSize` (logical px). White space
+collapses as in XAML. A block with no inline element takes the plain path.
+
+**`SearchField`, `TextField`** - single line: `x:Name` (the key of its value and focus), `Text`, `Placeholder`, `Label`,
+`LeftIcon`, `InputType="Password"` / `UseSystemPasswordChar` / `PasswordChar`, `MaxLength`, `TabIndex`, `ReadOnly`,
+`OnTextChanged`, `OnKeyDown` (Enter), `OnSearch`.
+
+**Multiline text** - `TextArea`, or a `TextField` with `Multiline="True"` or `AcceptsReturn="True"` (the desktop's
+names). It wraps the text to its width and its height follows the text between `MinLines` (default 3) and `MaxLines`
+(default: unlimited); past that, or with a fixed `Height`, it scrolls by whole lines to keep the caret in view.
+
+| Attribute | Default | Meaning |
+| --- | --- | --- |
+| `AcceptsReturn` | `true` | Enter inserts a line break; `false` makes Enter submit like a `TextField` (`OnKeyDown`, next field) |
+| `WordWrap` / `TextWrapping` | `true` / `Wrap` | `false` / `NoWrap`: lines are not wrapped, a long line is cut at the edge |
+| `MinLines`, `MaxLines` | 3, none | the height range, in lines |
+| `MinHeight`, `MaxHeight` | none | bound the box in logical px (any element) |
+
+The same `x:Name`, `Text`, `Placeholder`, `Label`, `LeftIcon`, `MaxLength`, `OnTextChanged` as a `TextField`. The value
+is the text with `\n` line breaks. Binding is two-way the same way as for a single-line field: `Text="{Bind doc}"` is the
+starting value, `OnTextChanged` hands the app the whole new text, and the app may echo it back with
+`input_set_value` (setting the text the field already holds does not move the caret). The caret moves with the engine's
+`InputKey::Left`, `Right`, `Up`, `Down` (it keeps its column), `Home`, `End` and `Delete`, and a tap puts it under the
+finger; the shells translate the arrow, Home, End and forward-delete keys of an external keyboard, while the soft
+keyboard (and any input method) keeps going through the same text and Enter keys as for a single-line field.
+
 ## Platform services
 
 `common/kubuno-mobile-platform` gives the apps the OS capabilities the renderer does not have, as small portable APIs:
