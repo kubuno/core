@@ -40,6 +40,7 @@ mobile/Cargo.toml                                    the mobile Rust workspace (
                                       surface) once per view state, and paints it on the CPU with tiny-skia into the
                                       frame buffer the shell hands it, repainting only the rows that changed
                                       (ViewRenderer); no window system, no GPU
+  common/kubuno-mobile-platform       (Kubuno.Mobile.Platform.rsproj)        the platform services (see "Platform services")
   common/kubuno-mobile-bench          (Kubuno.Mobile.Bench.rsproj)           the renderer's benchmark: frame time, memory
                                       and pixel output of real screens, on every OS (see its README)
   android/kubuno-mobile-shell-android (Kubuno.Mobile.Shell.Android.rsproj)   the Android shell, a library: a pure-Rust
@@ -69,6 +70,40 @@ cargo apk build --target x86_64-linux-android              # emulator; aarch64-l
 
 The Kotlin libraries and the Rust engine coexist during the migration: Gradle ignores `Cargo.toml`, Cargo ignores
 Gradle's build files.
+
+## Platform services
+
+`common/kubuno-mobile-platform` gives the apps the OS capabilities the renderer does not have, as small portable APIs:
+a trait, a free-function facade, a safe fallback and a test double per capability. The shells install the real
+implementations before the app's `setup` (Android through JNI on the NativeActivity, no Java; iOS through objc2); an app
+only calls the facade and never sees the OS. Every call that shows a system UI is asynchronous (a `done` callback on an
+unspecified thread: hand the result to the UI thread with `post_ui`).
+
+| Capability | API (`kubuno_mobile_platform::`) | Android | iOS |
+|---|---|---|---|
+| Private storage | `storage::{app_files_dir, app_cache_dir, AppDir}` | `<files>/kubuno-app`, `cache/` | `Library/Application Support`, `Library/Caches` |
+| Clipboard (text) | `clipboard::{set_clipboard_text, clipboard_text}` | `ClipboardManager` | `UIPasteboard` |
+| File / photo picker | `picker::{pick_files, PickRequest, PickedFile}` | unsupported (see below) | `UIDocumentPickerViewController` |
+| Camera capture | `camera::{capture, CaptureKind}` | unsupported (see below) | `UIImagePickerController` |
+| Save, open with, share, open link | `export::{save_file, open_file, share_file, share_text, open_url}` | MediaStore `Download` + Intent choosers (Android 10+) | "save to Files" sheet, `UIActivityViewController`, `openURL` |
+| Local notifications | `notify::{post_notification, set_tap_handler, ...}` | `NotificationManager` + channel | `UNUserNotificationCenter` |
+
+Outside the services: `OnLongPress="handler"` on any view element (a finger held still for 500 ms; arrives through
+`App::on_event` like a tap) and colour emoji in text (`FontHandle::with_emoji`, loaded by the shells).
+
+**Android picker and camera.** The result of an `ACTION_OPEN_DOCUMENT` / `ACTION_IMAGE_CAPTURE` intent is delivered to
+`Activity.onActivityResult`, which `android-activity`'s pure-Rust `NativeActivity` does not forward. These two report
+`PlatformError::Unsupported` (`picker_available()` / `capture_available()` are `false`, so an app hides its buttons)
+until the APK carries a few lines of Java/Kotlin that forward the result to Rust. Everything else on Android is real.
+
+**Notifications.** Local only. Remote push (FCM / APNs) is out of scope: it needs a push provider account, a per-app
+device registration and a server-side sender that this repository does not have. Android 13+ needs
+`android.permission.POST_NOTIFICATIONS` in the app's manifest; a tap while the app already runs in memory is not reported
+(`NativeActivity` has no `onNewIntent`), a tap that (re)creates the activity is. The iOS `Info.plist` needs
+`NSCameraUsageDescription` for the camera.
+
+Contracts are tested with the doubles (`ScriptedPicker`, `ScriptedCamera`, `RecordingExport`, `RecordingNotifier`,
+`MemoryClipboard`, `FixedStorage`); the OS implementations are compile-checked on the CI targets and need a device.
 
 ## The libraries
 
