@@ -64,7 +64,8 @@ service. The operator controls which repository may publish each module ID.
 For an administrator-maintained local source, set
 `KUBUNO_MARKETPLACE_METADATA_DIR=/data/marketplace-metadata` and place manifests at
 `<directory>/<module-id>/module.toml`. Core reads these bounded (256 KiB maximum)
-files on catalog list/detail refresh. ID/version checks and the same importer
+files on catalog list/detail refresh; a symbolic link, or a path that resolves outside the
+directory, is refused. ID/version checks and the same importer
 apply. Missing files and modules without opt-in retain their catalog text;
 invalid files are logged and the remote catalog entry is returned unchanged.
 Keep the directory read-only to the service. Updating a valid file then refreshing

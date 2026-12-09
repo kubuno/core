@@ -99,7 +99,7 @@ impl PublisherMetadata {
         }
         let locales = object.entry("localizations").or_insert_with(|| json!({}));
         if !locales.is_object() { *locales = json!({}); }
-        let locales = locales.as_object_mut().unwrap();
+        let Some(locales) = locales.as_object_mut() else { return false };
         for (locale, value) in std::mem::take(locales) {
             let key = locale_key(&locale).unwrap_or(locale);
             let target = locales.entry(key).or_insert_with(|| json!({}));
@@ -116,7 +116,7 @@ impl PublisherMetadata {
         for (locale, text) in &self.localizations {
             let value = locales.entry(locale.clone()).or_insert_with(|| json!({}));
             if !value.is_object() { *value = json!({}); }
-            let value = value.as_object_mut().unwrap();
+            let Some(value) = value.as_object_mut() else { continue };
             if let Some(summary) = &text.summary { value.insert("summary".into(), json!(summary)); }
             if let Some(description) = &text.description { value.insert("description".into(), json!(description)); }
         }
@@ -132,12 +132,34 @@ impl PublisherMetadata {
     }
 }
 
-pub async fn read_manifest(path: &Path) -> Result<String> {
+/// Upper bound of a catalog JSON read by the `marketplace:metadata --catalog` command.
+pub const MAX_CATALOG_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Reads a file of at most `limit` bytes; a larger one is an error, never a truncated read.
+pub async fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let file = tokio::fs::File::open(path).await?;
-    let mut content = String::new();
-    file.take(MAX_MANIFEST_BYTES + 1).read_to_string(&mut content).await?;
-    if content.len() as u64 > MAX_MANIFEST_BYTES { bail!("Metadata manifest exceeds 256 KiB"); }
-    Ok(content)
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).await?;
+    if bytes.len() as u64 > limit { bail!("{} exceeds {} KiB", path.display(), limit / 1024); }
+    Ok(bytes)
+}
+
+pub async fn read_manifest(path: &Path) -> Result<String> {
+    let bytes = read_limited(path, MAX_MANIFEST_BYTES).await?;
+    String::from_utf8(bytes).context("Metadata manifest is not valid UTF-8")
+}
+
+/// Reads `path` only when it is a regular file that really lives under `directory`: a symbolic
+/// link, or any path that resolves outside the directory, is refused.
+async fn read_manifest_contained(directory: &Path, path: &Path) -> Result<String> {
+    let root = tokio::fs::canonicalize(directory).await
+        .map_err(|error| anyhow::anyhow!("Metadata directory unavailable: {error}"))?;
+    // A missing file stays an io::Error (NotFound) so the caller can treat it as "no metadata".
+    let meta = tokio::fs::symlink_metadata(path).await?;
+    if meta.file_type().is_symlink() { bail!("Metadata file is a symbolic link: refused"); }
+    let real = tokio::fs::canonicalize(path).await?;
+    if !real.starts_with(&root) { bail!("Metadata file resolves outside the metadata directory"); }
+    read_manifest(&real).await
 }
 
 /// Explicit administrator-controlled metadata source. No GitHub fetches, no
@@ -145,7 +167,7 @@ pub async fn read_manifest(path: &Path) -> Result<String> {
 pub(super) async fn apply_directory(directory: &Path, module: &mut MarketModule) -> Result<()> {
     validate_id(&module.id).map_err(|_| anyhow::anyhow!("Invalid catalog module ID"))?;
     let path = directory.join(&module.id).join("module.toml");
-    let content = match read_manifest(&path).await {
+    let content = match read_manifest_contained(directory, &path).await {
         Ok(content) => content,
         Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => return Ok(()),
         Err(error) => return Err(error),
@@ -290,5 +312,60 @@ mod tests {
         module.id = "../outside".into();
         assert!(apply_directory(&dir, &mut module).await.is_err());
         tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod containment_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create scratch directory");
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_file_over_the_limit_is_an_error_not_a_truncated_read() {
+        let dir = scratch("metadata-limit");
+        let path = dir.join("big.json");
+        std::fs::write(&path, vec![b' '; 2048]).expect("write file");
+        assert!(read_limited(&path, 1024).await.is_err());
+        assert_eq!(read_limited(&path, 2048).await.expect("within the limit").len(), 2048);
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[tokio::test]
+    async fn a_missing_manifest_is_not_found_and_a_missing_directory_is_an_error() {
+        let dir = scratch("metadata-missing");
+        let error = read_manifest_contained(&dir, &dir.join("mail").join("module.toml")).await.expect_err("missing file");
+        assert!(error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+        let error = read_manifest_contained(&dir.join("absent"), &dir.join("x.toml")).await.expect_err("missing directory");
+        assert!(error.downcast_ref::<std::io::Error>().is_none(), "{error}");
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlinked_manifest_is_refused() {
+        let dir = scratch("metadata-link");
+        let outside = scratch("metadata-outside");
+        std::fs::write(outside.join("module.toml"), "[module]\nid='mail'\nversion='1'\n").expect("write target");
+        std::fs::create_dir_all(dir.join("mail")).expect("create module directory");
+        std::os::unix::fs::symlink(outside.join("module.toml"), dir.join("mail").join("module.toml")).expect("symlink");
+        let error = read_manifest_contained(&dir, &dir.join("mail").join("module.toml")).await.expect_err("symlink");
+        assert!(error.to_string().contains("symbolic link"), "{error}");
+        std::fs::remove_dir_all(dir).expect("clean up");
+        std::fs::remove_dir_all(outside).expect("clean up");
+    }
+
+    #[tokio::test]
+    async fn a_regular_manifest_inside_the_directory_is_read() {
+        let dir = scratch("metadata-ok");
+        std::fs::create_dir_all(dir.join("mail")).expect("create module directory");
+        std::fs::write(dir.join("mail").join("module.toml"), "[module]\nid='mail'\n").expect("write manifest");
+        let content = read_manifest_contained(&dir, &dir.join("mail").join("module.toml")).await.expect("read");
+        assert!(content.contains("mail"));
+        std::fs::remove_dir_all(dir).expect("clean up");
     }
 }
