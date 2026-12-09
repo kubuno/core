@@ -18,6 +18,7 @@ number at release time, and CI publishes that section as the GitHub Release note
   duplicated between the two renderers.
 
 ### Fixed
+- Building a desktop `.rsproj` with MSBuild / Visual Studio on Windows no longer fails with an output filename collision: a `desktop/Directory.Build.props` passes `--exclude` to the workspace-wide cargo build so the Linux and macOS entry points, which share the Windows binary name, are not compiled there.
 - **Emoji are drawn in colour (portable renderer).** Under the raster canvas an emoji (the 👋 of a chat message) showed
   as a small monochrome glyph, as the Windows fallback list reached "Segoe UI Symbol" - which carries outline-only
   emoji - before "Segoe UI Emoji". The emoji family now comes first, and colour glyphs (COLR v0 and v1: solid fills,
