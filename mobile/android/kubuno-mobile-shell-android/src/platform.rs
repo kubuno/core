@@ -14,6 +14,7 @@ pub fn install_all(app: &AndroidApp) {
         "Android returns a picked file to Activity.onActivityResult, which a pure-Rust NativeActivity cannot receive (needs a small Java/Kotlin glue)",
     )));
     kubuno_mobile_platform::clipboard::install(Arc::new(crate::clipboard::AndroidClipboard));
+    kubuno_mobile_platform::export::install(Arc::new(crate::export::AndroidExport));
 }
 
 /// Private storage: `<files dir>/kubuno-app` (next to the secret store's own folder, which stays separate) and the

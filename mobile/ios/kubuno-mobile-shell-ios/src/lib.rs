@@ -14,6 +14,8 @@
 mod clipboard;
 #[cfg(target_os = "ios")]
 mod picker;
+#[cfg(target_os = "ios")]
+mod export;
 mod platform;
 mod present;
 #[cfg(target_os = "ios")]

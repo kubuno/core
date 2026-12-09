@@ -11,9 +11,11 @@
 //! | Per-app private storage (files dir, cache dir) | [`storage`] |
 //! | Clipboard (text) | [`clipboard`] |
 //! | File / photo picker | [`picker`] |
+//! | Save to user storage, open with, share sheet, open a link | [`export`] |
 
 mod error;
 pub mod clipboard;
+pub mod export;
 pub mod picker;
 pub mod storage;
 
