@@ -29,6 +29,7 @@
 //! window has its own caption, and the shell only reports a click on the
 //! search button ([`WorkspaceRun::search`]).
 
+use crate::loc::tx;
 use kubuno_desktop_gfx::Color;
 use kubuno_drive_desktop_app_controls::{Canvas, Rect};
 use kubuno_desktop_controls::host::{self, vk, Cursor, Frame, InputEvent, Modifiers};
@@ -254,38 +255,38 @@ pub struct WorkspaceMenuActions {
 pub fn build_workspace_menus(a: &WorkspaceMenuActions, extra: Vec<WsMenu>) -> Vec<WsMenu> {
     let act = |id: &str, label: &str, on: bool| WsMenuItem::action(id, label).enabled(on);
     let file = vec![
-        act("ws.new", a.new_label.as_deref().unwrap_or("New"), a.new).shortcut("Ctrl+N"),
-        act("ws.open", "Open", a.open).shortcut("Ctrl+O"),
-        act("ws.duplicate", "Create a copy", a.duplicate),
+        act("ws.new", a.new_label.as_deref().unwrap_or(tx("ui_new", "New")), a.new).shortcut("Ctrl+N"),
+        act("ws.open", tx("ui_open", "Open"), a.open).shortcut("Ctrl+O"),
+        act("ws.duplicate", tx("ui_create_a_copy", "Create a copy"), a.duplicate),
         WsMenuItem::Separator,
         if a.download_items.is_empty() {
-            act("ws.download", "Download", false)
+            act("ws.download", tx("ui_download", "Download"), false)
         } else {
-            WsMenuItem::Submenu { label: "Download".into(), items: a.download_items.clone() }
+            WsMenuItem::Submenu { label: tx("ui_download", "Download").into(), items: a.download_items.clone() }
         },
-        act("ws.rename", "Rename", a.rename),
-        act("ws.trash", "Move to trash", a.trash),
+        act("ws.rename", tx("ui_rename", "Rename"), a.rename),
+        act("ws.trash", tx("ui_move_to_trash", "Move to trash"), a.trash),
         WsMenuItem::Separator,
-        act("ws.details", a.details_label.as_deref().unwrap_or("Details"), a.details),
+        act("ws.details", a.details_label.as_deref().unwrap_or(tx("ui_details", "Details")), a.details),
     ];
     let edit = vec![
-        act("ws.undo", "Undo", a.undo && a.can_undo).shortcut("Ctrl+Z"),
-        act("ws.redo", "Redo", a.redo && a.can_redo).shortcut("Ctrl+Shift+Z"),
+        act("ws.undo", tx("ui_undo", "Undo"), a.undo && a.can_undo).shortcut("Ctrl+Z"),
+        act("ws.redo", tx("ui_redo", "Redo"), a.redo && a.can_redo).shortcut("Ctrl+Shift+Z"),
         WsMenuItem::Separator,
-        act("ws.cut", "Cut", a.cut).shortcut("Ctrl+X"),
-        act("ws.copy", "Copy", a.copy).shortcut("Ctrl+C"),
-        act("ws.paste", "Paste", a.paste).shortcut("Ctrl+V"),
+        act("ws.cut", tx("ui_cut", "Cut"), a.cut).shortcut("Ctrl+X"),
+        act("ws.copy", tx("ui_copy", "Copy"), a.copy).shortcut("Ctrl+C"),
+        act("ws.paste", tx("ui_paste", "Paste"), a.paste).shortcut("Ctrl+V"),
         WsMenuItem::Separator,
-        act("ws.find_replace", "Find and replace", a.find_replace).shortcut("Ctrl+H"),
+        act("ws.find_replace", tx("ui_find_and_replace", "Find and replace"), a.find_replace).shortcut("Ctrl+H"),
     ];
-    let view = vec![WsMenuItem::action("ws.fullscreen", "Full screen").shortcut("F11")];
+    let view = vec![WsMenuItem::action("ws.fullscreen", tx("ui_full_screen", "Full screen")).shortcut("F11")];
     let help = vec![
-        WsMenuItem::action("ws.help", "Online help"),
+        WsMenuItem::action("ws.help", tx("ui_online_help", "Online help")),
         WsMenuItem::action("ws.forum", "Forum"),
         WsMenuItem::Separator,
-        WsMenuItem::action("ws.about", "About"),
+        WsMenuItem::action("ws.about", tx("ui_about", "About")),
     ];
-    let mut out = vec![WsMenu::new("File", file), WsMenu::new("Edit", edit), WsMenu::new("View", view)];
+    let mut out = vec![WsMenu::new(tx("ui_file", "File"), file), WsMenu::new(tx("ui_edit", "Edit"), edit), WsMenu::new(tx("ui_view", "View"), view)];
     out.extend(extra);
     out.push(WsMenu::new("Aide", help));
     out

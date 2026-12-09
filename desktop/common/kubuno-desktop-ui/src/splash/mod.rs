@@ -82,6 +82,7 @@ mod window {
     pub(crate) fn wake(_hwnd: isize) {}
 }
 
+use crate::loc::tx;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -123,10 +124,10 @@ impl SplashContent {
             product: artwork.product().to_string(),
             version: String::new(),
             tagline: artwork.tagline().to_string(),
-            status: format!("Starting {}...", artwork.product()),
+            status: starting_status(artwork.product()),
             progress: None,
             legal: legal_line("AGPL-3.0-or-later"),
-            credits: DEFAULT_CREDITS.to_string(),
+            credits: default_credits().to_string(),
         }
     }
 
@@ -139,7 +140,14 @@ impl SplashContent {
 }
 
 /// The credits line every application shows unless it sets its own.
-pub const DEFAULT_CREDITS: &str = "Free, self-hosted software built by the Kubuno community.";
+pub fn default_credits() -> &'static str {
+    tx("ui_free_self_hosted_software_built_by_the_kubuno_co", "Free, self-hosted software built by the Kubuno community.")
+}
+
+/// The status line shown until the application sets its own: « Starting <product>... ».
+fn starting_status(product: &str) -> String {
+    tx("ui_starting", "Starting {}...").replacen("{}", product, 1)
+}
 
 /// « © Kubuno contributors · <licence> ».
 pub fn legal_line(license: &str) -> String {
@@ -342,7 +350,7 @@ impl SplashScreen {
 
     /// The artwork, and with it the default product name and tagline (set them after).
     pub fn artwork(mut self, artwork: Artwork) -> Self {
-        let status_default = self.content.status == format!("Starting {}...", self.content.product);
+        let status_default = self.content.status == starting_status(&self.content.product);
         if self.content.product == self.content.artwork.product() {
             self.content.product = artwork.product().to_string();
         }
@@ -351,17 +359,17 @@ impl SplashScreen {
         }
         self.content.artwork = artwork;
         if status_default {
-            self.content.status = format!("Starting {}...", self.content.product);
+            self.content.status = starting_status(&self.content.product);
         }
         self
     }
 
     /// The product name, « Kubuno Drive ».
     pub fn product(mut self, name: impl Into<String>) -> Self {
-        let status_default = self.content.status == format!("Starting {}...", self.content.product);
+        let status_default = self.content.status == starting_status(&self.content.product);
         self.content.product = name.into();
         if status_default {
-            self.content.status = format!("Starting {}...", self.content.product);
+            self.content.status = starting_status(&self.content.product);
         }
         self
     }
@@ -398,7 +406,7 @@ impl SplashScreen {
         self
     }
 
-    /// The first status line (« Démarrage de Kubuno Drive… » by default).
+    /// The first status line (« Starting Kubuno Drive... » by default).
     pub fn status(mut self, status: impl Into<String>) -> Self {
         self.content.status = status.into();
         self

@@ -4,6 +4,7 @@
 //! (`kubuno-sync`) and the desktop shell can drive the same engine.
 
 pub mod api;
+mod loc;
 pub mod config;
 pub mod daemon;
 pub mod engine;

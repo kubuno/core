@@ -87,6 +87,7 @@
 //! dropdown in a dark theme already paints dark - and a colour literal in a
 //! paint body is forbidden here.
 
+use crate::loc::tx;
 use kubuno_desktop_gfx::{Color, TextFormat};
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut};
@@ -2259,7 +2260,7 @@ impl FontPicker {
         let is_recent = |f: &str| self.recent.iter().any(|r| r.eq_ignore_ascii_case(f));
         let recent: Vec<&String> = self.inner.items.iter().filter(|f| is_recent(f)).collect();
         if !recent.is_empty() {
-            rows.push(FontRow::Header("Recent"));
+            rows.push(FontRow::Header(tx("ui_recent", "Recent")));
             for f in recent {
                 push(&mut rows, &mut seen, f);
             }
@@ -2784,7 +2785,7 @@ impl FontPicker {
         let text = Rect::new(glyph.right + font_metrics::SEARCH_GAP, row.top, right.max(glyph.right), row.bottom);
         // `placeholder="Rechercher une police…"` at `fontSize: 11.5`.
         if self.query.is_empty() {
-            c.text_ellipsis(SEARCH_PLACEHOLDER, &text, &f.caption, &t.text_tertiary);
+            c.text_ellipsis(search_placeholder(), &text, &f.caption, &t.text_tertiary);
             if self.search_caret {
                 paint_edit_line(c, text, "", &f.caption, &t.text_primary, (0, 0), Some(0), 0);
             }
@@ -2902,7 +2903,7 @@ impl FontPicker {
         c.pop_clip();
         if rows.is_empty() {
             // `Aucune police pour « {q} »`, centred.
-            let text = format!("No fonts for {}", self.query.trim());
+            let text = tx("ui_no_fonts_for", "No fonts for {}").replacen("{}", self.query.trim(), 1);
             let r = Rect::new(list.left + font_metrics::EMPTY_PAD_H, list.top, list.right - font_metrics::EMPTY_PAD_H, list.bottom);
             c.push_clip(&r);
             c.text_ellipsis_center(&text, &r, &f.caption, &t.text_tertiary);
@@ -2937,7 +2938,9 @@ impl FontPicker {
 }
 
 /// The search box's placeholder, verbatim.
-const SEARCH_PLACEHOLDER: &str = "Search fonts...";
+fn search_placeholder() -> &'static str {
+    tx("ui_search_fonts", "Search fonts...")
+}
 /// The clear button's label, verbatim (`aria-label="Effacer la recherche"`).
 const CLEAR_LABEL: &str = "Effacer";
 
@@ -3668,19 +3671,19 @@ impl RichTextCommand {
     }
 
     /// The `title` / `aria-label` the web gives the button, verbatim.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Bold => "Bold",
-            Self::Italic => "Italic",
-            Self::Underline => "Underline",
-            Self::OrderedList => "Numbered list",
-            Self::BulletList => "Bulleted list",
-            Self::Link => "Insert link",
-            Self::ClearFormat => "Clear formatting",
-            Self::AlignLeft => "Align left",
-            Self::AlignCenter => "Center",
-            Self::AlignRight => "Align right",
-            Self::AlignJustify => "Justify",
+            Self::Bold => tx("ui_bold", "Bold"),
+            Self::Italic => tx("ui_italic", "Italic"),
+            Self::Underline => tx("ui_underline", "Underline"),
+            Self::OrderedList => tx("ui_numbered_list", "Numbered list"),
+            Self::BulletList => tx("ui_bulleted_list", "Bulleted list"),
+            Self::Link => tx("ui_insert_link", "Insert link"),
+            Self::ClearFormat => tx("ui_clear_formatting", "Clear formatting"),
+            Self::AlignLeft => tx("ui_align_left", "Align left"),
+            Self::AlignCenter => tx("ui_center", "Center"),
+            Self::AlignRight => tx("ui_align_right", "Align right"),
+            Self::AlignJustify => tx("ui_justify", "Justify"),
         }
     }
 

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resources Version="1">
+  <String Name="sync_conflict_title">Sync conflict</String>
+  <String Name="sync_conflict_body">{} conflicting files: a copy was kept.</String>
+  <String Name="sync_uploaded_title">Changes uploaded</String>
+  <String Name="sync_uploaded_body">{} created, {} modified, {} deleted.</String>
+  <String Name="sync_error_title">Sync error</String>
+  <String Name="sync_received_title">Files received</String>
+  <String Name="sync_received_body">{} downloaded, {} folders, {} deleted.</String>
+  <String Name="sync_expired_title">Session expired</String>
+  <String Name="sync_expired_body">Sync is paused: sign in again. Your local files are kept.</String>
+</Resources>

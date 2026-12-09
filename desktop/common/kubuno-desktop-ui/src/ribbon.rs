@@ -52,6 +52,7 @@
 //! design mode (no input, every contextual tab shown, an inline drop-down, « + » glyphs). A ribbon
 //! using none of them renders exactly as before.
 
+use crate::loc::tx;
 use kubuno_desktop_gfx::{Color, TextFormat, WordWrap};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -2262,12 +2263,12 @@ impl Default for RibbonTexts {
     fn default() -> Self {
         Self {
             automatic: "Automatique".into(),
-            theme_colors: "Theme colors".into(),
-            qat_add: "Add to Quick Access Toolbar".into(),
-            qat_remove: "Remove from Quick Access Toolbar".into(),
+            theme_colors: tx("ui_theme_colors", "Theme colors").into(),
+            qat_add: tx("ui_add_to_quick_access_toolbar", "Add to Quick Access Toolbar").into(),
+            qat_remove: tx("ui_remove_from_quick_access_toolbar", "Remove from Quick Access Toolbar").into(),
             more: "Plus".into(),
-            scroll_up: "Previous row".into(),
-            scroll_down: "Next row".into(),
+            scroll_up: tx("ui_previous_row", "Previous row").into(),
+            scroll_down: tx("ui_next_row", "Next row").into(),
             launcher: "Plus d'options".into(),
         }
     }
@@ -2301,8 +2302,8 @@ impl Ribbon {
             tabs,
             theme,
             strip_actions: Vec::new(),
-            collapse_label: "Collapse ribbon (Ctrl+F1)".to_string(),
-            expand_label: "Expand ribbon (Ctrl+F1)".to_string(),
+            collapse_label: tx("ui_collapse_ribbon_ctrl_f1", "Collapse ribbon (Ctrl+F1)").to_string(),
+            expand_label: tx("ui_expand_ribbon_ctrl_f1", "Expand ribbon (Ctrl+F1)").to_string(),
             owns_caption: true,
             qat_position: QatPosition::InTabStrip,
             display_mode: DisplayMode::Classic,
@@ -4284,7 +4285,7 @@ mod tests {
     #[test]
     fn the_tooltip_joins_label_and_shortcut() {
         let it = RibbonItem::button("copy", "Copy", "Copy").shortcut("Ctrl+C");
-        assert_eq!(it.tip_text().as_deref(), Some("Copier · Ctrl+C"));
+        assert_eq!(it.tip_text().as_deref(), Some("Copy · Ctrl+C"));
         let it = RibbonItem::button("copy", "Copy", "Copy").tooltip("Copier la sélection");
         assert_eq!(it.tip_text().as_deref(), Some("Copier la sélection"));
     }

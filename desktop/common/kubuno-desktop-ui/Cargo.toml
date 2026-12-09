@@ -24,6 +24,8 @@ kubuno-drive-desktop-app-controls = { path = "../kubuno-drive-desktop-app-contro
 kubuno-desktop-gfx = { workspace = true }
 # The bundled interface family (the font list of an editor off Windows).
 kubuno-desktop-fonts = { workspace = true }
+# The design system's own strings (`resources/ui.kbres` + satellites) follow the UI culture.
+kubuno-desktop-resources = { workspace = true }
 # Shapes and SVG arcs of the `Graphics` executor over Canvas v2 (`graphics/portable.rs`); libm floats
 # so arcs flatten identically on every OS.
 kurbo              = { version = "0.13.1", default-features = false, features = ["libm"] }

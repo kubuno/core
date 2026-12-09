@@ -123,6 +123,7 @@
 //! * a per-cell painter ([`DataTable::cell_painter`]) standing in for the web
 //!   column's `cell` renderer, which a plain string sub-item cannot express.
 
+use crate::loc::tx;
 use kubuno_desktop_gfx as gfx;
 use std::ops::{Deref, DerefMut, Range};
 
@@ -893,26 +894,26 @@ pub struct Wording {
 impl Default for Wording {
     fn default() -> Self {
         Self {
-            selected: "selected".into(),
-            columns: "Columns".into(),
-            rows_per_page: "Rows per page".into(),
-            copy_cell: "Copy this cell".into(),
-            copy_row: "Copy this row".into(),
-            copy_column: "Copy column {name}".into(),
+            selected: tx("ui_selected_lc", "selected").into(),
+            columns: tx("ui_columns", "Columns").into(),
+            rows_per_page: tx("ui_rows_per_page", "Rows per page").into(),
+            copy_cell: tx("ui_copy_this_cell", "Copy this cell").into(),
+            copy_row: tx("ui_copy_this_row", "Copy this row").into(),
+            copy_column: tx("ui_copy_column_name", "Copy column {name}").into(),
             empty: EmptyWording::new(
-                "Nothing yet",
-                "Items you add will appear in this table.",
+                tx("ui_nothing_yet", "Nothing yet"),
+                tx("ui_items_you_add_will_appear_in_this_table", "Items you add will appear in this table."),
                 None,
             ),
             no_results: EmptyWording::new(
-                "No results",
-                "No rows match the active filters.",
-                Some("Clear filters"),
+                tx("ui_no_results", "No results"),
+                tx("ui_no_rows_match_the_active_filters", "No rows match the active filters."),
+                Some(tx("ui_clear_filters", "Clear filters")),
             ),
             error: EmptyWording::new(
-                "Could not load",
-                "The request failed. Check your connection and try again.",
-                Some("Retry"),
+                tx("ui_could_not_load", "Could not load"),
+                tx("ui_the_request_failed_check_your_connection_and_try", "The request failed. Check your connection and try again."),
+                Some(tx("ui_retry", "Retry")),
             ),
         }
     }

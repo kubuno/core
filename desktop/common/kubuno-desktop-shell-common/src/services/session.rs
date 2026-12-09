@@ -20,6 +20,7 @@
 //! A sandboxed profile (`KUBUNO_SANDBOX_DIR`, see `kubuno_desktop_account::paths`) moves every file under that directory,
 //! keeps its secrets under a prefix of their own and gets its own broker pipe.
 
+use crate::loc::tr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -176,7 +177,7 @@ fn owner() -> Result<(&'static Session, Arc<TokenOwner>)> {
     let session = SESSION.get().ok_or_else(|| anyhow!("Accounts have not been started"))?;
     match &session.mode {
         Mode::Owner(o) => Ok((session, o.clone())),
-        Mode::Client => bail!("Kubuno Desktop is already open: use its window from the notification area."),
+        Mode::Client => bail!("{}", tr("session_already_open", "Kubuno Desktop is already open: use its window from the notification area.", &[])),
     }
 }
 
@@ -196,10 +197,10 @@ fn api_for(server: &str) -> Result<ApiClient> {
 /// A user-facing reason for a failed sign-in (never the server's raw body).
 fn sign_in_error(e: kubuno_desktop_api_client::ApiError) -> anyhow::Error {
     match e.status() {
-        Some(401) | Some(403) => anyhow!("Incorrect username, password, or code."),
-        Some(429) => anyhow!("Too many attempts: try again in a minute."),
-        Some(code) => anyhow!("Sign-in refused by the server (HTTP {code})."),
-        None => anyhow!("Server unreachable: {e}"),
+        Some(401) | Some(403) => anyhow!("{}", tr("session_bad_credentials", "Incorrect username, password, or code.", &[])),
+        Some(429) => anyhow!("{}", tr("session_too_many_attempts", "Too many attempts: try again in a minute.", &[])),
+        Some(code) => anyhow!("{}", tr("session_refused", "Sign-in refused by the server (HTTP {}).", &[&code])),
+        None => anyhow!("{}", tr("session_unreachable", "Server unreachable: {}", &[&e])),
     }
 }
 

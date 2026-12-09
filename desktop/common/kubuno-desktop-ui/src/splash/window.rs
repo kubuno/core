@@ -3,6 +3,7 @@
 //! `UpdateLayeredWindow` (per-pixel alpha for the rounded card and its shadow, a constant alpha
 //! for the fades).
 
+use crate::loc::tx;
 use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -613,7 +614,7 @@ fn access_tree(content: &SplashContent, scale: f32) -> TreeUpdate {
     status.set_live(Live::Polite);
     status.set_bounds(bounds(l.status));
     let mut progress = Node::new(Role::ProgressIndicator);
-    progress.set_label("Startup progress");
+    progress.set_label(tx("ui_startup_progress", "Startup progress"));
     progress.set_bounds(bounds(l.progress));
     if let Some(p) = content.progress {
         progress.set_min_numeric_value(0.0);

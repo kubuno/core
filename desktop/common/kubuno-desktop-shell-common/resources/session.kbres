@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resources Version="1">
+  <String Name="session_already_open">Kubuno Desktop is already open: use its window from the notification area.</String>
+  <String Name="session_bad_credentials">Incorrect username, password, or code.</String>
+  <String Name="session_too_many_attempts">Too many attempts: try again in a minute.</String>
+  <String Name="session_refused">Sign-in refused by the server (HTTP {}).</String>
+  <String Name="session_unreachable">Server unreachable: {}</String>
+</Resources>

@@ -831,7 +831,7 @@ impl Api {
         }
         let resp = self.get("/api/v1/admin/org-units")?;
         if !resp.status().is_success() {
-            bail!("Organisational units: HTTP {}", resp.status());
+            bail!("Organizational units: HTTP {}", resp.status());
         }
         Ok(resp.json::<Env>()?.org_units)
     }

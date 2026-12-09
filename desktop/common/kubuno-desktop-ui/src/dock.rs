@@ -51,6 +51,7 @@
 //! * A panel may carry an icon and may be declared non-closable - what the
 //!   designable `<DockPanel>` offers.
 
+use crate::loc::tx;
 use kubuno_desktop_gfx::{Color, TextFormat};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -753,17 +754,17 @@ pub struct DockStrings {
 impl Default for DockStrings {
     fn default() -> Self {
         Self {
-            float: "Undock (floating)".into(),
-            dock_left: "Dock left".into(),
-            dock_right: "Dock right".into(),
-            close_panel: "Close panel".into(),
-            reset: "Reset layout".into(),
-            close: "Close".into(),
-            roll: "Roll up".into(),
-            unroll: "Unroll".into(),
-            maximize: "Maximize".into(),
-            restore: "Restore".into(),
-            reopen: "Closed panels".into(),
+            float: tx("ui_undock_floating", "Undock (floating)").into(),
+            dock_left: tx("ui_dock_left", "Dock left").into(),
+            dock_right: tx("ui_dock_right", "Dock right").into(),
+            close_panel: tx("ui_close_panel", "Close panel").into(),
+            reset: tx("ui_reset_layout", "Reset layout").into(),
+            close: tx("ui_close", "Close").into(),
+            roll: tx("ui_roll_up", "Roll up").into(),
+            unroll: tx("ui_unroll", "Unroll").into(),
+            maximize: tx("ui_maximize", "Maximize").into(),
+            restore: tx("ui_restore", "Restore").into(),
+            reopen: tx("ui_closed_panels", "Closed panels").into(),
         }
     }
 }

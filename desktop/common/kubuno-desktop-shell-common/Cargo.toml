@@ -11,6 +11,7 @@ license.workspace = true
 [dependencies]
 kubuno-desktop-sync       = { path = "../kubuno-desktop-sync" }
 kubuno-desktop-account    = { path = "../kubuno-desktop-account" }
+kubuno-desktop-resources  = { workspace = true }
 kubuno-desktop-secrets    = { path = "../kubuno-desktop-secrets" }
 kubuno-desktop-api-client = { path = "../kubuno-desktop-api-client" }
 tokio       = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }

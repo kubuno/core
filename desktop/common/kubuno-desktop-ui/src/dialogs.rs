@@ -55,6 +55,7 @@
 //! edges » and « a stack of toasts overflowing » unit tests instead of
 //! screenshots.
 
+use crate::loc::tx;
 use kubuno_desktop_gfx::{Color, TextFormat};
 use std::ops::{Deref, DerefMut};
 
@@ -1178,7 +1179,7 @@ impl ConfirmDialog {
         let mut window = FloatingWindow::new(title)
             .modal()
             .with_width(WIDTH_CONFIRM)
-            .with_actions(Actions::pair("Confirm", "Cancel"));
+            .with_actions(Actions::pair(tx("ui_confirm", "Confirm"), tx("ui_cancel", "Cancel")));
         // `autoFocus: true` on the confirming action: Entrée confirms at once,
         // and no ring shows until the keyboard moves the focus.
         window.focus = window.initial_focus();
@@ -1451,7 +1452,7 @@ impl PromptDialog {
         let mut window = FloatingWindow::new(title)
             .modal()
             .with_width(WIDTH_PROMPT)
-            .with_actions(Actions::pair("OK", "Cancel"));
+            .with_actions(Actions::pair("OK", tx("ui_cancel", "Cancel")));
         // `el.focus()` on open: the field holds the focus from the start.
         window.focus = Some(DialogPart::Field);
         let mut p = Self {
@@ -1810,7 +1811,7 @@ impl ConflictDialog {
         let window = FloatingWindow::new("Conflit de nom")
             .modal()
             .with_width(WIDTH_CONFLICT)
-            .with_actions(Actions::only_cancel("Cancel"));
+            .with_actions(Actions::only_cancel(tx("ui_cancel", "Cancel")));
         let mut d = Self { window, name: name.into(), kind, hot: None };
         d.window.focus = d.initial_focus();
         d
@@ -1855,22 +1856,19 @@ impl ConflictDialog {
     /// says today and a dialog that says something else is a different dialog.
     pub fn options(&self) -> [(ConflictChoice, String, String, &'static str); 2] {
         let folder = self.kind == ConflictKind::Folder;
-        let first = if folder { "Merge" } else { "Overwrite" };
+        let first = if folder { tx("ui_merge", "Merge") } else { tx("ui_overwrite", "Overwrite") };
         let explain = if folder {
-            "Both folders will be merged. Conflicting files will be replaced."
+            tx("ui_both_folders_will_be_merged_conflicting_files_wi", "Both folders will be merged. Conflicting files will be replaced.")
                 .to_string()
         } else {
-            "The existing file will be replaced by the new one.".to_string()
+            tx("ui_the_existing_file_will_be_replaced_by_the_new_on", "The existing file will be replaced by the new one.").to_string()
         };
         [
             (ConflictChoice::Overwrite, first.to_string(), explain, "Layers"),
             (
                 ConflictChoice::KeepBoth,
-                "Keep both".to_string(),
-                format!(
-                    "The new item will be renamed automatically (for example, {} (2)).",
-                    self.name
-                ),
+                tx("ui_keep_both", "Keep both").to_string(),
+                tx("ui_the_new_item_will_be_renamed_automatically_for_e", "The new item will be renamed automatically (for example, {} (2)).").replacen("{}", self.name.as_str(), 1),
                 // The lucide `Copy` this row draws on the web is unreachable by
                 // that name: `themed-icons.txt` is searched first and already
                 // publishes a `Copy` (Material Symbols' `content_copy`), which
@@ -1884,8 +1882,8 @@ impl ConflictDialog {
 
     /// The sentence above the options.
     pub fn message(&self) -> String {
-        let what = if self.kind == ConflictKind::Folder { "folder" } else { "file" };
-        format!("A {what} named {} already exists in this location.", self.name)
+        let what = if self.kind == ConflictKind::Folder { tx("ui_folder_lc", "folder") } else { tx("ui_file_lc", "file") };
+        tx("ui_a_what_named_already_exists_in_this_location", "A {what} named {} already exists in this location.").replace("{what}", what).replacen("{}", self.name.as_str(), 1)
     }
 
     /// The message, wrapped to the body's content width.

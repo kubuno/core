@@ -27,6 +27,7 @@ tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 # Tokens: this crate never holds a refresh token. The shell's `TokenOwner` (in the shell) or its token broker
 # (everywhere else) hands out access tokens; see `src/tokens.rs`.
 kubuno-desktop-account    = { path = "../kubuno-desktop-account" }
+kubuno-desktop-resources  = { workspace = true }
 kubuno-desktop-api-client = { path = "../kubuno-desktop-api-client" }
 tokio      = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 tracing    = "0.1"

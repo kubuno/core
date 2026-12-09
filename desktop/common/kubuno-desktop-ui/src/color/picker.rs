@@ -27,6 +27,7 @@
 //! Direct2D linear gradients with the web's own stops. Without a Direct2D
 //! device (a headless canvas) both fall back to one-DIP strips.
 
+use crate::loc::tx;
 use kubuno_desktop_gfx as gfx;
 use std::ops::{Deref, DerefMut};
 
@@ -200,11 +201,11 @@ impl Scheme {
     /// The French fallback label (`FALLBACK_LABELS`), shown as its tooltip.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Comp => "Complementary",
+            Self::Comp => tx("ui_complementary", "Complementary"),
             Self::Analog => "Analogues",
             Self::Triad => "Triade",
-            Self::Tetrad => "Tetradic",
-            Self::Split => "Split complementary",
+            Self::Tetrad => tx("ui_tetradic", "Tetradic"),
+            Self::Split => tx("ui_split_complementary", "Split complementary"),
             Self::Mono => "Monochrome",
         }
     }
@@ -700,7 +701,7 @@ impl ColorPicker {
             recent: Vec::new(),
             swatches: picker_swatches(),
             title: "Couleur".to_string(),
-            recent_label: "Recently used".to_string(),
+            recent_label: tx("ui_recently_used", "Recently used").to_string(),
             eyedropper: true,
             tools: Vec::new(),
             footer: None,

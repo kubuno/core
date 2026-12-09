@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resources Version="1">
+  <String Name="sync_conflict_title">Conflit de synchronisation</String>
+  <String Name="sync_conflict_body">{} fichier(s) en conflit - une copie a été conservée.</String>
+  <String Name="sync_uploaded_title">Modifications envoyées</String>
+  <String Name="sync_uploaded_body">{} créé(s), {} modifié(s), {} supprimé(s).</String>
+  <String Name="sync_error_title">Erreur de synchronisation</String>
+  <String Name="sync_received_title">Fichiers reçus</String>
+  <String Name="sync_received_body">{} téléchargé(s), {} dossier(s), {} supprimé(s).</String>
+  <String Name="sync_expired_title">Session expirée</String>
+  <String Name="sync_expired_body">La synchronisation est en pause : reconnectez-vous. Vos fichiers locaux sont conservés.</String>
+</Resources>

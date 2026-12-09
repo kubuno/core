@@ -98,6 +98,7 @@ pub mod workspace; // WorkspaceShell, MenuBar, WorkspaceTheme
 
 // The startup window of every Kubuno desktop app, with its procedural artwork (the window: Windows only for now).
 pub mod splash; // SplashScreen, Splash, Artwork
+pub(crate) mod loc; // the design system's own strings, in the current UI culture
 
 pub use focus::{FocusCause, FocusChange, FocusId, FocusOpts, FocusRing, FocusState};
 pub use widget::{Widget, WidgetState};

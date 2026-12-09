@@ -9,6 +9,7 @@
 //! [`app::run`], together with its user interface ([`platform::UiHost`]).
 
 pub mod app;
+mod loc;
 pub mod instance;
 pub mod platform;
 pub mod services;

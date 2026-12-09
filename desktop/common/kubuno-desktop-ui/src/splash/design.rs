@@ -1,6 +1,7 @@
 //! The portable half of the splash design: the artworks, their colours, the layout of the 800 x 500
 //! design space and the parts a painter draws. The painting itself is `art` (Direct2D, Windows).
 
+use crate::loc::tx;
 use crate::Rect;
 
 /// The design width of the card, in DIP.
@@ -61,10 +62,10 @@ impl Artwork {
     /// Its default tagline.
     pub fn tagline(self) -> &'static str {
         match self {
-            Artwork::Kubuno => "Your sovereign cloud, right on your desktop.",
-            Artwork::Drive => "Your files everywhere, synced on your own server.",
-            Artwork::Chat => "Messages and meetings, directly connected.",
-            Artwork::Documents => "Écrire, mettre en page, partager.",
+            Artwork::Kubuno => tx("ui_your_sovereign_cloud_right_on_your_desktop", "Your sovereign cloud, right on your desktop."),
+            Artwork::Drive => tx("ui_your_files_everywhere_synced_on_your_own_server", "Your files everywhere, synced on your own server."),
+            Artwork::Chat => tx("ui_messages_and_meetings_directly_connected", "Messages and meetings, directly connected."),
+            Artwork::Documents => tx("ui_write_lay_out_share", "Write, lay out, share."),
         }
     }
 

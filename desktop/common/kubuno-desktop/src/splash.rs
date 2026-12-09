@@ -103,7 +103,7 @@ mod tests {
         assert_eq!(c.version, "Version 2.1.0");
         assert_eq!(c.status, "Connexion…");
         assert_eq!(c.legal, "© Kubuno contributors · MIT");
-        assert_eq!(c.credits, kubuno_desktop_ui::splash::DEFAULT_CREDITS, "a bound attribute keeps the default");
+        assert_eq!(c.credits, kubuno_desktop_ui::splash::default_credits(), "a bound attribute keeps the default");
         assert_eq!(c.tagline, Artwork::Chat.tagline());
     }
 
