@@ -9,4 +9,9 @@
     <CargoPackage>kubuno-mobile-shell-android</CargoPackage>
   </PropertyGroup>
 
+  <!-- The Java glue (KubunoActivity) and the script that packages it into the APK: shown in the Solution Explorer. -->
+  <ItemGroup>
+    <None Include="java\**\*" />
+  </ItemGroup>
+
 </Project>

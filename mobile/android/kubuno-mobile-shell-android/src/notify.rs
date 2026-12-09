@@ -2,9 +2,9 @@
 //!
 //! Tapping a notification starts the app's launcher activity with the notification's id and payload as extras of its
 //! intent; [`poll_launch_notification`] reads them (at start-up and whenever the activity resumes) and reports them as
-//! a [`NotificationTap`]. Limit: `NativeActivity` does not forward `onNewIntent`, so a tap on a notification while the
-//! app is already running in memory brings it to the front without reaching the handler; a tap that (re)creates the
-//! activity does. Android 13+ also needs `android.permission.POST_NOTIFICATIONS` declared in the APK's manifest
+//! a [`NotificationTap`]. `KubunoActivity` (the Java glue) forwards `onNewIntent` as `setIntent`, so a tap while the app
+//! already runs reaches the handler too (the manifest sets `launchMode="singleTop"`; with the plain `NativeActivity`
+//! only a tap that re-creates the activity does). Android 13+ also needs `android.permission.POST_NOTIFICATIONS` declared in the APK's manifest
 //! (`[[package.metadata.android.uses_permission]]` of the module's Android crate).
 
 use jni::objects::{JObject, JString, JValue};

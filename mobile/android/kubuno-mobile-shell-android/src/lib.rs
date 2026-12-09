@@ -1,4 +1,5 @@
-//! The Kubuno Android shell: a pure-Rust `NativeActivity` (no Java/Kotlin, no Tauri/webview), shared by every
+//! The Kubuno Android shell: a `NativeActivity` driven from Rust (no Tauri/webview; its only Java is the tiny `KubunoActivity`
+//! glue in `java/`, which keeps `onActivityResult` / `onNewIntent` for the picker, camera and notification taps), shared by every
 //! module's Android app.
 //!
 //! It owns the Android window: it loads a device font, turns touches into gestures and drives the portable renderer
@@ -15,6 +16,7 @@
 
 mod clipboard;
 mod export;
+mod intent_results;
 mod jni_util;
 mod notify;
 mod platform;
@@ -87,7 +89,7 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
     android_logger::init_once(
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),
     );
-    log::info!("KUBUNO: {} started (pure-Rust NativeActivity shell)", kubuno_app.label);
+    log::info!("KUBUNO: {} started (NativeActivity shell)", kubuno_app.label);
     // The OS secret store (Android Keystore) for the account layer, before the app restores its session in `setup`.
     match app.internal_data_path().map(|d| AndroidSecretStore::new(d.join("kubuno-secrets"))) {
         Some(Ok(store)) => kubuno_mobile_account::set_platform_store(Arc::new(store)),
@@ -100,6 +102,7 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
     (kubuno_app.setup)();
     // The notification that launched the app (queued until the app registers its tap handler).
     notify::poll_launch_notification();
+    intent_results::poll_results();
     // Background work (network calls) posts its result to the UI thread; its waker nudges this loop so the result is
     // applied at once instead of waiting for the next poll.
     let waker = app.create_waker();
@@ -169,7 +172,11 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                     Some(Surface { window, stale: true })
                 });
             }
-            PollEvent::Main(MainEvent::Resume { .. }) => notify::poll_launch_notification(),
+            PollEvent::Main(MainEvent::Resume { .. }) => {
+                // `KubunoActivity` has kept the picker / camera result and any new notification intent.
+                notify::poll_launch_notification();
+                intent_results::poll_results();
+            }
             PollEvent::Main(MainEvent::TerminateWindow { .. }) => {
                 log::info!("KUBUNO: TerminateWindow");
                 surface = None;

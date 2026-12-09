@@ -1,6 +1,6 @@
 [package]
 name        = "kubuno-mobile-shell-android"
-description = "The Kubuno Android shell: a pure-Rust NativeActivity (android-activity, no Java/Kotlin) that loads a device font and has the portable renderer (kubuno-mobile-render) paint straight into the NDK NativeWindow's buffers (ANativeWindow_lock), repainting only what changed. Packaged as an APK with cargo-apk."
+description = "The Kubuno Android shell: a NativeActivity (android-activity, plus the ~40-line Java glue KubunoActivity) that loads a device font and has the portable renderer (kubuno-mobile-render) paint straight into the NDK NativeWindow's buffers (ANativeWindow_lock), repainting only what changed. Packaged as an APK with java/build-apk.sh (cargo-apk, then the glue's classes.dex added)."
 version.workspace    = true
 edition.workspace    = true
 license.workspace    = true
@@ -9,7 +9,7 @@ publish              = false
 
 # A library every module's Android app links (`rlib`): its own crate defines the APK's `android_main` and calls
 # `run` with its app. The `cdylib` is the standalone demo APK (feature `standalone`) showing the renderer's sample
-# screen; no Java/Kotlin is compiled either way.
+# screen; its only Java is the small `KubunoActivity` glue (`java/`).
 [lib]
 crate-type = ["cdylib", "rlib"]
 
@@ -46,3 +46,16 @@ target_sdk_version = 35
 
 [package.metadata.android.application]
 label = "Kubuno"
+
+# The Java glue: the one class in the APK, a NativeActivity subclass that keeps the picker / camera result and new
+# intents for Rust (`java/`, packaged by `java/build-apk.sh`). A module's Android crate carries the same three entries.
+has_code = true
+
+[package.metadata.android.application.activity]
+name        = "com.kubuno.mobile.KubunoActivity"
+# singleTop: a tap on a notification while the app runs reaches the activity's onNewIntent instead of being dropped.
+launch_mode = "singleTop"
+
+# Android 13+ only shows notifications once the user allowed them.
+[[package.metadata.android.uses_permission]]
+name = "android.permission.POST_NOTIFICATIONS"

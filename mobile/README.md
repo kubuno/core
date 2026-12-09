@@ -65,7 +65,7 @@ The shells keep a standalone demo (feature `standalone`, on by default) showing 
 ```powershell
 $env:CARGO_TARGET_DIR = 'C:\kubuno-build\desktop-target'   # shared with desktop builds
 cd mobile/android/kubuno-mobile-shell-android
-cargo apk build --target x86_64-linux-android              # emulator; aarch64-linux-android for devices
+bash java/build-apk.sh --target x86_64-linux-android     # emulator; aarch64-linux-android for devices (see "Android Java glue")
 ```
 
 The Kotlin libraries and the Rust engine coexist during the migration: Gradle ignores `Cargo.toml`, Cargo ignores
@@ -75,7 +75,7 @@ Gradle's build files.
 
 `common/kubuno-mobile-platform` gives the apps the OS capabilities the renderer does not have, as small portable APIs:
 a trait, a free-function facade, a safe fallback and a test double per capability. The shells install the real
-implementations before the app's `setup` (Android through JNI on the NativeActivity, no Java; iOS through objc2); an app
+implementations before the app's `setup` (Android through JNI on the NativeActivity plus one small Java class; iOS through objc2); an app
 only calls the facade and never sees the OS. Every call that shows a system UI is asynchronous (a `done` callback on an
 unspecified thread: hand the result to the UI thread with `post_ui`).
 
@@ -83,23 +83,56 @@ unspecified thread: hand the result to the UI thread with `post_ui`).
 |---|---|---|---|
 | Private storage | `storage::{app_files_dir, app_cache_dir, AppDir}` | `<files>/kubuno-app`, `cache/` | `Library/Application Support`, `Library/Caches` |
 | Clipboard (text) | `clipboard::{set_clipboard_text, clipboard_text}` | `ClipboardManager` | `UIPasteboard` |
-| File / photo picker | `picker::{pick_files, PickRequest, PickedFile}` | unsupported (see below) | `UIDocumentPickerViewController` |
-| Camera capture | `camera::{capture, CaptureKind}` | unsupported (see below) | `UIImagePickerController` |
+| File / photo picker | `picker::{pick_files, PickRequest, PickedFile}` | `ACTION_OPEN_DOCUMENT` (needs the Java glue) | `UIDocumentPickerViewController` |
+| Camera capture | `camera::{capture, CaptureKind}` | `ACTION_IMAGE_CAPTURE` / `VIDEO_CAPTURE` into MediaStore (Android 10+, needs the Java glue) | `UIImagePickerController` |
 | Save, open with, share, open link | `export::{save_file, open_file, share_file, share_text, open_url}` | MediaStore `Download` + Intent choosers (Android 10+) | "save to Files" sheet, `UIActivityViewController`, `openURL` |
 | Local notifications | `notify::{post_notification, set_tap_handler, ...}` | `NotificationManager` + channel | `UNUserNotificationCenter` |
 
 Outside the services: `OnLongPress="handler"` on any view element (a finger held still for 500 ms; arrives through
 `App::on_event` like a tap) and colour emoji in text (`FontHandle::with_emoji`, loaded by the shells).
 
-**Android picker and camera.** The result of an `ACTION_OPEN_DOCUMENT` / `ACTION_IMAGE_CAPTURE` intent is delivered to
-`Activity.onActivityResult`, which `android-activity`'s pure-Rust `NativeActivity` does not forward. These two report
-`PlatformError::Unsupported` (`picker_available()` / `capture_available()` are `false`, so an app hides its buttons)
-until the APK carries a few lines of Java/Kotlin that forward the result to Rust. Everything else on Android is real.
+**Android Java glue.** A pure-Rust `NativeActivity` cannot receive `Activity.onActivityResult` (picker, camera) or
+`onNewIntent`, so the APK carries one ~40-line Java class, `com.kubuno.mobile.KubunoActivity`
+(`android/kubuno-mobile-shell-android/java/`), a `NativeActivity` subclass that only stores those two and exposes them;
+the shell reads them when the activity resumes (the system delivers both before `onResume`) and completes the pending
+`pick_files` / `capture` callback. Modules never touch it. Without it in the manifest `picker_available()` /
+`capture_available()` are `false` (`Unsupported`, with the message saying what to declare).
+- Picker: `ACTION_OPEN_DOCUMENT`, no permission; the bytes are read through a file descriptor (`pread`), so a large video is
+  never loaded whole. A provider that hands out a non-seekable stream cannot be read piece-wise.
+- Camera: the shell inserts a row in MediaStore (`Pictures/Kubuno`, `Movies/Kubuno`) and passes its `content://` URI as
+  `EXTRA_OUTPUT`. Chosen over a `FileProvider` (needs androidx or a provider subclass plus a manifest entry): no extra
+  manifest entry and no permission on Android 10+. The shot stays in the gallery like any camera photo; a cancelled capture's
+  row is deleted. Android 9 and older report the camera unavailable.
+
+**Building an APK with the glue.** `cargo apk` cannot package Java, so use the script, from the app's Android crate
+(JDK 17+ and Android SDK platform 34+ / build-tools 34+, found through `JAVA_HOME` / `ANDROID_HOME`, default
+`C:\Android\jdk-17` and `C:\Android\sdk` on Windows; `ANDROID_NDK_ROOT` for cargo-apk):
+
+```bash
+bash <core>/mobile/android/kubuno-mobile-shell-android/java/build-apk.sh --target aarch64-linux-android   # [--release]
+```
+
+It compiles the class to `classes.dex` (javac + d8), runs `cargo apk build` with your arguments, then adds the dex to the APK
+and zipaligns and signs it again (debug key, or `CARGO_APK_RELEASE_KEYSTORE` with `--release`). Every module's Android crate
+needs, in its cargo-apk metadata:
+
+```toml
+[package.metadata.android.application]
+has_code = true
+[package.metadata.android.application.activity]
+name        = "com.kubuno.mobile.KubunoActivity"
+launch_mode = "singleTop"          # a notification tap while the app runs reaches onNewIntent
+[[package.metadata.android.uses_permission]]
+name = "android.permission.POST_NOTIFICATIONS"   # Android 13+, if the app posts notifications
+```
+
+Visual Studio: the shell's `.rsproj` lists `java/` in the Solution Explorer but, like before, cannot build on the host (`ndk-sys`
+only compiles for Android); the APK, glue included, comes from the script above.
 
 **Notifications.** Local only. Remote push (FCM / APNs) is out of scope: it needs a push provider account, a per-app
 device registration and a server-side sender that this repository does not have. Android 13+ needs
-`android.permission.POST_NOTIFICATIONS` in the app's manifest; a tap while the app already runs in memory is not reported
-(`NativeActivity` has no `onNewIntent`), a tap that (re)creates the activity is. The iOS `Info.plist` needs
+`android.permission.POST_NOTIFICATIONS` in the app's manifest; a tap while the app already runs is delivered too (the glue
+forwards `onNewIntent`). The iOS `Info.plist` needs
 `NSCameraUsageDescription` for the camera.
 
 Contracts are tested with the doubles (`ScriptedPicker`, `ScriptedCamera`, `RecordingExport`, `RecordingNotifier`,
