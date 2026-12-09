@@ -9,6 +9,8 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+## [0.1.10-alpha] - 2026-12-09
+
 ### Changed
 - **The splash screen is centred on the screen.** It used to sit a little above the middle of the work area; it is now centred both horizontally and vertically on the monitor the app is launched on.
 - **English defaults, French through resources** (thanks to Phoenix-Grand, GitHub PR #1). The design system's labels (dialog buttons, ribbon, dock, tables, workspace menus, colour picker, editors, splash), the sync notifications and the sign-in error messages start from English; their French texts live in `resources/*.fr.kbres` and follow the UI culture, so French users still get French. `splash::DEFAULT_CREDITS` became `splash::default_credits()`.

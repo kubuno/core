@@ -9,6 +9,8 @@ workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repositor
 
 ## [Unreleased]
 
+## [0.1.3-alpha] - 2026-12-09
+
 ### Added
 - Android: the file / photo picker and the camera now work (`picker_available()` and `capture_available()` are true). The shell ships one tiny Java class, `com.kubuno.mobile.KubunoActivity` (a `NativeActivity` subclass, about 40 lines), that keeps `onActivityResult` and `onNewIntent` for Rust. The picker uses `ACTION_OPEN_DOCUMENT` (no permission; several files, MIME filters; bytes read through a file descriptor); the camera uses `ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE` writing to a MediaStore row (Android 10+, no permission, no FileProvider). Without the glue in the manifest both stay `Unsupported` with a message naming what to declare.
 - Android: `java/build-apk.sh` builds an APK with the glue: it compiles the Java to `classes.dex` (JDK 17+ and the Android SDK's `d8`), runs `cargo apk build` and adds the dex, then zipaligns and signs again. A module's Android crate adds `has_code = true`, the activity `name` / `launch_mode = "singleTop"` and the `POST_NOTIFICATIONS` permission to its cargo-apk metadata (see the README).

@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-api-client"
-version = "0.1.9-alpha"
+version = "0.1.10-alpha"
 dependencies = [
  "async-trait",
  "getrandom 0.2.17",
@@ -1115,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-views-model"
-version = "0.1.9-alpha"
+version = "0.1.10-alpha"
 dependencies = [
  "serde",
  "serde_json",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-views-syntax"
-version = "0.1.9-alpha"
+version = "0.1.10-alpha"
 dependencies = [
  "kubuno-desktop-views-model",
  "rowan",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-mobile-account"
-version = "0.1.2-alpha"
+version = "0.1.3-alpha"
 dependencies = [
  "async-trait",
  "axum",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-mobile-bench"
-version = "0.1.2-alpha"
+version = "0.1.3-alpha"
 dependencies = [
  "kubuno-mobile-render",
  "kubuno-mobile-signin",
@@ -1155,7 +1155,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-mobile-platform"
-version = "0.1.2-alpha"
+version = "0.1.3-alpha"
 dependencies = [
  "log",
  "thiserror 2.0.21",
@@ -1163,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-mobile-render"
-version = "0.1.2-alpha"
+version = "0.1.3-alpha"
 dependencies = [
  "jpeg-decoder",
  "kubuno-desktop-views-syntax",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-mobile-shell-android"
-version = "0.1.2-alpha"
+version = "0.1.3-alpha"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -1192,7 +1192,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-mobile-shell-ios"
-version = "0.1.2-alpha"
+version = "0.1.3-alpha"
 dependencies = [
  "block2",
  "kubuno-mobile-account",
@@ -1208,7 +1208,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-mobile-signin"
-version = "0.1.2-alpha"
+version = "0.1.3-alpha"
 dependencies = [
  "axum",
  "kubuno-mobile-account",
