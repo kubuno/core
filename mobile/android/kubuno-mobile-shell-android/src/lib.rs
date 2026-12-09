@@ -13,6 +13,7 @@
 //! demo `android_main` showing the renderer's sample screen, to try the engine and this shell without any module; a
 //! module's crate depends on this shell with `default-features = false`.
 
+mod platform;
 mod safe_area;
 mod secret_store;
 
@@ -86,6 +87,8 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
         Some(Err(e)) => log::error!("KUBUNO: no secret store: {e}"),
         None => log::error!("KUBUNO: no internal data path: no secret store"),
     }
+    // The platform services (private storage, ...) the app reaches through `kubuno-mobile-platform`.
+    platform::install_all(&app);
     // Register the app's host controls before the first frame.
     (kubuno_app.setup)();
     // Background work (network calls) posts its result to the UI thread; its waker nudges this loop so the result is

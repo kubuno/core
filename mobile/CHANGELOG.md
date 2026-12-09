@@ -10,6 +10,7 @@ workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repositor
 ## [Unreleased]
 
 ### Added
+- New crate `kubuno-mobile-platform`: the platform services of the mobile apps as small portable APIs (trait + facade + safe fallback), installed by the Android and iOS shells before the app's `setup`. First service: per-app private storage (`app_files_dir`, `app_cache_dir`, `AppDir` with traversal-safe relative paths and atomic writes), so apps can keep an offline cache or a local database without abusing the secret store.
 - Renderer: a registered image (`register_dynamic_image`) may now be a PNG as well as a JPEG, so the server thumbnails of transparent images show in a row or a viewer. An over-large PNG is refused from its header, before any decoding.
 
 ## [0.1.1-alpha] - 2026-12-09

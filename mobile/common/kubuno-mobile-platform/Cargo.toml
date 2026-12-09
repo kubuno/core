@@ -1,0 +1,12 @@
+[package]
+name         = "kubuno-mobile-platform"
+description  = "The platform services of the Kubuno mobile apps, as small portable APIs: per-app private storage, file / photo picker, save and share, clipboard, local notifications. This crate holds only the contracts (traits, request/response types, a safe fallback and a test double for each); the Android and iOS shells install the real implementations at start-up."
+version.workspace    = true
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+
+[dependencies]
+thiserror = "2"
+log       = { workspace = true }

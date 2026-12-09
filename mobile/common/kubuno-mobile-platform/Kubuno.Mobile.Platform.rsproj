@@ -1,0 +1,10 @@
+<Project Sdk="Kubuno.Rust.Sdk/1.1.1">
+
+  <!-- Written by hand following "Kubuno: Generate Visual Studio Projects" (vskubuno docs/RSPROJ.md). This file is
+       yours: it is never overwritten by a later run - edit it freely. The crate belongs to the cross-OS workspace
+       ..\..\Cargo.toml (mobile/); it is a portable library, so it builds at package scope. -->
+  <PropertyGroup>
+    <CargoPackage>kubuno-mobile-platform</CargoPackage>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,22 @@
+//! The Android implementations of the platform services (`kubuno-mobile-platform`), installed before the app's `setup`.
+
+use std::sync::Arc;
+
+use android_activity::AndroidApp;
+use kubuno_mobile_platform::storage::{self, FixedStorage};
+
+/// Install every service this shell implements.
+pub fn install_all(app: &AndroidApp) {
+    install_storage(app);
+}
+
+/// Private storage: `<files dir>/kubuno-app` (next to the secret store's own folder, which stays separate) and the
+/// app's `cache` directory (a sibling of the files directory, where Android keeps `getCacheDir()`).
+fn install_storage(app: &AndroidApp) {
+    let Some(files) = app.internal_data_path() else {
+        log::error!("KUBUNO: no internal data path: the app storage falls back to a temporary folder");
+        return;
+    };
+    let cache = files.parent().map(|p| p.join("cache")).unwrap_or_else(|| files.join("cache"));
+    storage::install(Arc::new(FixedStorage { files: files.join("kubuno-app"), cache }));
+}

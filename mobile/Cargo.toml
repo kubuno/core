@@ -21,6 +21,7 @@ members  = [
     "common/kubuno-mobile-render",
     "common/kubuno-mobile-account",
     "common/kubuno-mobile-signin",
+    "common/kubuno-mobile-platform",
     "common/kubuno-mobile-bench",
     "android/kubuno-mobile-shell-android",
     "ios/kubuno-mobile-shell-ios",
@@ -36,6 +37,7 @@ repository = "https://github.com/kubuno/core"
 kubuno-mobile-render  = { path = "common/kubuno-mobile-render" }
 kubuno-mobile-account = { path = "common/kubuno-mobile-account" }
 kubuno-mobile-signin  = { path = "common/kubuno-mobile-signin" }
+kubuno-mobile-platform = { path = "common/kubuno-mobile-platform" }
 
 # The account / network base (M2): it reuses the desktop's typed HTTP client (../desktop), which is TLS via
 # rustls (no OpenSSL) so it cross-compiles to Android and iOS, and adds the mobile token owner (holds its own

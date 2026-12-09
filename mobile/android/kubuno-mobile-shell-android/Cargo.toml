@@ -23,6 +23,8 @@ standalone = []
 kubuno-mobile-render  = { workspace = true }
 # The shell installs the Android Keystore secret store for the account layer before the app starts.
 kubuno-mobile-account = { workspace = true }
+# The platform services (storage, clipboard, picker, share, notifications) this shell implements.
+kubuno-mobile-platform = { workspace = true }
 jni                   = "0.22"
 android-activity      = { workspace = true }
 ndk                  = { workspace = true }

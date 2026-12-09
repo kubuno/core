@@ -10,6 +10,7 @@
 //! default) keeps a demo binary showing the renderer's sample screen. Packaged into a `.app` bundle and run in the
 //! iOS Simulator or on an iPhone from a Mac. Tap anywhere to advance to the next screen.
 
+mod platform;
 mod present;
 mod secret_store;
 
@@ -424,6 +425,7 @@ pub fn run(app: App) {
     }
     // The OS secret store (Keychain) for the account layer, before the app restores its session in `setup`.
     kubuno_mobile_account::set_platform_store(Arc::new(KeychainSecretStore::new(app.id)));
+    platform::install_all(app.id);
     // Register the app's host controls before the first frame.
     (app.setup)();
     // Logs show up in `xcrun simctl spawn booted log stream` / the run output.
