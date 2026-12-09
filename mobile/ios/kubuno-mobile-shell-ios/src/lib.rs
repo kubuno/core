@@ -140,6 +140,13 @@ impl ApplicationHandler for Shell {
                     Key::Named(NamedKey::Backspace) => Some(InputKey::Backspace),
                     Key::Named(NamedKey::Enter) => Some(InputKey::Enter),
                     Key::Named(NamedKey::Escape) => Some(InputKey::Escape),
+                    Key::Named(NamedKey::ArrowLeft) => Some(InputKey::Left),
+                    Key::Named(NamedKey::ArrowRight) => Some(InputKey::Right),
+                    Key::Named(NamedKey::ArrowUp) => Some(InputKey::Up),
+                    Key::Named(NamedKey::ArrowDown) => Some(InputKey::Down),
+                    Key::Named(NamedKey::Home) => Some(InputKey::Home),
+                    Key::Named(NamedKey::End) => Some(InputKey::End),
+                    Key::Named(NamedKey::Delete) => Some(InputKey::Delete),
                     _ => event.text.as_ref().map(|t| InputKey::Text(t.to_string())),
                 };
                 for ev in key.map(input_key).unwrap_or_default() {

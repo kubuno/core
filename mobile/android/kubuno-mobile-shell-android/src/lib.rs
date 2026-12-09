@@ -351,6 +351,15 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                         Keycode::Del => Some(InputKey::Backspace),
                         Keycode::Enter | Keycode::NumpadEnter => Some(InputKey::Enter),
                         Keycode::Escape => Some(InputKey::Escape),
+                        // Caret keys (an external keyboard, or an input method's arrows): they move the caret of a
+                        // multiline field.
+                        Keycode::DpadLeft => Some(InputKey::Left),
+                        Keycode::DpadRight => Some(InputKey::Right),
+                        Keycode::DpadUp => Some(InputKey::Up),
+                        Keycode::DpadDown => Some(InputKey::Down),
+                        Keycode::MoveHome => Some(InputKey::Home),
+                        Keycode::MoveEnd => Some(InputKey::End),
+                        Keycode::ForwardDel => Some(InputKey::Delete),
                         // A character, through the device's key-character map (the virtual keyboard, id -1, for
                         // injected / unknown devices).
                         _ => app
