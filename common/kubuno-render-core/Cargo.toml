@@ -10,3 +10,21 @@ description = "The shareable CPU-raster engine of Kubuno, used by both the deskt
 # The only dependency: a process-wide thread pool so a frame's bands rasterise on every core without
 # spawning a thread per frame. Everything else is std, so this crate carries no graphics/font version.
 rayon = "1.12"
+
+# Colour glyphs (emoji): the COLR v0/v1 painter and the CBDT / sbix PNG bitmap path, shared by the desktop raster and the
+# mobile renderer. Optional, so a consumer that does not draw colour text links neither skrifa nor tiny-skia; the
+# versions are the ones both workspaces pin (desktop: parley's skrifa 0.44, tiny-skia 0.12). Each consumer chooses
+# tiny-skia's own features (std / no-std-float / simd / png-format) in its workspace.
+[features]
+color = ["dep:skrifa", "dep:tiny-skia"]
+# Also the PNG bitmap glyphs of CBDT (Noto Color Emoji on older Android) and sbix (Apple Color Emoji): pulls tiny-skia's PNG decoder.
+color-bitmap = ["color", "tiny-skia/png-format"]
+
+[dependencies.skrifa]
+version  = "0.44"
+optional = true
+
+[dependencies.tiny-skia]
+version          = "0.12"
+default-features = false
+optional         = true

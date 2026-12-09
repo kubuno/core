@@ -324,6 +324,7 @@ impl<'a> Canvas<'a> {
                 blend_mode: paint.blend_mode,
                 anti_alias: false,
                 force_hq_pipeline: false,
+                colorspace: sk::ColorSpace::default(),
             };
             // The pixels a full-frame `draw_pixmap` covers, with tiny-skia's own rounding.
             if let Some(px) = sk::IntRect::from_xywh(x, y, img.width(), img.height()).and_then(|r| round_like_tiny_skia(r.to_rect())) {
@@ -428,6 +429,7 @@ impl<'a> Canvas<'a> {
             blend_mode: paint.blend_mode,
             anti_alias: false,
             force_hq_pipeline: false,
+            colorspace: sk::ColorSpace::default(),
         };
         for (a, b) in visible_rows(dev.top().floor() as i32 - 1, dev.bottom().ceil() as i32 + 1, hidden) {
             let rect = sk::Rect::from_ltrb(dev.left(), dev.top().max(a as f32), dev.right(), dev.bottom().min(b as f32));
@@ -536,6 +538,7 @@ impl<'a> Canvas<'a> {
                         blend_mode: sk::BlendMode::SourceOver,
                         anti_alias: false,
                         force_hq_pipeline: false,
+                        colorspace: sk::ColorSpace::default(),
                     };
                     let parts = match hidden {
                         Some(hide) => around(piece, hide),

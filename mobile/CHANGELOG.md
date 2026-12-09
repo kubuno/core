@@ -9,6 +9,9 @@ workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repositor
 
 ## [Unreleased]
 
+### Changed
+- The renderer now builds on tiny-skia 0.12 and skrifa 0.44, the versions the desktop pins, so the two renderers share the colour-glyph painter of `kubuno-render-core`.
+
 ### Added
 - New crate `kubuno-mobile-platform`: the platform services of the mobile apps as small portable APIs (trait + facade + safe fallback), installed by the Android and iOS shells before the app's `setup`. First service: per-app private storage (`app_files_dir`, `app_cache_dir`, `AppDir` with traversal-safe relative paths and atomic writes), so apps can keep an offline cache or a local database without abusing the secret store.
 - Platform services: clipboard text (`set_clipboard_text`, `clipboard_text`; Android `ClipboardManager` through JNI, iOS `UIPasteboard` through objc2, in-memory fallback elsewhere).

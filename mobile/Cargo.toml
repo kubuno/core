@@ -53,13 +53,13 @@ kubuno-desktop-views-syntax = { path = "../desktop/common/kubuno-desktop-views-s
 # The CPU-raster engine shared with the desktop (../common): the deterministic band-parallel scheduler
 # (all cores, one frame buffer), the byte-capped glyph coverage cache and the Fx hash. It pulls in no
 # graphics/font library of its own, so it links here beside this workspace's tiny-skia/skrifa pins.
-kubuno-render-core = { path = "../common/kubuno-render-core" }
+kubuno-render-core = { path = "../common/kubuno-render-core", features = ["color-bitmap"] }
 
 # The portable renderer stack (same versions across every crate so the types match): taffy lays the view out
 # (CSS flexbox, like the web design surface), tiny-skia rasterises it on the CPU into the shell's frame buffer.
-skrifa            = "0.22"
+skrifa            = "0.44"
 taffy             = "0.6"
-tiny-skia         = { version = "0.11", default-features = false, features = ["std", "simd"] }
+tiny-skia         = { version = "0.12", default-features = false, features = ["std", "simd"] }
 kurbo             = "0.11"
 jpeg-decoder      = "0.3"
 raw-window-handle = "0.6"

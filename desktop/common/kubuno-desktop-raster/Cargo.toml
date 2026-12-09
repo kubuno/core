@@ -13,7 +13,7 @@ kubuno-drive-desktop-app-controls.workspace = true
 # The shareable CPU-raster engine (../../common): the byte-capped LRU, the Fx hash, the glyph coverage
 # cache and the band-parallel scheduler, all shared verbatim with the mobile renderer. This crate's
 # public API re-exports the moved pieces, so its own surface is unchanged.
-kubuno-render-core.workspace                = true
+kubuno-render-core                           = { workspace = true, features = ["color"] }
 tracing.workspace                           = true
 
 # Determinism: every float function of the raster path comes from libm (pure Rust), never from the

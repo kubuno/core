@@ -2741,6 +2741,8 @@ name = "kubuno-render-core"
 version = "0.1.0"
 dependencies = [
  "rayon",
+ "skrifa",
+ "tiny-skia 0.12.0",
 ]
 
 [[package]]
