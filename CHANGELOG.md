@@ -10,6 +10,7 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **Optional publisher-owned Marketplace descriptions** (thanks to Phoenix-Grand, GitHub PR #1). A module can describe its own listing with an optional `[marketplace]` section in `module.toml` (summary, description, per-language texts); `kubuno marketplace:metadata <module.toml> [--catalog catalog.json]` exports it or merges it into catalog JSON, and `KUBUNO_MARKETPLACE_METADATA_DIR` lets an administrator apply such manifests to the catalog shown by Core. Off by default, local files only (no network), bounded to 256 KiB per manifest and 16 MiB per catalog, and symbolic links or paths leaving the directory are refused.
 - **Visual Studio solution:** kubuno-render-core now has its own .rsproj and is listed in Kubuno.Core.slnx.
 - **Mobile renderer: four foundational binding primitives for every list screen.** The renderer gained the data
   bindings mobile apps kept working around with fragile tricks, so screens stay declarative:
