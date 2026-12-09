@@ -9,6 +9,9 @@ workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repositor
 
 ## [Unreleased]
 
+### Added
+- Renderer: a registered image (`register_dynamic_image`) may now be a PNG as well as a JPEG, so the server thumbnails of transparent images show in a row or a viewer. An over-large PNG is refused from its header, before any decoding.
+
 ## [0.1.1-alpha] - 2026-12-09
 
 ### Added

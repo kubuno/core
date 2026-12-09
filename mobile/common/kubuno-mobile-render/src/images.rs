@@ -200,6 +200,15 @@ pub fn image(key: &str) -> Option<Arc<Pixmap>> {
 /// image above the pixel cap is rejected before the full-frame allocation and decode. This is what bounds the memory
 /// a server image can cost, independently of the byte-capped cache.
 fn decode_capped(bytes: &[u8]) -> Option<Pixmap> {
+    // A PNG (a server thumbnail of a transparent image): its size sits in the IHDR chunk, right after the signature.
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let dim = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+        let (w, h) = (dim(16)?, dim(20)?);
+        if w.saturating_mul(h) > MAX_IMAGE_PIXELS {
+            return None;
+        }
+        return Pixmap::decode_png(bytes).ok();
+    }
     let mut dec = jpeg_decoder::Decoder::new(bytes);
     dec.read_info().ok()?;
     let info = dec.info()?;
@@ -342,5 +351,23 @@ mod tests {
         assert!(c.bytes <= CACHE_BYTES);
         assert!(c.entries.contains_key("a") && c.entries.contains_key("c"));
         assert!(!c.entries.contains_key("b"), "b was the least recently used");
+    }
+}
+
+#[cfg(test)]
+mod png_tests {
+    use super::*;
+
+    #[test]
+    fn a_png_thumbnail_decodes_like_a_jpeg_one() {
+        let mut pm = Pixmap::new(3, 2).expect("pixmap");
+        pm.fill(tiny_skia::Color::from_rgba8(10, 200, 30, 255));
+        let bytes = pm.encode_png().expect("encode");
+        register_dynamic_image("png-thumb", &bytes);
+        let img = image("png-thumb").expect("a PNG is decoded");
+        assert_eq!((img.width(), img.height()), (3, 2));
+        // A truncated PNG is refused, not a panic.
+        register_dynamic_image("png-bad", &bytes[..20]);
+        assert!(image("png-bad").is_none());
     }
 }

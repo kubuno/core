@@ -10,7 +10,7 @@ repository.workspace = true
 skrifa    = { workspace = true }
 log       = { workspace = true }
 taffy        = { workspace = true }
-tiny-skia    = { workspace = true }
+tiny-skia    = { workspace = true, features = ["png-format"] }
 kurbo        = { workspace = true }
 jpeg-decoder = { workspace = true }
 
