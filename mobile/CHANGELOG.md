@@ -9,6 +9,9 @@ workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repositor
 
 ## [Unreleased]
 
+### Fixed
+- The `Navigation` and `Inbox` icons are drawn again: their outlines were malformed and rendered nothing. A test now checks that every icon of the table parses.
+
 ## [0.1.4-alpha] - 2026-12-09
 
 ### Added

@@ -809,6 +809,24 @@ fn box_blur_v(a: &mut [u8], w: usize, h: usize, r: usize, sums: &mut Vec<u32>, r
 mod tests {
     use super::*;
 
+    /// Every icon of the table parses: each of its outlines gives a non-empty path.
+    #[test]
+    fn every_icon_outline_parses() {
+        let source = include_str!("icons.rs");
+        let names: Vec<&str> = source
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix('"')?.split_once("\" =>").map(|(name, _)| name))
+            .collect();
+        assert!(names.len() > 50, "icon names not found in icons.rs");
+        for name in names {
+            let outlines = icon_paths(name).unwrap_or_else(|| panic!("{name} listed but not found"));
+            for d in outlines {
+                let parsed = BezPath::from_svg(d).ok().and_then(|b| kurbo_to_skia(&b));
+                assert!(parsed.is_some(), "icon {name}: outline {d:?} does not parse");
+            }
+        }
+    }
+
     #[test]
     fn the_reciprocal_divides_exactly() {
         for div in (3u32..=1023).step_by(2) {
