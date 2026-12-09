@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(g.rgba.len(), (g.width * g.height * 4) as usize);
         // Above the baseline: the top is negative, the bottom reaches about the baseline.
         assert!(g.top < 0 && g.top + g.height as i32 <= 12, "top {} h {}", g.top, g.height);
-        let hues: std::collections::HashSet<[u8; 3]> = g.rgba.chunks_exact(4).filter(|p| p[3] == 255).map(|p| [p[0] >> 5, p[1] >> 5, p[2] >> 5]).collect();
+        let hues: std::collections::HashSet<[u8; 3]> = g.rgba.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).map(|p| [p[0] >> 5, p[1] >> 5, p[2] >> 5]).collect();
         assert!(hues.len() > 3, "{} distinct colours", hues.len());
         // This glyph uses no foreground layer: the text colour does not enter.
         let other = render_colr(&data, 0, glyph, 32.0, 0.0, &[], [255, 0, 0, 255]).expect("other colour");

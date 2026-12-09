@@ -474,7 +474,10 @@ pub fn run(app: App) {
     kubuno_mobile_render::set_waker(move || {
         let _ = proxy.send_event(());
     });
-    let font = load_system_font();
+    let font = load_system_font().map(|f| match load_emoji_font() {
+        Some(emoji) => f.with_emoji(emoji),
+        None => f,
+    });
     if font.is_none() {
         log::warn!("KUBUNO: no usable font found; text will be skipped");
     }
@@ -495,4 +498,16 @@ pub fn run(app: App) {
         scroll: None,
     };
     event_loop.run_app(&mut shell).expect("run app");
+}
+
+/// The system colour-emoji font (Apple Color Emoji: sbix PNG bitmaps, first face of the collection), if readable.
+fn load_emoji_font() -> Option<Vec<u8>> {
+    const CANDIDATES: &[&str] = &["/System/Library/Fonts/Core/AppleColorEmoji.ttc", "/System/Library/Fonts/Cache/AppleColorEmoji.ttc"];
+    for path in CANDIDATES {
+        if let Ok(bytes) = std::fs::read(path) {
+            log::info!("KUBUNO: loaded emoji font {path} ({} bytes)", bytes.len());
+            return Some(bytes);
+        }
+    }
+    None
 }

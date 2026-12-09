@@ -105,7 +105,10 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
     let waker = app.create_waker();
     kubuno_mobile_render::set_waker(move || waker.wake());
 
-    let font = load_system_font();
+    let font = load_system_font().map(|f| match load_emoji_font() {
+        Some(emoji) => f.with_emoji(emoji),
+        None => f,
+    });
     if font.is_none() {
         log::warn!("KUBUNO: no system font found; text will be skipped");
     }
@@ -481,6 +484,18 @@ fn load_system_font() -> Option<FontHandle> {
                 Some(b) => font.with_bold(b),
                 None => font,
             });
+        }
+    }
+    None
+}
+
+/// The system colour-emoji font (NotoColorEmoji: COLR v1 on Android 13+, CBDT PNG bitmaps before), if the device has it.
+fn load_emoji_font() -> Option<Vec<u8>> {
+    const CANDIDATES: &[&str] = &["/system/fonts/NotoColorEmoji.ttf", "/system/fonts/NotoColorEmojiCompat.ttf", "/system/fonts/SamsungColorEmoji.ttf"];
+    for path in CANDIDATES {
+        if let Ok(bytes) = std::fs::read(path) {
+            log::info!("KUBUNO: loaded emoji font {path} ({} bytes)", bytes.len());
+            return Some(bytes);
         }
     }
     None

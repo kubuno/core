@@ -45,6 +45,7 @@ fn glyphs() -> std::sync::MutexGuard<'static, GlyphCache> {
 /// Give the glyph outlines back (the window went idle or hidden).
 pub(crate) fn clear_cache() {
     glyphs().clear();
+    color_glyphs().clear();
 }
 
 /// The outline of glyph `gid` of the face `data` at `px` pixels (origin on the baseline, y down),
@@ -68,6 +69,105 @@ fn build_outline(data: &[u8], gid: GlyphId, px: f32) -> Option<sk::Path> {
     let mut pen = SkiaPen { pb: &mut pb, dx: 0.0, dy: 0.0 };
     let _ = glyph.draw(DrawSettings::unhinted(FontSize::new(px), LocationRef::default()), &mut pen);
     pb.finish()
+}
+
+// ── Colour emoji ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// How a character of a text line is drawn.
+#[derive(Clone, Copy)]
+enum Cls {
+    /// A glyph of the text font.
+    Main(GlyphId),
+    /// A colour glyph of the emoji font (the text font lacks the character).
+    Emoji(GlyphId),
+    /// Joins and modifiers with no shape of their own here (ZWJ, variation selectors, skin tones): not drawn, no width.
+    Invisible,
+    /// Neither font has it: skipped, with a narrow gap.
+    Missing,
+}
+
+/// Whether `c` only modifies or joins emoji (and so is neither drawn nor given a width when an emoji font is loaded).
+fn is_emoji_joiner(c: char) -> bool {
+    matches!(c, '\u{200D}' | '\u{20E3}' | '\u{FE00}'..='\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}')
+}
+
+/// The faces of one text style at one size: the text font and, when the shell loaded one, the colour-emoji font.
+struct Resolver<'a> {
+    main_map: skrifa::charmap::Charmap<'a>,
+    main_metrics: skrifa::metrics::GlyphMetrics<'a>,
+    emoji: Option<(skrifa::charmap::Charmap<'a>, skrifa::metrics::GlyphMetrics<'a>)>,
+}
+
+impl<'a> Resolver<'a> {
+    fn new(font: &'a FontHandle, bold: bool, px: f32) -> Option<Self> {
+        let main = FontRef::from_index(font.data(bold), 0).ok()?;
+        let size = FontSize::new(px);
+        let emoji = font
+            .emoji_data()
+            .and_then(|d| FontRef::from_index(d, 0).ok())
+            .map(|e| (e.charmap(), e.glyph_metrics(size, LocationRef::default())));
+        Some(Self { main_map: main.charmap(), main_metrics: main.glyph_metrics(size, LocationRef::default()), emoji })
+    }
+
+    fn classify(&self, c: char) -> Cls {
+        if let Some(g) = self.main_map.map(c).filter(|g| g.to_u32() != 0) {
+            return Cls::Main(g);
+        }
+        if let Some((map, _)) = &self.emoji {
+            if is_emoji_joiner(c) {
+                return Cls::Invisible;
+            }
+            if let Some(g) = map.map(c).filter(|g| g.to_u32() != 0) {
+                return Cls::Emoji(g);
+            }
+        }
+        Cls::Missing
+    }
+
+    /// The advance of `c` at `px` (what [`draw_text`] moves the pen by).
+    fn advance(&self, c: char, px: f32) -> f32 {
+        match self.classify(c) {
+            Cls::Main(g) => self.main_metrics.advance_width(g).unwrap_or(px * 0.5),
+            Cls::Emoji(g) => self.emoji.as_ref().and_then(|(_, m)| m.advance_width(g)).unwrap_or(px * 1.2),
+            Cls::Invisible => 0.0,
+            Cls::Missing => px * 0.3,
+        }
+    }
+}
+
+/// A rendered colour glyph ready to blend: premultiplied pixels and where they sit from the pen origin.
+struct ColorImage {
+    pixmap: sk::Pixmap,
+    left: i32,
+    top: i32,
+}
+
+/// Bytes of colour glyph images kept.
+const COLOR_CACHE_BYTES: usize = 4 << 20;
+
+type ColorKey = (usize, u32, u32, [u8; 4]);
+
+/// The colour glyphs rendered so far (emoji font identity, glyph, pixel size, text colour), `None` for a glyph the font
+/// has no colour for.
+static COLOR_GLYPHS: LazyLock<Mutex<Lru<ColorKey, Option<Arc<ColorImage>>>>> = LazyLock::new(|| Mutex::new(Lru::new(COLOR_CACHE_BYTES)));
+
+fn color_glyphs() -> std::sync::MutexGuard<'static, Lru<ColorKey, Option<Arc<ColorImage>>>> {
+    COLOR_GLYPHS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The colour image of emoji glyph `gid` at `px`, cached.
+fn color_image(data: &[u8], gid: GlyphId, px: f32, fg: [u8; 4]) -> Option<Arc<ColorImage>> {
+    let key = (data.as_ptr() as usize, gid.to_u32(), px.to_bits(), fg);
+    if let Some(hit) = color_glyphs().get(&key) {
+        return hit.clone();
+    }
+    let made = kubuno_render_core::color::render_any(data, 0, gid.to_u32(), px, 0.0, &[], fg).and_then(|g| {
+        let size = sk::IntSize::from_wh(g.width, g.height)?;
+        Some(Arc::new(ColorImage { pixmap: sk::Pixmap::from_vec(g.rgba, size)?, left: g.left, top: g.top }))
+    });
+    let bytes = made.as_ref().map_or(0, |m| m.pixmap.data().len()) + 64;
+    color_glyphs().insert(key, made.clone(), bytes);
+    made
 }
 
 /// Appends `src` (a glyph outline at the origin) to `pb`, shifted to the pen position `(dx, dy)`.
@@ -113,8 +213,9 @@ impl OutlinePen for SkiaPen<'_> {
     }
 }
 
-/// Draw one line of text with its left edge at `x` and its baseline at `baseline`. Characters the font lacks (e.g.
-/// emoji) are skipped rather than drawn as a `.notdef` box.
+/// Draw one line of text with its left edge at `x` and its baseline at `baseline`. Characters the text font lacks are
+/// drawn in colour from the emoji font when the shell loaded one (see [`FontHandle::with_emoji`]), else skipped rather
+/// than drawn as a `.notdef` box.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_text(cv: &mut Canvas, font: Option<&FontHandle>, text: &str, x: f32, baseline: f32, px: f32, color: Rgba, bold: bool) {
     let Some(font) = font else { return };
@@ -123,22 +224,22 @@ pub(crate) fn draw_text(cv: &mut Canvas, font: Option<&FontHandle>, text: &str, 
         return;
     }
     let data = font.data(bold);
-    let Ok(fr) = FontRef::from_index(data, 0) else { return };
-    let size = FontSize::new(px);
-    let loc = LocationRef::default();
-    let charmap = fr.charmap();
-    let metrics = fr.glyph_metrics(size, loc);
+    let Some(resolver) = Resolver::new(font, bold, px) else { return };
     let mut pb = path_builder();
     let mut pen_x = x;
+    // Colour glyphs, drawn after the monochrome run: (glyph, pen position).
+    let mut emoji: Vec<(GlyphId, f32)> = Vec::new();
     for c in text.chars() {
-        let Some(gid) = charmap.map(c).filter(|g| g.to_u32() != 0) else {
-            pen_x += px * 0.3;
-            continue;
-        };
-        if let Some(glyph) = glyph_outline(data, gid, px) {
-            append_shifted(&mut pb, &glyph, pen_x, baseline);
+        match resolver.classify(c) {
+            Cls::Main(gid) => {
+                if let Some(glyph) = glyph_outline(data, gid, px) {
+                    append_shifted(&mut pb, &glyph, pen_x, baseline);
+                }
+            }
+            Cls::Emoji(gid) => emoji.push((gid, pen_x)),
+            Cls::Invisible | Cls::Missing => {}
         }
-        pen_x += metrics.advance_width(gid).unwrap_or(px * 0.5);
+        pen_x += resolver.advance(c, px);
     }
     if let Some(path) = pb.finish() {
         let paint = color.paint();
@@ -150,23 +251,27 @@ pub(crate) fn draw_text(cv: &mut Canvas, font: Option<&FontHandle>, text: &str, 
         }
         recycle(path);
     }
+    if let Some(edata) = font.emoji_data() {
+        let a = u32::from(color.3);
+        let fg = [(u32::from(color.0) * a / 255) as u8, (u32::from(color.1) * a / 255) as u8, (u32::from(color.2) * a / 255) as u8, color.3];
+        for (gid, gx) in emoji {
+            if let Some(img) = color_image(edata, gid, px, fg) {
+                cv.draw_pixmap(gx.round() as i32 + img.left, baseline.round() as i32 + img.top, img.pixmap.as_ref(), &sk::PixmapPaint::default(), sk::Transform::identity());
+            }
+        }
+    }
 }
 
-/// The face used to measure, or `None` when there is no usable font: [`text_width`] then estimates a width from the
+/// The faces used to measure, or `None` when there is no usable font: [`text_width`] then estimates a width from the
 /// number of characters alone.
-fn face<'a>(font: Option<&'a FontHandle>, bold: bool) -> Option<FontRef<'a>> {
-    font.and_then(|f| FontRef::from_index(f.data(bold), 0).ok())
+fn face(font: Option<&FontHandle>, bold: bool, px: f32) -> Option<Resolver<'_>> {
+    font.and_then(|f| Resolver::new(f, bold, px))
 }
 
 /// The advance of each character of `text` at `px`, in order (what [`text_width`] sums with a usable `face`).
-fn advances(face: &FontRef, text: &str, px: f32, out: &mut Vec<f32>) {
+fn advances(face: &Resolver, text: &str, px: f32, out: &mut Vec<f32>) {
     out.clear();
-    let charmap = face.charmap();
-    let metrics = face.glyph_metrics(FontSize::new(px), LocationRef::default());
-    out.extend(text.chars().map(|c| match charmap.map(c).filter(|g| g.to_u32() != 0) {
-        Some(gid) => metrics.advance_width(gid).unwrap_or(px * 0.5),
-        None => px * 0.3,
-    }));
+    out.extend(text.chars().map(|c| face.advance(c, px)));
 }
 
 /// [`text_width`]'s estimate without a font: `n` characters at half an em each.
@@ -177,16 +282,8 @@ fn estimate(n: usize, px: f32) -> f32 {
 /// The advance width of `text` at `px` (physical), in the regular or bold face.
 pub(crate) fn text_width(font: Option<&FontHandle>, text: &str, px: f32, bold: bool) -> f32 {
     let fallback = || text.chars().count() as f32 * px * 0.5;
-    let Some(font) = font else { return fallback() };
-    let Ok(fr) = FontRef::from_index(font.data(bold), 0) else { return fallback() };
-    let charmap = fr.charmap();
-    let metrics = fr.glyph_metrics(FontSize::new(px), LocationRef::default());
-    text.chars()
-        .map(|c| match charmap.map(c).filter(|g| g.to_u32() != 0) {
-            Some(gid) => metrics.advance_width(gid).unwrap_or(px * 0.5),
-            None => px * 0.3,
-        })
-        .sum()
+    let Some(resolver) = font.and_then(|f| Resolver::new(f, bold, px)) else { return fallback() };
+    text.chars().map(|c| resolver.advance(c, px)).sum()
 }
 
 /// Ascent and descent (both positive) at `px` (regular face; the bold face shares the line box).
@@ -211,7 +308,7 @@ fn sum(adv: &[f32]) -> f32 {
 pub(crate) fn wrap_lines(font: Option<&FontHandle>, text: &str, px: f32, limit: Option<f32>, bold: bool) -> Vec<String> {
     let Some(limit) = limit else { return text.split('\n').map(str::to_string).collect() };
     let mut out = Vec::new();
-    let Some(face) = face(font, bold) else {
+    let Some(face) = face(font, bold, px) else {
         // No font: widths are a character count, measured on the candidate as before.
         for para in text.split('\n') {
             let mut cur = String::new();
@@ -275,7 +372,7 @@ pub(crate) fn wrap_lines(font: Option<&FontHandle>, text: &str, px: f32, limit: 
 pub(crate) fn ellipsize(font: Option<&FontHandle>, text: &str, px: f32, max_w: f32, bold: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
     // prefix[k] = width of the first k characters, summed left to right; `ell` = the width `…` adds.
-    let (prefix, ell): (Vec<f32>, f32) = match face(font, bold) {
+    let (prefix, ell): (Vec<f32>, f32) = match face(font, bold, px) {
         Some(face) => {
             let mut adv = Vec::new();
             advances(&face, text, px, &mut adv);
@@ -385,5 +482,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The text font and the colour-emoji font of the machine, when it has them (Windows ships both).
+    fn fonts() -> Option<(Vec<u8>, Vec<u8>)> {
+        Some((std::fs::read("C:/Windows/Fonts/arial.ttf").ok()?, std::fs::read("C:/Windows/Fonts/seguiemj.ttf").ok()?))
+    }
+
+    /// The pixels of `text` drawn at 48 px on a white 200x80 canvas.
+    fn paint_line(font: &FontHandle, text: &str) -> Vec<u8> {
+        let (w, h) = (200u32, 80u32);
+        let mut buf = vec![255u8; (w * h * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, w, h, 0, w, h).expect("canvas");
+        draw_text(&mut cv, Some(font), text, 4.0, 56.0, 48.0, Rgba::rgb(0, 0, 0), false);
+        buf
+    }
+
+    #[test]
+    fn an_emoji_is_drawn_in_colour_only_with_an_emoji_font() {
+        let Some((text_font, emoji_font)) = fonts() else { return };
+        let plain = FontHandle::from_bytes(text_font.clone());
+        let colour = FontHandle::from_bytes(text_font).with_emoji(emoji_font);
+        // Without the emoji font the character is skipped (a narrow gap), with it it has a real advance.
+        assert_eq!(text_width(Some(&plain), "\u{1F600}", 48.0, false), 48.0 * 0.3);
+        assert!(text_width(Some(&colour), "\u{1F600}", 48.0, false) > 40.0);
+        // Joiners and variation selectors take no room; ordinary text is measured as before.
+        assert_eq!(text_width(Some(&colour), "A\u{FE0F}\u{200D}", 48.0, false), text_width(Some(&colour), "A", 48.0, false));
+        assert_eq!(text_width(Some(&plain), "Ab", 48.0, false), text_width(Some(&colour), "Ab", 48.0, false));
+        let hues = |buf: &[u8]| -> std::collections::HashSet<[u8; 3]> {
+            buf.as_chunks::<4>().0.iter().filter(|p| p[3] == 255 && (p[0] != p[1] || p[1] != p[2])).map(|p| [p[0] >> 5, p[1] >> 5, p[2] >> 5]).collect()
+        };
+        assert!(hues(&paint_line(&plain, "\u{1F600}")).is_empty(), "no emoji font: nothing coloured");
+        let drawn = paint_line(&colour, "\u{1F600}");
+        assert!(hues(&drawn).len() > 3, "{} colours", hues(&drawn).len());
+        // Painting is deterministic (the glyph comes from the cache the second time).
+        assert_eq!(drawn, paint_line(&colour, "\u{1F600}"));
     }
 }

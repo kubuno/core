@@ -138,18 +138,33 @@ use std::sync::Arc;
 pub struct FontHandle {
     regular: Arc<Vec<u8>>,
     bold: Option<Arc<Vec<u8>>>,
+    emoji: Option<Arc<Vec<u8>>>,
 }
 
 impl FontHandle {
     /// Wrap the regular TTF/OTF bytes. The shell reads them from the device (e.g. Android's /system/fonts).
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
-        Self { regular: Arc::new(bytes), bold: None }
+        Self { regular: Arc::new(bytes), bold: None, emoji: None }
     }
 
     /// Add the bold TTF/OTF bytes, so `FontWeight="SemiBold"`/`"Bold"` uses a real bold face.
     pub fn with_bold(mut self, bold: Vec<u8>) -> Self {
         self.bold = Some(Arc::new(bold));
         self
+    }
+
+    /// Add the system colour-emoji font (Android's `NotoColorEmoji.ttf`, iOS's `AppleColorEmoji.ttc`): characters the
+    /// text font lacks and this one has are drawn in colour (COLR v0 / v1 layers, or the CBDT / sbix PNG bitmaps).
+    /// No ligature shaping: a ZWJ sequence draws as its component emoji, and variation selectors and skin-tone
+    /// modifiers are not drawn.
+    pub fn with_emoji(mut self, emoji: Vec<u8>) -> Self {
+        self.emoji = Some(Arc::new(emoji));
+        self
+    }
+
+    /// The colour-emoji font bytes, when one was given.
+    pub(crate) fn emoji_data(&self) -> Option<&[u8]> {
+        self.emoji.as_deref().map(Vec::as_slice)
     }
 
     /// The font bytes for a weight: the bold face when `bold` and one was given, else the regular face.
@@ -167,7 +182,9 @@ impl FontHandle {
 
     /// An identity of the loaded faces (part of the layout's cache key).
     pub(crate) fn id(&self) -> usize {
-        Arc::as_ptr(&self.regular) as usize ^ self.bold.as_ref().map_or(0, |b| (Arc::as_ptr(b) as usize).rotate_left(17))
+        Arc::as_ptr(&self.regular) as usize
+            ^ self.bold.as_ref().map_or(0, |b| (Arc::as_ptr(b) as usize).rotate_left(17))
+            ^ self.emoji.as_ref().map_or(0, |e| (Arc::as_ptr(e) as usize).rotate_left(31))
     }
 }
 
