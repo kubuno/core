@@ -14,6 +14,7 @@ workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repositor
 - Android: `java/build-apk.sh` builds an APK with the glue: it compiles the Java to `classes.dex` (JDK 17+ and the Android SDK's `d8`), runs `cargo apk build` and adds the dex, then zipaligns and signs again. A module's Android crate adds `has_code = true`, the activity `name` / `launch_mode = "singleTop"` and the `POST_NOTIFICATIONS` permission to its cargo-apk metadata (see the README).
 
 ### Changed
+- Android: the shared strings of `core-ui` and `core-viewer` now have an English baseline (`values/`) with French in `values-fr/` (thanks to Phoenix-Grand, GitHub PR #1). The Rust sign-in screens keep their French texts until the mobile renderer supports resources.
 - `java/build-apk.sh` now finds the workspace's target directory itself (a module's Android crate builds into its workspace `target/`), and `java/module-build-apk.sh` is a template for the wrapper each module commits as `mobile/android/build-apk.sh`: it locates the shell crate cargo fetched for the pinned tag (`cargo metadata`) and runs this script, so an APK with the glue builds from a module repository without a core checkout.
 - README: the Rust engine, shells and platform services are presented as the architecture (apps: chat, drive, mail, maps, office, photos); the Kotlin libraries are marked legacy.
 - Android: a tap on a notification while the app is already running is now delivered to the tap handler (`onNewIntent` is forwarded; the activity is `singleTop`).
