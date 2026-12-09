@@ -11,6 +11,8 @@
 //! iOS Simulator or on an iPhone from a Mac. Tap anywhere to advance to the next screen.
 
 #[cfg(target_os = "ios")]
+mod camera;
+#[cfg(target_os = "ios")]
 mod clipboard;
 #[cfg(target_os = "ios")]
 mod picker;

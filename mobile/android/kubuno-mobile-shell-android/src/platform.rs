@@ -13,6 +13,9 @@ pub fn install_all(app: &AndroidApp) {
     kubuno_mobile_platform::picker::install(Arc::new(UnsupportedPicker(
         "Android returns a picked file to Activity.onActivityResult, which a pure-Rust NativeActivity cannot receive (needs a small Java/Kotlin glue)",
     )));
+    kubuno_mobile_platform::camera::install(Arc::new(kubuno_mobile_platform::camera::UnsupportedCamera(
+        "ACTION_IMAGE_CAPTURE returns the photo to Activity.onActivityResult, which a pure-Rust NativeActivity cannot receive (needs a small Java/Kotlin glue)",
+    )));
     kubuno_mobile_platform::clipboard::install(Arc::new(crate::clipboard::AndroidClipboard));
     kubuno_mobile_platform::export::install(Arc::new(crate::export::AndroidExport));
 }

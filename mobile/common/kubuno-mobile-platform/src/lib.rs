@@ -11,9 +11,11 @@
 //! | Per-app private storage (files dir, cache dir) | [`storage`] |
 //! | Clipboard (text) | [`clipboard`] |
 //! | File / photo picker | [`picker`] |
+//! | Camera capture (photo, video) | [`camera`] |
 //! | Save to user storage, open with, share sheet, open a link | [`export`] |
 
 mod error;
+pub mod camera;
 pub mod clipboard;
 pub mod export;
 pub mod picker;
