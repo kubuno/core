@@ -16,6 +16,7 @@
 mod canvas;
 mod data;
 mod frame;
+mod gesture;
 mod host;
 mod icons;
 mod images;
@@ -45,6 +46,7 @@ pub use host::{register_host_control, HostCanvas, HostControl, HostElement, Host
 /// the app is hidden, and [`unregister_dynamic_image`] drops one key.
 pub use images::{decode_jpeg, register_dynamic_image, register_image, release_images, unregister_dynamic_image};
 pub use frame::{Damage, Frame, ViewRenderer};
+pub use gesture::{PressEnd, PressTracker, LONG_PRESS, SLOP};
 pub use view::{hit_test, render_view, view_hits, view_targets, Hit, Rgba, ScrollTarget};
 
 /// The rasteriser the renderer paints with, re-exported so an app's host controls use the very same version.

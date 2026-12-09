@@ -243,6 +243,17 @@ impl ViewRenderer {
         let handler = hit.events.iter().find(|(e, _)| e == "Click").map(|(_, h)| h.clone()).unwrap_or_default();
         Tap::Event(TapEvent { name: hit.name.clone(), handler, x, y, text: None, key: None, item: hit.item })
     }
+
+    /// The long-press target under a finger held at `(x, y)` (physical px): the innermost element there that declares
+    /// `OnLongPress="handler"`, as the [`TapEvent`] the shell passes to [`crate::App::on_event`] (its `handler` is the
+    /// one named by `OnLongPress`, so an app tells it from the element's `OnClick` by name). `None` when nothing under
+    /// the finger handles a long press - the shell then lets the touch end as an ordinary tap. A long press does not
+    /// move the keyboard focus.
+    pub fn resolve_long_press(&self, x: f32, y: f32) -> Option<TapEvent> {
+        let hit = self.hits().iter().rev().find(|h| h.rect.contains(x, y) && h.events.iter().any(|(e, _)| e == "LongPress"))?;
+        let handler = hit.events.iter().find(|(e, _)| e == "LongPress").map(|(_, h)| h.clone())?;
+        Some(TapEvent { name: hit.name.clone(), handler, x, y, text: None, key: None, item: hit.item })
+    }
 }
 
 #[cfg(test)]
@@ -343,5 +354,33 @@ mod tests {
         assert_eq!(&buf[a..b], &full.data()[a..b]);
         assert!(buf[..a].iter().chain(&buf[b..]).all(|v| *v == 7));
         crate::text_input::clear();
+    }
+
+    #[test]
+    fn a_long_press_resolves_to_the_innermost_element_that_declares_it() {
+        const LP: &str = r##"<Stack xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x">
+            <Stack x:Name="row" OnClick="open" OnLongPress="menu" Width="300" Height="100">
+              <Stack x:Name="inner" OnClick="inner_click" Width="100" Height="100"/>
+            </Stack>
+            <Stack x:Name="plain" OnClick="plain_click" Width="300" Height="100"/>
+          </Stack>"##;
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (w, h) = (390u32, 640u32);
+        let mut buf = vec![0u8; w as usize * h as usize * 4];
+        let mut r = ViewRenderer::new();
+        frame_of(&mut r, LP, w, h, w, &mut buf);
+        // On the inner element, which has no long press: the row (an ancestor) handles it.
+        let ev = r.resolve_long_press(50.0, 50.0).expect("the row's long press");
+        assert_eq!((ev.name.as_deref(), ev.handler.as_str()), (Some("row"), "menu"));
+        let ev = r.resolve_long_press(200.0, 50.0).expect("the row itself");
+        assert_eq!(ev.handler, "menu");
+        // An element with only a click, and empty space, have none: the touch ends as a tap.
+        assert!(r.resolve_long_press(100.0, 150.0).is_none());
+        assert!(r.resolve_long_press(100.0, 500.0).is_none());
+        // The long press leaves the click of the same element alone.
+        match r.resolve_tap(200.0, 50.0) {
+            Tap::Event(e) => assert_eq!(e.handler, "open"),
+            other => panic!("expected the click, got {other:?}"),
+        }
     }
 }

@@ -28,7 +28,8 @@ use std::time::{Duration, Instant};
 use android_activity::input::{Keycode, MetaState};
 use android_activity::{AndroidApp, MainEvent, PollEvent};
 use kubuno_mobile_render::{
-    gesture_pan, gesture_zoom, input_focused, input_key, scroll_by, App, Damage, FontHandle, Frame, InputKey, Tap, ViewRenderer,
+    gesture_pan, gesture_zoom, input_focused, input_key, scroll_by, App, Damage, FontHandle, Frame, InputKey, PressEnd, PressTracker, Tap,
+    ViewRenderer,
 };
 use ndk::hardware_buffer_format::HardwareBufferFormat;
 use ndk::native_window::{NativeWindow, Rect};
@@ -57,6 +58,8 @@ struct Touch {
     drag_resolved: bool,
     /// The scroll area this drag scrolls (its id), or `None` to pan the host controls (a map).
     scroll: Option<u64>,
+    /// Tap versus long press of the finger that is down (see `kubuno_mobile_render::PressTracker`).
+    press: PressTracker,
 }
 
 fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
@@ -114,6 +117,8 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
     }
     let mut view_idx: usize = 0;
     let mut touch = Touch::default();
+    // The clock the long-press recogniser measures from.
+    let epoch = Instant::now();
     // Whether the soft keyboard was last asked to show (it follows the text input's focus).
     let mut keyboard_up = false;
     // When the last frame was shown: the loop polls slowly and frees the renderer's scratch once idle.
@@ -132,7 +137,12 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
             renderer.trim();
             trimmed = true;
         }
-        app.poll_events(Some(if idle { POLL_IDLE } else { POLL_ACTIVE }), |event| match event {
+        // Wake in time for a long press that is about to be due.
+        let mut wait = if idle { POLL_IDLE } else { POLL_ACTIVE };
+        if let Some(due) = touch.press.due_in(epoch.elapsed()) {
+            wait = wait.min(due.max(Duration::from_millis(5)));
+        }
+        app.poll_events(Some(wait), |event| match event {
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
                 surface = app.native_window().and_then(|window| {
                     // The renderer's layout: premultiplied 8-bit RGBA, opaque (the compositor need not blend it).
@@ -204,6 +214,7 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                                 touch.pinch = false;
                                 touch.last = (x0, y0);
                                 touch.down_pos = (x0, y0);
+                                touch.press.down(x0, y0, epoch.elapsed());
                                 // A new gesture: its drag target is resolved on the first move.
                                 touch.drag_resolved = false;
                                 touch.scroll = None;
@@ -212,6 +223,7 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                                 touch.pinch = true;
                                 touch.moved = true;
                                 touch.pinch_dist = dist((x0, y0), (x1, y1));
+                                touch.press.cancel();
                             }
                             MotionAction::Move => {
                                 if n >= 2 {
@@ -232,6 +244,7 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                                     pan.0 += x0 - touch.last.0;
                                     pan.1 += y0 - touch.last.1;
                                     touch.last = (x0, y0);
+                                    touch.press.moved(x0, y0);
                                     if dist((x0, y0), touch.down_pos) > SLOP {
                                         touch.moved = true;
                                     }
@@ -244,9 +257,18 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                                 touch.reseed = true;
                             }
                             MotionAction::Up | MotionAction::Cancel => {
+                                let end = if matches!(m.action(), MotionAction::Cancel) {
+                                    touch.press.cancel();
+                                    touch.press.up()
+                                } else {
+                                    touch.press.up()
+                                };
                                 if touch.down && !touch.moved && !touch.pinch {
-                                    // A quick tap: its position is where the finger went down (it did not move).
-                                    tap = Some(touch.down_pos);
+                                    // A quick tap (not a long press that already fired): its position is where the
+                                    // finger went down (it did not move).
+                                    if let PressEnd::Tap(x, y) = end {
+                                        tap = Some((x, y));
+                                    }
                                 }
                                 touch.down = false;
                                 touch.pinch = false;
@@ -333,6 +355,14 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                         }
                     }
                 }
+            }
+        }
+
+        // A finger held still on an element that declares `OnLongPress` fires that handler once, while it is down.
+        if let Some((x, y)) = touch.press.tick(epoch.elapsed(), |x, y| renderer.resolve_long_press(x, y).is_some()) {
+            if let (Some(ev), Some(on_event)) = (renderer.resolve_long_press(x, y), kubuno_app.on_event) {
+                log::info!("KUBUNO: long press -> {:?} / {}", ev.name, ev.handler);
+                on_event(&ev);
             }
         }
 

@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kubuno_mobile_render::{
-    gesture_pan, input_focused, input_key, scroll_by, App, Damage, FontHandle, Frame, InputKey, Tap, ViewRenderer,
+    gesture_pan, input_focused, input_key, scroll_by, App, Damage, FontHandle, Frame, InputKey, PressEnd, PressTracker, Tap, ViewRenderer,
 };
 use present::{FrameMem, Strips};
 use winit::application::ApplicationHandler;
@@ -74,6 +74,10 @@ struct Shell {
     drag_resolved: bool,
     /// The scroll area this drag scrolls (its id), or `None` to pan the host controls.
     scroll: Option<u64>,
+    /// Tap versus long press of the tracked finger.
+    press: PressTracker,
+    /// The clock the long-press recogniser measures from.
+    epoch: Instant,
 }
 
 impl ApplicationHandler for Shell {
@@ -167,12 +171,19 @@ impl ApplicationHandler for Shell {
 
     // Nothing to draw until the next event; release the renderer's scratch once the window has been idle a while.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        match self.trim_at {
-            Some(t) if Instant::now() >= t => {
-                self.renderer.trim();
-                self.trim_at = None;
-                event_loop.set_control_flow(ControlFlow::Wait);
-            }
+        // A finger held still on an element that declares `OnLongPress` fires that handler once, while it is down.
+        let now = self.epoch.elapsed();
+        let renderer = &self.renderer;
+        if let Some((x, y)) = self.press.tick(now, |x, y| renderer.resolve_long_press(x, y).is_some()) {
+            self.fire_long_press(x, y);
+        }
+        let press_due = self.press.due_in(self.epoch.elapsed()).map(|d| Instant::now() + d);
+        if matches!(self.trim_at, Some(t) if Instant::now() >= t) {
+            self.renderer.trim();
+            self.trim_at = None;
+        }
+        // Wake at the earliest of the idle trim and the long press that is about to be due.
+        match self.trim_at.into_iter().chain(press_due).min() {
             Some(t) => event_loop.set_control_flow(ControlFlow::WaitUntil(t)),
             None => event_loop.set_control_flow(ControlFlow::Wait),
         }
@@ -191,6 +202,7 @@ impl Shell {
                 if self.finger.is_none() {
                     self.finger = Some(t.id);
                     self.down = Some((x, y));
+                    self.press.down(x, y, self.epoch.elapsed());
                     self.last = (x, y);
                     self.moved = false;
                     self.drag_resolved = false;
@@ -201,6 +213,7 @@ impl Shell {
                 let (dx, dy) = (x - self.last.0, y - self.last.1);
                 self.last = (x, y);
                 let down = self.down.unwrap_or((x, y));
+                self.press.moved(x, y);
                 if ((x - down.0).powi(2) + (y - down.1).powi(2)).sqrt() > SLOP {
                     self.moved = true;
                 }
@@ -220,18 +233,31 @@ impl Shell {
                 }
             }
             TouchPhase::Ended if self.finger == Some(t.id) => {
-                if !self.moved {
-                    self.fire_tap(x, y);
+                if let (false, PressEnd::Tap(tx, ty)) = (self.moved, self.press.up()) {
+                    self.fire_tap(tx, ty);
                 }
                 self.finger = None;
                 self.down = None;
             }
             TouchPhase::Cancelled if self.finger == Some(t.id) => {
+                self.press.cancel();
+                self.press.up();
                 self.finger = None;
                 self.down = None;
                 self.moved = false;
             }
             _ => {}
+        }
+    }
+
+    /// A long press at `(x, y)`: the app handles the element's `OnLongPress` handler.
+    fn fire_long_press(&mut self, x: f32, y: f32) {
+        if let (Some(ev), Some(on_event)) = (self.renderer.resolve_long_press(x, y), self.app.on_event) {
+            log::info!("KUBUNO: long press -> {:?} / {}", ev.name, ev.handler);
+            on_event(&ev);
+            if let Some(d) = self.display.as_ref() {
+                d.window.request_redraw();
+            }
         }
     }
 
@@ -459,6 +485,8 @@ pub fn run(app: App) {
         down: None,
         last: (0.0, 0.0),
         moved: false,
+        press: PressTracker::default(),
+        epoch: Instant::now(),
         drag_resolved: false,
         scroll: None,
     };
