@@ -2089,6 +2089,19 @@ fn trim_with_ellipsis(engine: &mut TextEngine, layout: &TextLayout, width: Optio
             hi = mid - 1;
         }
     }
+    // Not even "…" fits on one line (a button whose padding leaves no room for its glyph): like
+    // DirectWrite's character trimming, keep the first character rather than draw a lone ellipsis
+    // in place of the text ("‹" must not become "…").
+    if lo == 0 && !wraps && !fits(engine, &candidate(0)) {
+        let mut l = layout.clone();
+        let first = bounds.first().copied().unwrap_or(0);
+        l.text.truncate(first);
+        l.runs.retain(|r| r.range.start < first);
+        for r in &mut l.runs {
+            r.range.end = r.range.end.min(first);
+        }
+        return l;
+    }
     candidate(lo)
 }
 
@@ -2107,3 +2120,47 @@ pub(crate) fn to_sk_path(elements: impl Iterator<Item = kurbo::PathEl>) -> Optio
     pb.finish()
 }
 
+
+#[cfg(test)]
+mod ellipsis_tests {
+    use super::*;
+
+    /// Glyph count of every run of `shaped`.
+    fn glyphs(shaped: &Shaped) -> usize {
+        shaped.lines.iter().flat_map(|l| &l.runs).map(|r| r.glyphs.len()).sum()
+    }
+
+    /// Text that fits its box (a box exactly as wide as it measures) is never trimmed.
+    #[test]
+    fn text_that_fits_its_measured_width_is_not_ellipsized() {
+        let ctx = RasterContext::new();
+        let format = TextFormat::new("Segoe UI Variable Text", 13.5, 400);
+        for text in ["‹", "›", "Aujourd'hui", "Ajouter un lien", "Nouveau planning"] {
+            let width = ctx.measure(text, &format);
+            let full = ctx.shape(text, &format, width, 20.0, false);
+            let fitted = ctx.shape(text, &format, width, 20.0, true);
+            assert_eq!(glyphs(&fitted), glyphs(&full), "{text:?} trimmed in a box of {width}");
+        }
+    }
+
+    /// A single glyph in a box too narrow even for "…" (a toolbar's "‹" / "›" button whose padding
+    /// leaves no room) is still drawn, like DirectWrite's character trimming: never reduced to "…".
+    #[test]
+    fn a_lone_glyph_in_a_zero_width_box_is_kept() {
+        let ctx = RasterContext::new();
+        let format = TextFormat::new("Segoe UI Variable Text", 13.5, 400);
+        let glyph = ctx.shape("‹", &format, 100.0, 20.0, false);
+        for width in [0.0, 1.0, 3.0] {
+            let shaped = ctx.shape("‹", &format, width, 20.0, true);
+            assert_eq!(glyphs(&shaped), 1, "box of {width}");
+            assert_eq!(shaped.full_width, glyph.full_width, "box of {width}: the glyph, not an ellipsis");
+        }
+        // A longer text in a box too narrow for the ellipsis keeps its first character.
+        let word = ctx.shape("Aujourd'hui", &format, 0.0, 20.0, true);
+        assert_eq!(glyphs(&word), 1);
+        // A box with room for "…" still shows the ellipsis, after as many characters as fit.
+        let ellipsis = ctx.shape("Aujourd'hui", &format, 40.0, 20.0, true);
+        assert!(glyphs(&ellipsis) > 2 && glyphs(&ellipsis) < 11, "{}", glyphs(&ellipsis));
+        assert!(ellipsis.full_width <= 40.0);
+    }
+}

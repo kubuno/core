@@ -17,6 +17,12 @@ number at release time, and CI publishes that section as the GitHub Release note
   (byte-identical whatever the thread count) and its performance are unchanged; the shared raster simply stops being
   duplicated between the two renderers.
 
+### Fixed
+- **A one-glyph button no longer shows "…" instead of its glyph (portable renderer).** When a label did not fit its box
+  and not even the ellipsis fitted (a toolbar's "‹" / "›" button whose padding leaves no room), the raster canvas
+  reduced the text to a lone "…". Like DirectWrite's character trimming, it now keeps the first character, so the
+  previous/next buttons of the calendar toolbar draw their arrows again.
+
 ## [0.1.7-alpha] - 2026-12-08
 
 ### Added
