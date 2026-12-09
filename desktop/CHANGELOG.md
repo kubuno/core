@@ -9,6 +9,8 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+## [0.1.9-alpha] - 2026-12-09
+
 ### Changed
 - The colour-glyph (COLR v0/v1) painter of the raster moved to `kubuno-render-core` (feature `color`) so the mobile renderer shares it; the raster only caches the pixmaps. No change in the painted pixels.
 - **The ribbon shrinks inline galleries before it folds groups, like Office.** When a tab does not fit, an inline

@@ -9,6 +9,8 @@ workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repositor
 
 ## [Unreleased]
 
+## [0.1.2-alpha] - 2026-12-09
+
 ### Changed
 - The renderer now builds on tiny-skia 0.12 and skrifa 0.44, the versions the desktop pins, so the two renderers share the colour-glyph painter of `kubuno-render-core`.
 
