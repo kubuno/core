@@ -625,6 +625,83 @@ struct Win {
     restore: Cell<Option<NSRect>>,
 }
 
+
+/// Debug aid: `KUBUNO_CAPTURE_NATIVE_CHROME=<dir>` writes, once, after the first frame of the first normal window,
+/// the native chrome that `KUBUNO_CAPTURE_FRAME` cannot see (it only holds Kubuno's own pixels): the window's
+/// frame view (`themeframe.png`) and its title-bar container (`titlebar.png`) through an in-process
+/// `cacheDisplayInRect:` readback (no Screen Recording permission), plus `native-chrome.txt` with the frames of
+/// the three standard buttons and the titles of the menu bar. It proves the real traffic lights and menu bar.
+fn capture_native_chrome(win: &Win) {
+    use std::sync::atomic::Ordering;
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(dir) = std::env::var_os("KUBUNO_CAPTURE_NATIVE_CHROME") else { return };
+    if win.popup || DONE.load(Ordering::Relaxed) {
+        return;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    let dir = std::path::PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let mut report = String::new();
+    for (name, b) in [("close", NSWindowButton::CloseButton), ("minimise", NSWindowButton::MiniaturizeButton), ("zoom", NSWindowButton::ZoomButton)] {
+        match win.window.standardWindowButton(b) {
+            Some(button) => {
+                let f = button.frame();
+                report.push_str(&format!(
+                    "native {name} button: x={:.1} y={:.1} w={:.1} h={:.1} points (bottom-up), hidden={}\n",
+                    f.origin.x,
+                    f.origin.y,
+                    f.size.width,
+                    f.size.height,
+                    button.isHidden()
+                ));
+            }
+            None => report.push_str(&format!("native {name} button: MISSING\n")),
+        }
+    }
+    report.push_str(&format!("window title: {}\n", win.window.title()));
+    let app = NSApplication::sharedApplication(win.window.mtm());
+    match app.mainMenu() {
+        Some(bar) => {
+            report.push_str(&format!("menu bar: {} top-level menus:", bar.numberOfItems()));
+            for i in 0..bar.numberOfItems() {
+                if let Some(sub) = bar.itemAtIndex(i).and_then(|item| item.submenu()) {
+                    report.push_str(&format!(" \"{}\"", sub.title()));
+                }
+            }
+            report.push('\n');
+        }
+        None => report.push_str("menu bar: NONE\n"),
+    }
+    fn png(view: &NSView) -> Option<Vec<u8>> {
+        use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRepPropertyKey};
+        use objc2_foundation::NSDictionary;
+        let bounds = view.bounds();
+        let rep = view.bitmapImageRepForCachingDisplayInRect(bounds)?;
+        view.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
+        let props: Retained<NSDictionary<NSBitmapImageRepPropertyKey, AnyObject>> = NSDictionary::new();
+        // SAFETY: PNG is a valid storage type and the properties dictionary is empty.
+        let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &props) }?;
+        Some(data.to_vec())
+    }
+    if let Some(content) = win.window.contentView() {
+        // SAFETY: the content view is installed and alive.
+        if let Some(frame_view) = unsafe { content.superview() } {
+            if let Some(bytes) = png(&frame_view) {
+                let _ = std::fs::write(dir.join("themeframe.png"), bytes);
+            }
+        }
+    }
+    if let Some(close) = win.window.standardWindowButton(NSWindowButton::CloseButton) {
+        // SAFETY: the standard button is installed and alive.
+        if let Some(titlebar) = unsafe { close.superview() } {
+            if let Some(bytes) = png(&titlebar) {
+                let _ = std::fs::write(dir.join("titlebar.png"), bytes);
+            }
+        }
+    }
+    let _ = std::fs::write(dir.join("native-chrome.txt"), report);
+}
+
 pub struct AppKitBackend {
     mtm: MainThreadMarker,
     app: Retained<NSApplication>,
@@ -1150,6 +1227,7 @@ impl Backend for AppKitBackend {
     fn draw(&self, id: WindowId, width: u32, height: u32, paint: &mut dyn FnMut(FrameBuffer<'_>) -> Vec<PixelRect>) {
         if let Some(win) = self.win(id) {
             self.draw_into(&win, width, height, paint);
+            capture_native_chrome(&win);
         }
     }
 

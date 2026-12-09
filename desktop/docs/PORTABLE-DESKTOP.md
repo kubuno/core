@@ -1395,3 +1395,12 @@ false positives from generic names, the file lists in the tables were checked by
 - `office/desktop/windows/kubuno-office-documents/src/platform/*`, `doc/fonts.rs`, `controls/page_canvas.rs`;
   `office/common/core/src/measure.rs`.
 - `core/mobile/common/kubuno-mobile-render/src/{lib,view,host}.rs`, `core/mobile/ios/kubuno-mobile-shell-ios`.
+
+**M7 calendar (2026-12-10, first module app on Linux and macOS).** Kubuno Calendar opens its real window on both
+systems. Nothing in the framework had to change to run it: the Windows crate held almost no Win32 code, so its views,
+controls and resources moved to `calendar/desktop/common/kubuno-calendar-desktop-ui`, run by the Windows, Linux and
+macOS entry points through `Application::run` and the portable host (the splash window is skipped off Windows). Verified
+live with `KUBUNO_CAPTURE_FRAME`: Linux under Xvfb (X11 backend, Ubuntu) and macOS (arm64, AppKit). On macOS the window
+carries the native traffic lights (close x=9, minimise x=32, zoom x=55 pt, 14x14, no Kubuno caption buttons) and the
+native menu bar, shown by the new in-process readback `KUBUNO_CAPTURE_NATIVE_CHROME=<dir>` (appkit backend). Not
+available there yet: reminder notifications and the iCalendar file dialogs (M5 services).

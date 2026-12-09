@@ -9,6 +9,10 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+### Added
+
+- **AppKit: `KUBUNO_CAPTURE_NATIVE_CHROME=<dir>`** writes, once, the native window chrome that `KUBUNO_CAPTURE_FRAME` cannot see (the title-bar and frame views through an in-process readback, plus the frames of the three traffic-light buttons and the menu bar titles). It proves the real traffic lights and menu bar of any app window without the Screen Recording permission.
+
 ### Changed
 
 - `BUILD.md` brought up to date: Visual Studio build through the `.rsproj` projects and `Kubuno.Rust.Sdk` 1.1.2, Strawberry Perl on the `PATH` for the vendored OpenSSL, a shared `CARGO_TARGET_DIR`, the current crate layout, the English baseline with French `.kbres` resources, and removal of obsolete instructions.
