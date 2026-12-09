@@ -8,9 +8,16 @@ pub enum PlatformError {
     /// The user dismissed the system UI (picker, share sheet, permission prompt).
     #[error("cancelled by the user")]
     Cancelled,
-    /// A permission was refused (notifications, storage).
+    /// A permission was refused (notifications, storage, location).
     #[error("permission denied: {0}")]
     PermissionDenied(&'static str),
+    /// The capability exists but cannot work right now (location services switched off, no fix source). The message
+    /// says why; the app tells the user to enable it.
+    #[error("unavailable: {0}")]
+    Unavailable(&'static str),
+    /// The operation did not finish in the time it was given (no position fix within the timeout).
+    #[error("timed out")]
+    Timeout,
     /// The argument was refused before reaching the OS (bad file name, empty list...).
     #[error("invalid request: {0}")]
     Invalid(String),

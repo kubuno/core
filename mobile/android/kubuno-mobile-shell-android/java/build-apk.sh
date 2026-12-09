@@ -54,7 +54,7 @@ rm -rf "$work"; mkdir -p "$work/classes"
 
 # 1. The glue as classes.dex (Java 8 bytecode, which d8 reads for any minSdk).
 javac --release 8 -Xlint:-options -classpath "$(native "$platform/android.jar")" -d "$(native "$work/classes")" \
-  "$(native "$here")/com/kubuno/mobile/KubunoActivity.java"
+  "$(native "$here")"/com/kubuno/mobile/*.java
 "$tools/d8$bat" --min-api 24 --lib "$(native "$platform/android.jar")" --output "$(native "$work")" \
   "$(native "$work")"/classes/com/kubuno/mobile/*.class
 

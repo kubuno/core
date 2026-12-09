@@ -18,6 +18,7 @@ mod clipboard;
 mod export;
 mod intent_results;
 mod jni_util;
+mod location;
 mod notify;
 mod platform;
 mod safe_area;

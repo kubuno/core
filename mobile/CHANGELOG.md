@@ -9,6 +9,9 @@ workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repositor
 
 ## [Unreleased]
 
+### Added
+- Platform services: geolocation (`location::available`, `permission`, `request_permission`, `current_position` / `current_position_async`, `watch` returning a `WatchHandle` that stops on drop; `Position`, `LocationOptions`, `Accuracy`; test double `ScriptedLocator`). New `PlatformError::Unavailable` and `PlatformError::Timeout`. Android: `LocationManager` through JNI with a runtime fine / coarse permission prompt; the Java glue gains `KubunoLocation` (the listener) and a permission-result store in `KubunoActivity`, and `java/build-apk.sh` now compiles every class of the glue. iOS: `CLLocationManager` through objc2 (when-in-use authorisation). A module that uses it adds `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION` to its cargo-apk metadata (Android) and `NSLocationWhenInUseUsageDescription` to its `Info.plist` (iOS); see the README.
+
 ## [0.1.3-alpha] - 2026-12-09
 
 ### Added

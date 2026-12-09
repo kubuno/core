@@ -20,6 +20,8 @@ pub fn install_all(app_id: &str) {
     }
     #[cfg(target_os = "ios")]
     kubuno_mobile_platform::export::install(Arc::new(crate::export::IosExport));
+    #[cfg(target_os = "ios")]
+    kubuno_mobile_platform::location::install(Arc::new(crate::location::IosLocator));
 }
 
 /// Private storage: `Library/Application Support/<app id>` (durable, not user visible) and `Library/Caches/<app id>`

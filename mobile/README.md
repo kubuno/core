@@ -89,6 +89,7 @@ unspecified thread: hand the result to the UI thread with `post_ui`).
 | Camera capture | `camera::{capture, CaptureKind}` | `ACTION_IMAGE_CAPTURE` / `VIDEO_CAPTURE` into MediaStore (Android 10+, needs the Java glue) | `UIImagePickerController` |
 | Save, open with, share, open link | `export::{save_file, open_file, share_file, share_text, open_url}` | MediaStore `Download` + Intent choosers (Android 10+) | "save to Files" sheet, `UIActivityViewController`, `openURL` |
 | Local notifications | `notify::{post_notification, set_tap_handler, ...}` | `NotificationManager` + channel | `UNUserNotificationCenter` |
+| Geolocation | `location::{available, permission, request_permission, current_position, current_position_async, watch}` | `LocationManager` + `KubunoLocation` listener (needs the Java glue) | `CLLocationManager` (when in use) |
 
 Outside the services: `OnLongPress="handler"` on any view element (a finger held still for 500 ms; arrives through
 `App::on_event` like a tap) and colour emoji in text (`FontHandle::with_emoji`, loaded by the shells).
@@ -105,6 +106,11 @@ the shell reads them when the activity resumes (the system delivers both before 
   `EXTRA_OUTPUT`. Chosen over a `FileProvider` (needs androidx or a provider subclass plus a manifest entry): no extra
   manifest entry and no permission on Android 10+. The shot stays in the gallery like any camera photo; a cancelled capture's
   row is deleted. Android 9 and older report the camera unavailable.
+
+**Geolocation.** `location::current_position(opts)` (blocking, one fix: not from the UI thread; `current_position_async` for the UI thread), `location::watch(opts, callback) -> WatchHandle` (continuous fixes, stopped when the handle is dropped) and the permission pair `permission()` / `request_permission(done)`. A `Position` carries `latitude`, `longitude`, `accuracy_m`, optional `altitude_m`, `heading_deg` and `speed_mps`, and a `timestamp`. `LocationOptions` sets the accuracy (`Coarse`, `Balanced`, `High`), the one-shot timeout, an accepted cache age and, for a watch, the minimum interval and distance. Errors: `Unsupported`, `PermissionDenied`, `Unavailable` (location services off) and `Timeout`. Reading a position never shows the prompt: call `request_permission` first.
+- Android: `LocationManager` through JNI. The glue grows by `KubunoLocation` (the `LocationListener`, forwarding to Rust through two natives registered with `RegisterNatives`) and an `onRequestPermissionsResult` store in `KubunoActivity`. The prompt asks for fine and coarse together, so the user may grant approximate only (then only the network provider runs). A one-shot waits for a fix accurate enough (50 m for `High`, 200 m for `Balanced`) and returns the best one at the timeout. Without the glue the service stays `Unsupported`.
+- iOS: `CLLocationManager` through objc2 (`requestWhenInUseAuthorization`, one delegate class; `requestLocation` for a one-shot, `startUpdatingLocation` for a watch). Foreground only: background updates are not provided.
+- Elsewhere: `Unsupported`. The test double is `ScriptedLocator` (script the permission and the answer, push fixes to the running watches with `emit`).
 
 **Building an APK with the glue.** `cargo apk` cannot package Java, so use the script, from the app's Android crate
 (JDK 17+ and Android SDK platform 34+ / build-tools 34+, found through `JAVA_HOME` / `ANDROID_HOME`, default
@@ -136,6 +142,11 @@ name        = "com.kubuno.mobile.KubunoActivity"
 launch_mode = "singleTop"          # a notification tap while the app runs reaches onNewIntent
 [[package.metadata.android.uses_permission]]
 name = "android.permission.POST_NOTIFICATIONS"   # Android 13+, if the app posts notifications
+# an app that uses `location` declares both: the user may grant approximate only
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_FINE_LOCATION"
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_COARSE_LOCATION"
 ```
 
 Visual Studio: the shell's `.rsproj` lists `java/` in the Solution Explorer but, like before, cannot build on the host (`ndk-sys`
@@ -145,10 +156,10 @@ only compiles for Android); the APK, glue included, comes from the script above.
 device registration and a server-side sender that this repository does not have. Android 13+ needs
 `android.permission.POST_NOTIFICATIONS` in the app's manifest; a tap while the app already runs is delivered too (the glue
 forwards `onNewIntent`). The iOS `Info.plist` needs
-`NSCameraUsageDescription` for the camera.
+`NSCameraUsageDescription` for the camera and `NSLocationWhenInUseUsageDescription` (the text of the prompt) for location.
 
 Contracts are tested with the doubles (`ScriptedPicker`, `ScriptedCamera`, `RecordingExport`, `RecordingNotifier`,
-`MemoryClipboard`, `FixedStorage`); the OS implementations are compile-checked on the CI targets and need a device.
+`ScriptedLocator`, `MemoryClipboard`, `FixedStorage`); the OS implementations are compile-checked on the CI targets and need a device.
 
 ## The legacy Kotlin libraries
 
