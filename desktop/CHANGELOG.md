@@ -9,6 +9,9 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+### Changed
+- **The splash screen is centred on the screen.** It used to sit a little above the middle of the work area; it is now centred both horizontally and vertically on the monitor the app is launched on.
+
 ## [0.1.9-alpha] - 2026-12-09
 
 ### Changed

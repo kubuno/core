@@ -331,12 +331,12 @@ fn launch_monitor() -> HMONITOR {
     }
 }
 
-/// Where a window `w × h` px goes in `work`: centred, a little above the middle (the eye's centre).
+/// Where a window `w × h` px goes in `work`: centred on the work area, horizontally and vertically.
 pub(crate) fn placement(work: RECT, w: i32, h: i32) -> POINT {
     let (ww, wh) = (work.right - work.left, work.bottom - work.top);
     // Larger than the work area: pinned to its top-left corner.
     let x = if w >= ww { work.left } else { work.left + (ww - w) / 2 };
-    let y = if h >= wh { work.top } else { work.top + ((wh - h) as f32 * 0.46) as i32 };
+    let y = if h >= wh { work.top } else { work.top + (wh - h) / 2 };
     POINT { x, y }
 }
 
@@ -760,14 +760,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_splash_is_centred_a_little_above_the_middle() {
+    fn the_splash_is_centred_on_the_screen() {
         let work = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
         let p = placement(work, 872, 572);
-        assert_eq!(p.x, (1920 - 872) / 2);
-        assert!(p.y < (1040 - 572) / 2 && p.y > 0);
-        // On a second monitor to the left.
-        let p = placement(RECT { left: -2560, top: 0, right: 0, bottom: 1400 }, 872, 572);
-        assert!(p.x > -2560 && p.x + 872 < 0);
+        assert_eq!((p.x, p.y), ((1920 - 872) / 2, (1040 - 572) / 2));
+        // On a second monitor to the left, with a work area that does not start at y = 0.
+        let p = placement(RECT { left: -2560, top: 40, right: 0, bottom: 1440 }, 872, 572);
+        assert_eq!((p.x, p.y), (-2560 + (2560 - 872) / 2, 40 + (1400 - 572) / 2));
         // Larger than the work area: pinned to its top-left corner.
         let p = placement(RECT { left: 0, top: 0, right: 800, bottom: 600 }, 1400, 900);
         assert_eq!((p.x, p.y), (0, 0));
