@@ -11,7 +11,7 @@ it owns the accounts. Every other app borrows them.
 ## Why a crate of its own, and why here
 
 - It implements the traits of `kubuno-desktop-shell-controls` (a user-control library on the `kubuno-desktop` facade) and posts
-  to the UI thread with the facade's `UiDispatcher`: it belongs to the UI workspace (`desktop/windows`),
+  to the UI thread with the facade's `UiDispatcher`: it belongs to the UI framework (`desktop/common`),
   not to `desktop/common`, whose crates never link the UI stack.
 - Its network and disk parts use the platform-neutral common crates only (`kubuno-desktop-account`: the broker, the
   paths; `kubuno-desktop-api-client`: the HTTP client) - not `kubuno-sync`, the file-sync engine, which an app does not
@@ -77,8 +77,8 @@ logged (`kubuno_desktop_account::paths::system_integration_allowed`).
 ## Using it in an app
 
 ```toml
-kubuno-desktop-shell-controls = { path = "../crates/kubuno-desktop-shell-controls" }   # registers HeaderActions
-kubuno-desktop-header-data    = { path = "../crates/kubuno-desktop-header-data" }
+kubuno-desktop-shell-controls = { path = "../kubuno-desktop-shell-controls" }   # registers HeaderActions
+kubuno-desktop-header-data    = { path = "../kubuno-desktop-header-data" }
 ```
 
 ```xml

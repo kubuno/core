@@ -194,7 +194,7 @@ records the compiler tag, the toolchain and the checksum of the committed `.wasm
 ## Tests
 
 ```bash
-npm run test:views    # from core/frontend: compiler, kbview-tsc, Vite plugin, HMR in Chrome, runtime conformance
+npm run test:views    # from core/web: compiler, kbview-tsc, Vite plugin, HMR in Chrome, runtime conformance
 ```
 
 The HMR test drives a real headless Chrome (`KBVIEW_CHROME`, else the usual install path); it is skipped

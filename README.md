@@ -70,11 +70,19 @@ This repository contains:
 | **[kubuno-seccomp](common/kubuno-seccomp/README.md)** | `common/kubuno-seccomp` | Execution sandbox (seccomp) - shared |
 | **[kubuno-modauth](common/kubuno-modauth/README.md)** | `common/kubuno-modauth` | Signed module ↔ core authentication - shared |
 | **[kubuno-mcp](common/kubuno-mcp/README.md)** | `common/kubuno-mcp` | MCP server building blocks - used by the core |
+| **[kubuno-paths](common/kubuno-paths)** | `common/kubuno-paths` | Platform directories (Linux / Windows / macOS) and private file permissions - shared |
+| **[kubuno-render-core](common/kubuno-render-core)** | `common/kubuno-render-core` | The CPU-raster engine shared by the desktop and mobile renderers (glyph cache, LRU, band scheduler, colour glyphs) |
+| **[kubuno-vectors](common/kubuno-vectors)** | `common/kubuno-vectors` | Conformance-vector runner for the shared cores (dev-dependency) |
+| **[Desktop framework](desktop/README.md)** | `desktop/` | Kubuno Desktop: sync engine, shell (`kubuno-desktop.exe`), the native UI framework and its portable CPU renderer used by the module desktop apps (calendar, chat, drive, maps, office) |
+| **[Mobile engine](mobile/README.md)** | `mobile/` | The shared engine of the mobile apps: Rust renderer, account, sign-in and platform services, the Android and iOS shells |
 | **Web host** | `web/` | React shell + shared libraries `@kubuno/sdk`, `@kubuno/ui`, `@kubuno/drive` |
-| **Migrations** | `server/migrations/` | Core database schema |
+| **Migrations** | `server/migrations/` | Core database schema (PostgreSQL, MySQL/MariaDB, SQLite) |
+| **Visual Studio solution** | `Kubuno.Core.slnx` | Every project of the repository (Rust `.rsproj`, web `.esproj`) for Visual Studio Community |
 | **Themes** | `web/themes/` | Skin themes shipped with the platform (see [`THEMES.md`](THEMES.md)) |
 
-Shared crates are consumed by the **module repositories** via tagged git dependencies; the shared frontend libraries are published to npm under the **`@kubuno/*`** scope.
+Shared crates are consumed by the **module repositories** via tagged git dependencies (`db-v*`, `storage-v*`, `seccomp-v*`, `modauth-v*`, and `desktop-v*` / `mobile-v*` for the desktop and mobile frameworks); the shared frontend libraries are published to npm under the **`@kubuno/*`** scope.
+
+Every Kubuno repository follows the same layout - `common/` (shared engines), `server/`, `web/`, `desktop/{common,windows,linux,macos}` and `mobile/{common,android,ios}` - and ships its own `Kubuno.<Name>.slnx` solution.
 
 ## Modules
 
@@ -292,12 +300,12 @@ full reference (`users:*`, `groups:*`, `org-units:*`, `db:*`, `auth:recover`…)
 
 ```bash
 # Backend (core)
-cargo build --release --bin kubuno-core
+cd server && cargo build --release --bin kubuno-core   # and the `kubuno` CLI
 
 # Frontend host
 cd web && npm ci && npm run build
 
-# Dev (backend + frontend together)
+# Dev (backend + frontend together; `make setup` first copies server/config.toml.example to config.toml)
 make dev
 
 # Native packages (see PACKAGING.md)
@@ -307,9 +315,17 @@ bash build_windows.sh    # → dist/kubuno-core-setup-*.exe   (cross-build, NSIS
 bash build_macos.sh      # → dist/kubuno-core-*.pkg         (on a Mac)
 ```
 
+### Visual Studio
+
+The repository can be opened, built and debugged from **Visual Studio Community**: open `Kubuno.Core.slnx` (or the solution of any other Kubuno repository). The Rust crates are `.rsproj` projects (built through the Kubuno Rust SDK, with `cargo` underneath) and the web host and its packages are `.esproj` projects. The Kubuno Visual Studio extension (see [`kubuno/vskubuno`](https://github.com/kubuno/vskubuno)) adds the Kubuno project templates, the `.kbview` designer and the module tooling.
+
+### Desktop and mobile clients
+
+The native desktop framework and the shared mobile engine live here; the apps built on them live in the module repositories. See [`desktop/README.md`](desktop/README.md) (framework tag `desktop-v0.1.9-alpha`) and [`mobile/README.md`](mobile/README.md) (tag `mobile-v0.1.2-alpha`).
+
 ## Configuration
 
-Copy [`config.toml.example`](config.toml.example) → `config.toml` (every option is documented inline) or override any value with `KV_`-prefixed environment variables (e.g. `KV__DATABASE__SCHEMA_PREFIX`). The database engine follows the connection URL: `postgres://…`, `mysql://…` or `sqlite://…`.
+Copy [`server/config.toml.example`](server/config.toml.example) → `config.toml` (every option is documented inline) or override any value with `KV_`-prefixed environment variables (e.g. `KV__DATABASE__SCHEMA_PREFIX`). The database engine follows the connection URL: `postgres://…`, `mysql://…` or `sqlite://…`.
 
 ## Tech stack
 

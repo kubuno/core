@@ -23,7 +23,7 @@ find its controls like any control library's: only the framework's own crates (a
 
 ## Using it in an app
 
-1. Add the dependency: `kubuno-desktop-shell-controls = { path = "../crates/kubuno-desktop-shell-controls" }` (or `workspace = true`).
+1. Add the dependency: `kubuno-desktop-shell-controls = { path = "../kubuno-desktop-shell-controls" }` (or `workspace = true`).
    The controls then appear in the Visual Studio Toolbox (« <project> Composants ») after a build, and render in the
    designer with their sample data (`controls/design/apps.json`: twelve apps; `controls/design/accounts.json`: three
    accounts).

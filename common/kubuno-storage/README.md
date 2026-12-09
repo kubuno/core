@@ -5,7 +5,7 @@ for reading and writing blobs, a local filesystem backend, and the path and nami
 conventions that keep users' files laid out the same way everywhere.
 
 ```toml
-kubuno-storage = { git = "https://github.com/kubuno/core", tag = "storage-v0.1.1", package = "kubuno-storage" }
+kubuno-storage = { git = "https://github.com/kubuno/core", tag = "storage-v0.1.2", package = "kubuno-storage" }
 ```
 
 ---

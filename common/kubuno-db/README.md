@@ -7,7 +7,7 @@ time or later, and the same binary connects to whichever is named. A dialect lay
 covers everything the three engines spell differently.
 
 ```toml
-kubuno-db = { git = "https://github.com/kubuno/core", tag = "db-v0.9.0", package = "kubuno-db" }
+kubuno-db = { git = "https://github.com/kubuno/core", tag = "db-v0.10.0", package = "kubuno-db" }
 ```
 
 ---
@@ -67,7 +67,7 @@ sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio", "tls-rustls", "uuid", "chrono", "json", "migrate",
     "bigdecimal", "derive", "macros", "postgres", "mysql", "sqlite",
 ] }
-kubuno-db = { git = "https://github.com/kubuno/core", tag = "db-v0.9.0", package = "kubuno-db" }
+kubuno-db = { git = "https://github.com/kubuno/core", tag = "db-v0.10.0", package = "kubuno-db" }
 ```
 
 `derive` and `macros` are in sqlx's *default* features, which

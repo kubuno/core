@@ -27,7 +27,7 @@ translations (the designer offers French, English and Arabic) and the light and 
 
 ## Using it in a module project
 
-In the module's `frontend/`:
+In the module's `web/`:
 
 ```bash
 npm install --save-dev @kubuno/host-runtime @kubuno/views-compiler@^0.1.2
@@ -118,11 +118,11 @@ Every URL in the bundled build is relative: serve `dist/` from any origin or fol
 
 ## Build
 
-From the core's frontend (the published package is built by `packages/build.sh`, which `_tools/publish_all.sh`
+From the core's web host (the published package is built by `packages/build.sh`, which `_tools/publish_all.sh`
 runs):
 
 ```bash
-cd core/frontend
+cd core/web
 npm run build:design-host     # → packages/host-runtime/dist (not committed): bundled page, then --mode project
 ```
 

@@ -1,7 +1,7 @@
 # Kubuno Desktop - Windows
 
 The Windows version of Kubuno Desktop: native Win32 applications written in Rust,
-drawn with Direct2D, DirectWrite and DirectComposition - no web view, no UI
+painted by the portable CPU renderer (Direct2D is still available with `KUBUNO_RENDERER=d2d`) - no web view, no UI
 framework, no runtime to install.
 
 This folder only holds what Windows does differently: the complete, portable app is in
@@ -16,16 +16,14 @@ whole picture and [`BUILD.md`](../BUILD.md) for build notes common to every plat
 
 ```
 windows/
-├── kubuno-desktop/                     the framework's facade (Application, views, resources, splash screen…)
-├── kubuno-desktop-ui/                  the design system built on the controls
-├── kubuno-desktop-controls/            the control library, drawn natively on Direct2D
-├── kubuno-desktop-views, -views-ls, -data, -data-tool, -print, -resources, -app-storage-components/
-├── kubuno-drive-desktop-app-controls/  the painting surface (ported from Files, MIT)
-├── kubuno-desktop-shell-controls/, kubuno-desktop-header-data/   the header menus and their data, for every app
 ├── kubuno-desktop-shell/               kubuno-desktop.exe - the Windows face of the shell's app
 ├── packaging/                          Microsoft Store (MSIX): manifest, Store logos, packaging script
 └── tools/                              UI reference and parity tooling (PowerShell)
 ```
+
+The UI framework itself (`kubuno-desktop`, `-ui`, `-controls`, `-views`, `-views-ls`, `-data`, `-print`, `-resources`,
+the header menus and their data, the portable renderer and the control gallery) is portable and lives in
+[`../common`](../common).
 
 ### The shell - `kubuno-desktop.exe`
 
@@ -54,17 +52,19 @@ A native file manager for Kubuno Drive. It now lives in the drive module's repos
 in `kubuno-drive-desktop`, custom Direct2D controls, the shell/storage layer, localisation for
 49 cultures. Those crates are MIT-licensed.
 
-### Chat and Documents
+### Chat, Documents and the other apps
 
 - **`kubuno-chat`** - two-pane messaging for the Chat module, now in the chat module's repository
   ([`kubuno/chat`](https://github.com/kubuno/chat), `desktop/windows/`).
 - **`kubuno-documents`** - a native word processor for the Office module's documents, now in the office module's
-  repository ([`kubuno/office`](https://github.com/kubuno/office), `desktop/`; its engine in `common/core`).
+  repository ([`kubuno/office`](https://github.com/kubuno/office), `desktop/`; its engine in `common/core`), next to the other Office apps
+  (Spreadsheets, Presentations, Diagrams, Whiteboard, Projects, Maths). Calendar and Maps have theirs in
+  [`kubuno/calendar`](https://github.com/kubuno/calendar) and [`kubuno/maps`](https://github.com/kubuno/maps).
 
 ## Requirements
 
 - Windows 10 or 11, x86-64
-- Rust stable with the MSVC toolchain (`x86_64-pc-windows-msvc`)
+- Rust stable with the MSVC toolchain (`x86_64-pc-windows-msvc`), or Visual Studio Community with the Kubuno extension (open `Kubuno.Core.slnx` from the repository root)
 - For MSIX packaging: the Windows 10/11 SDK (`makeappx.exe`, `signtool.exe`)
 
 ## Build

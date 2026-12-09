@@ -33,26 +33,35 @@ does differently.
 
 ```
 desktop/
-├── common/     complete and portable (Windows, Linux, macOS)
+├── common/     complete and portable: the framework, the renderer and the shell's app (builds on Windows, Linux, macOS)
 │   ├── kubuno-desktop-shell-common/   the shell's app: start-up (app::run(platform, ui)), accounts and token
 │   │                                  broker, the sync engine's door and its offline sample, the activity log,
 │   │                                  the platform extension points (platform) with portable defaults
 │   ├── kubuno-desktop-sync/           file synchronisation engine and the kubuno-sync daemon
 │   ├── kubuno-desktop-account, -secrets, -api-client, -sync-engine, -app-storage/  accounts, tokens, local data
+│   ├── kubuno-desktop, -ui, -controls, -views, -views-ls, -data, -data-tool, -print, -resources,
+│   │   -app-storage-components, -shell-controls, -header-data   the UI framework: facade, design system, control
+│   │                                  library, views, data and resources, header menus and their data
+│   ├── kubuno-desktop-gfx, -raster, -fonts, -platform   the portable graphics vocabulary, the CPU renderer
+│   │                                  (tiny-skia / skrifa), the bundled fonts and the platform layer
+│   ├── kubuno-desktop-gallery/        the control gallery, the sample app of the design system (UI reference)
 │   ├── kubuno-desktop-views-syntax, -views-model, -views-meta, -views-macros, -data-model, -data-macros,
 │   │   -resources-model, -resources-macros, -resources-tool, kubuno-web-views-compiler-core,
-│   │   kubuno-drive-desktop-shared   the portable layers of the framework
+│   │   kubuno-drive-desktop-app-controls, kubuno-drive-desktop-shared   the portable layers of the framework
 │   └── assets/                        Kubuno and application logos
 ├── windows/    what Windows does differently
-│   ├── kubuno-desktop, -ui, -controls, -views, -views-ls, -data, -data-tool, -print, -resources,
-│   │   -app-storage-components, kubuno-drive-desktop-app-controls   the Win32 / Direct2D framework
-│   ├── kubuno-desktop-shell-controls, -header-data   the header menus and their data, for every app
 │   ├── kubuno-desktop-shell/      kubuno-desktop.exe: the Windows interface of the shell's app (views, tray,
 │   │                              Explorer integration) and the Windows implementations of its extension points
-│   └── packaging/                 Microsoft Store (MSIX)
+│   ├── packaging/                 Microsoft Store (MSIX)
+│   └── tools/                     UI reference and parity tooling (PowerShell)
 ├── linux/      kubuno-desktop-shell-linux: the entry point (portable platform, text interface)
-└── macos/      kubuno-desktop-shell-macos: the entry point (portable platform, text interface)
+├── macos/      kubuno-desktop-shell-macos: the entry point (portable platform, text interface)
+└── docs/       design studies (PORTABLE-DESKTOP.md)
 ```
+
+Every project has its Visual Studio `.rsproj` (built through the Kubuno Rust SDK) and the workspace is listed in
+the core's `Kubuno.Core.slnx`, so the whole desktop can be opened, built and debugged from Visual Studio Community
+with the Kubuno extension (see [`vskubuno`](https://github.com/kubuno/vskubuno)).
 
 ### Platform extension points
 
@@ -66,29 +75,33 @@ have portable defaults, so the app runs anywhere with nothing registered:
 | `SystemIntegration` | nothing registered with the system | the `Run` key of a start at logon |
 | `UiHost` | a text summary of the sync folders (`TextUi`) | the Win32 window, splash screen and tray |
 
-The Win32 framework only builds on Windows (it is the Windows implementation of the desktop UI); a Linux or macOS
-window will join as another `UiHost`.
+The UI framework is drawn by one **portable CPU renderer** (tiny-skia, skrifa, bundled fonts; colour emoji included)
+on every system, Windows included: the same code and the same fonts give the same pixels. On Windows the host window
+is still Win32, and `KUBUNO_RENDERER=d2d` in the environment paints with Direct2D instead (kept for one release).
+A native Linux or macOS window will join as another `UiHost`; today their entry points show the text interface.
 
-The module apps live in their module's repository, next to the server and the web frontend (per-module
-reorganisation, 2026-10): **Kubuno Chat** (`kubuno-chat.exe`) in
-[`kubuno/chat`](https://github.com/kubuno/chat) under `desktop/`, **Kubuno Drive** (`drive.exe`) in
-[`kubuno/drive`](https://github.com/kubuno/drive) under `desktop/`. They link this framework
-**statically**, through a git tag of the core repository (below), and depend on Kubuno Desktop only as a service
-(the account/token broker on the named pipe).
+The module apps live in their module's repository, next to the server and the web frontend, under `desktop/`:
+**Kubuno Calendar** in [`kubuno/calendar`](https://github.com/kubuno/calendar), **Kubuno Chat** in
+[`kubuno/chat`](https://github.com/kubuno/chat), **Kubuno Drive** (`drive.exe`) in
+[`kubuno/drive`](https://github.com/kubuno/drive), **Kubuno Maps** in [`kubuno/maps`](https://github.com/kubuno/maps)
+and the **Kubuno Office** apps (Documents, Spreadsheets, Presentations, Diagrams, Whiteboard, Projects, Maths) in
+[`kubuno/office`](https://github.com/kubuno/office). They link this framework **statically**, through a git tag of
+the core repository (below), and depend on Kubuno Desktop only as a service (the account/token broker on the named
+pipe).
 
 ### Versions and tags
 
-Every crate of the workspace shares the version `0.1.6-alpha` (`[workspace.package]` of `desktop/Cargo.toml`),
+Every crate of the workspace shares the version `0.1.9-alpha` (`[workspace.package]` of `desktop/Cargo.toml`),
 except the two crates ported from Files (`kubuno-drive-desktop-app-controls`, `kubuno-drive-desktop-shared`, MIT,
 `0.1.0`) and the separately released `kubuno-web-views-compiler-core`. **One annotated tag of the core repository
-pins them all: `desktop-v<version>`** (`desktop-v0.1.6-alpha`; `desktop-v0.1.1-alpha` was the first one cut in the core repository), following
+pins them all: `desktop-v<version>`** (currently `desktop-v0.1.9-alpha`), following
 the shared-crate convention `<crate>-v<version>` with the facade crate `kubuno-desktop`. An app takes every crate it
 needs from the same tag; Cargo finds each crate by its name anywhere in the repository:
 
 ```toml
 [workspace.dependencies]
-kubuno-desktop         = { git = "https://github.com/kubuno/core", tag = "desktop-v0.1.6-alpha" }
-kubuno-desktop-account = { git = "https://github.com/kubuno/core", tag = "desktop-v0.1.6-alpha" }
+kubuno-desktop         = { git = "https://github.com/kubuno/core", tag = "desktop-v0.1.9-alpha" }
+kubuno-desktop-account = { git = "https://github.com/kubuno/core", tag = "desktop-v0.1.9-alpha" }
 ```
 
 The web views compiler has its own tags, `web-views-compiler-core-v<its version>` (`web-views-compiler-core-v0.2.1`),
@@ -136,7 +149,8 @@ kubuno-sync
 
 ### Windows desktop - `windows/`
 
-Native **Win32 + Direct2D / DirectWrite / DirectComposition** applications sharing one
+Native **Win32** applications, painted by the portable renderer (Direct2D / DirectWrite remain an opt-in
+backend) and sharing one
 design system (`kubuno-desktop-ui`), so they share one palette, one set of shape tokens, one
 icon set and one set of controls:
 
@@ -154,9 +168,11 @@ icon set and one set of controls:
   settings, sharing the Kubuno component library with the other apps. It is a Rust port of the MIT-licensed
   *Files* project; credits and architecture notes are in
   the drive repository's `desktop/windows/README.md`.
-- **Kubuno Chat** (now in [`kubuno/chat`](https://github.com/kubuno/chat), `desktop/windows/`) and **Kubuno Documents** (now in
-  [`kubuno/office`](https://github.com/kubuno/office), `desktop/`, with its engine in `common/core`) - native two-pane
-  messaging, and a native word processor for the Office module.
+- **Kubuno Chat** (now in [`kubuno/chat`](https://github.com/kubuno/chat), `desktop/windows/`) - native two-pane
+  messaging; **Kubuno Calendar** ([`kubuno/calendar`](https://github.com/kubuno/calendar)) and **Kubuno Maps**
+  ([`kubuno/maps`](https://github.com/kubuno/maps)); and the **Kubuno Office** apps (now in
+  [`kubuno/office`](https://github.com/kubuno/office), `desktop/`, with their engine in `common/core`): Documents,
+  Spreadsheets, Presentations, Diagrams, Whiteboard, Projects and Maths.
 
 ### Single instance
 

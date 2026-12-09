@@ -17,7 +17,7 @@ For installation, packages and configuration, see the [core README](../README.md
 | `[lib] kubuno_core` | `src/lib.rs` | the server's modules, shared by both binaries and the integration tests |
 
 ```bash
-cargo build --release -p kubuno-core     # → target/release/kubuno-core and target/release/kubuno
+cd server && cargo build --release      # → target/release/kubuno-core and target/release/kubuno
 ```
 
 ## How the crate is organised
@@ -113,7 +113,7 @@ notification channel.
 ## Tests
 
 ```bash
-cargo test -p kubuno-core
+cd server && cargo test
 ```
 
 Unit tests sit next to the code; the integration tests in `tests/` cover the database

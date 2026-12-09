@@ -192,6 +192,7 @@ number at release time, and CI publishes that section as the GitHub Release note
 - **The desktop framework README names the current release.** `desktop/README.md` now cites version `0.1.6-alpha` and the `desktop-v0.1.6-alpha` tag in its version and dependency examples instead of `0.1.2-alpha`.
 
 ### Changed
+- **READMEs brought up to date.** The core README lists every shared crate, the desktop and mobile frameworks and the Visual Studio solution, and fixes the build paths (`server/`, `web/`, `server/config.toml.example`); the desktop READMEs describe the current layout (framework in `desktop/common`, portable renderer, framework tag `desktop-v0.1.9-alpha`, apps for calendar, chat, drive, maps and office); the mobile `common` and `iOS` READMEs describe the Rust engine; stale crate tags and `frontend/` paths are corrected.
 - **The binding primitives and gesture scrolling run on the shared CPU raster.** The mobile renderer's per-row server
   images (`Image="{Bind key}"`, with the byte-capped dynamic image registry), bound `BackColor` / `ForeColor`,
   `Visible` conditionals, `ScrollArea` drag scrolling with `Anchor="End"`, the repeater item index on a tap and the
