@@ -42,6 +42,7 @@ use tiny_skia::{LineCap, LineJoin, PathBuilder, Pixmap, Stroke};
 use crate::blend::premul8;
 use crate::display::{ClipNode, ClipShape, DisplayList, Op, OpKind, Paint, PlacedGlyph};
 use crate::geom::{self, Fx, Geometry, Linear, ONE};
+use crate::color_glyphs::ColorGlyphCache;
 use crate::glyphs::{GlyphCache, SUBPIXEL_STEPS};
 use crate::lru::Lru;
 use crate::sample::{ImagePaint, Quality};
@@ -68,6 +69,8 @@ type SavedOrigin = ((f32, f32), (i32, i32));
 pub struct RasterContext {
     text: RefCell<TextEngine>,
     glyphs: RefCell<GlyphCache>,
+    /// Colour glyphs (emoji), rendered with their own colours.
+    color_glyphs: RefCell<ColorGlyphCache>,
     icons: RefCell<VectorIcons>,
     icon_paths: RefCell<HashMap<(&'static str, usize), Option<tiny_skia::Path>>>,
     shadows: RefCell<Lru<crate::shadow::Key, Arc<ShadowMap>>>,
@@ -147,6 +150,7 @@ impl RasterContext {
         Self {
             text: RefCell::new(TextEngine::new()),
             glyphs: RefCell::new(GlyphCache::default()),
+            color_glyphs: RefCell::new(ColorGlyphCache::default()),
             icons: RefCell::new(VectorIcons::default()),
             icon_paths: RefCell::new(HashMap::new()),
             shadows: RefCell::new(Lru::new(SHADOW_CACHE_BYTES)),
@@ -188,6 +192,7 @@ impl RasterContext {
     /// Memory held by the caches, in bytes (glyphs, shaped text, shapes, shadows, image icons).
     pub fn cache_bytes(&self) -> usize {
         self.glyphs.borrow().bytes()
+            + self.color_glyphs.borrow().bytes()
             + self.shaped.borrow().bytes()
             + self.rich.borrow().bytes()
             + self.geoms.borrow().bytes()
@@ -199,6 +204,7 @@ impl RasterContext {
     pub fn cache_report(&self) -> Vec<(&'static str, usize, usize)> {
         vec![
             ("glyphs", self.glyphs.borrow().bytes(), 0),
+            ("colour glyphs", self.color_glyphs.borrow().bytes(), 0),
             ("shaped text", self.shaped.borrow().bytes(), self.shaped.borrow().len()),
             ("rich text", self.rich.borrow().bytes(), self.rich.borrow().len()),
             ("shapes", self.geoms.borrow().bytes(), self.geoms.borrow().len()),
@@ -211,6 +217,7 @@ impl RasterContext {
     /// frame rebuilds what it needs. Fonts and the text engine stay.
     pub fn trim(&self) {
         self.glyphs.borrow_mut().clear();
+        self.color_glyphs.borrow_mut().clear();
         self.shaped.borrow_mut().clear();
         self.rich.borrow_mut().clear();
         self.geoms.borrow_mut().clear();
@@ -688,6 +695,7 @@ impl<'a> RasterCanvas<'a> {
         self.ctx.last.set(stats);
         self.ctx.add_profile("raster", stats.raster_ms);
         self.ctx.glyphs.borrow_mut().evict_unused(1 << 16);
+        self.ctx.color_glyphs.borrow_mut().evict_unused(1 << 16);
         stats
     }
 
@@ -758,6 +766,7 @@ impl<'a> RasterCanvas<'a> {
         self.ctx.add_profile("raster", stats.raster_ms);
         // Recently unused cache entries go (a frame touches each of its entries once or more).
         self.ctx.glyphs.borrow_mut().evict_unused(1 << 16);
+        self.ctx.color_glyphs.borrow_mut().evict_unused(1 << 16);
         stats
     }
 
@@ -1154,6 +1163,8 @@ impl<'a> RasterCanvas<'a> {
     /// One run's glyph masks, placed on the device grid, as one op.
     fn glyph_run(&self, run: &ShapedRun, dev: &Dev, simple: bool, left: f32, top: f32, rgba: [u8; 4]) {
         let mut glyphs = Vec::with_capacity(run.glyphs.len());
+        // Colour glyphs (emoji) are placed as images of their own: the text colour must not tint them.
+        let mut colour_glyphs: Vec<(Image, i32, i32)> = Vec::new();
         let mut ink = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
         let mut h = Fx::default();
         {
@@ -1169,6 +1180,10 @@ impl<'a> RasterCanvas<'a> {
                     let xq = libm::roundf(x * SUBPIXEL_STEPS) / SUBPIXEL_STEPS;
                     let xi = libm::floorf(xq);
                     let phase = ((xq - xi) * SUBPIXEL_STEPS) as u8;
+                    if let Some(cg) = self.ctx.color_glyphs.borrow_mut().get(run.font.data.id(), run.font.data.data(), run.font.index, g.id, ppem, phase, &run.coords, rgba) {
+                        colour_glyphs.push((cg.image, xi as i32 + ix + cg.left, baseline + cg.top));
+                        continue;
+                    }
                     let Some(m) = cache.get(run.font.data.id(), run.font.data.data(), run.font.index, g.id, ppem, phase, &run.coords, run.skew) else {
                         continue;
                     };
@@ -1201,6 +1216,11 @@ impl<'a> RasterCanvas<'a> {
                 h.add(((placed.x as u32 as u64) << 32) | placed.y as u32 as u64);
                 glyphs.push(placed);
             }
+        }
+        for (image, x, y) in colour_glyphs {
+            let ink = [x as f64, y as f64, (x + image.width() as i32) as f64, (y + image.height() as i32) as f64];
+            let hash = mix(&[8, image.id(), x as u32 as u64, y as u32 as u64, rgba[3] as u64]);
+            self.push_op(ink, OpKind::Image { image, x, y, opacity: rgba[3] }, hash);
         }
         if glyphs.is_empty() {
             return;
@@ -2162,5 +2182,50 @@ mod ellipsis_tests {
         let ellipsis = ctx.shape("Aujourd'hui", &format, 40.0, 20.0, true);
         assert!(glyphs(&ellipsis) > 2 && glyphs(&ellipsis) < 11, "{}", glyphs(&ellipsis));
         assert!(ellipsis.full_width <= 40.0);
+    }
+}
+
+#[cfg(test)]
+mod emoji_tests {
+    use super::*;
+
+    /// Draws `text` in `colour` on white at 32 DIP; the premultiplied RGBA pixels.
+    fn draw(text: &str, colour: Color) -> Vec<u8> {
+        let ctx = RasterContext::new();
+        let theme = Theme::light();
+        let formats = TextFormats::new(None);
+        let mut pixmap = Pixmap::new(96, 64).expect("pixmap");
+        {
+            let canvas = RasterCanvas::new(&ctx, &mut pixmap, 1.0, &theme, &formats);
+            canvas.clear(Color::WHITE);
+            let format = TextFormat::new("Segoe UI Variable Text", 32.0, 400);
+            canvas.draw_text(text, &Rect::new(8.0, 8.0, 88.0, 56.0), &format, &colour, TextAlign::Leading, false);
+        }
+        pixmap.data().to_vec()
+    }
+
+    /// The most saturated pixel's channel spread (max - min of r, g, b).
+    fn max_chroma(px: &[u8]) -> u8 {
+        px.as_chunks::<4>().0.iter().map(|p| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2])).max().unwrap_or(0)
+    }
+
+    /// The system emoji font is only on Windows (and some Linux); without it there is nothing to test.
+    fn has_emoji_font() -> bool {
+        std::path::Path::new("C:/Windows/Fonts/seguiemj.ttf").exists()
+    }
+
+    /// An emoji is drawn in its own colours, whatever the text colour, and text stays monochrome.
+    #[test]
+    fn emoji_are_drawn_in_colour_and_not_tinted() {
+        if !has_emoji_font() {
+            return;
+        }
+        let black = draw("\u{1F44B}", Color::BLACK);
+        let blue = draw("\u{1F44B}", Color { r: 0.0, g: 0.0, b: 1.0, a: 1.0 });
+        assert!(max_chroma(&black) > 40, "the emoji is coloured, chroma {}", max_chroma(&black));
+        assert_eq!(black, blue, "the text colour does not tint a colour glyph");
+        assert_eq!(draw("\u{1F44B}", Color::BLACK), black, "deterministic");
+        // Plain text in black stays grey.
+        assert_eq!(max_chroma(&draw("Ag", Color::BLACK)), 0);
     }
 }

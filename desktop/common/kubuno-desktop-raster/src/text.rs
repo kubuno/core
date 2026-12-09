@@ -57,7 +57,7 @@ pub struct TextEngine {
 /// (PORTABLE-DESKTOP.md 4.6, decision D7), such characters are the one place the interface can
 /// differ between operating systems; `KUBUNO_FONT_FALLBACK=none` turns the system fallback off.
 #[cfg(windows)]
-const SYSTEM_FALLBACK: &[&str] = &["Segoe UI Symbol", "Segoe UI Emoji", "Segoe UI Historic"];
+const SYSTEM_FALLBACK: &[&str] = &["Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI Historic"];
 #[cfg(target_os = "macos")]
 const SYSTEM_FALLBACK: &[&str] = &["Apple Symbols", "Arial Unicode MS", "Apple Color Emoji"];
 #[cfg(all(unix, not(target_os = "macos")))]

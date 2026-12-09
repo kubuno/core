@@ -730,7 +730,7 @@ mod tests {
         let macos = ChromeStyle { leading_inset: NATIVE_CAPTION_LEADING, ..web() };
         let with = layout(&macos, W, false, SystemButtons::NONE, SlotWidths::default());
         assert_eq!(with.title.left, NATIVE_CAPTION_LEADING, "the title clears the traffic lights");
-        assert!(NATIVE_CAPTION_LEADING > 69.0, "the reserve clears the zoom button (ends about x69)");
+        const { assert!(NATIVE_CAPTION_LEADING > 69.0, "the reserve clears the zoom button (ends about x69)") };
 
         // The leading region (TitleBar.Region Left) also starts after the reserve.
         let region_style = ChromeStyle { leading_inset: NATIVE_CAPTION_LEADING, ..web() };

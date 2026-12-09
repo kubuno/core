@@ -14,6 +14,7 @@
 
 mod blend;
 mod canvas;
+mod color_glyphs;
 pub mod compare;
 mod display;
 mod geom;

@@ -18,6 +18,14 @@ number at release time, and CI publishes that section as the GitHub Release note
   duplicated between the two renderers.
 
 ### Fixed
+- **Emoji are drawn in colour (portable renderer).** Under the raster canvas an emoji (the 👋 of a chat message) showed
+  as a small monochrome glyph, as the Windows fallback list reached "Segoe UI Symbol" - which carries outline-only
+  emoji - before "Segoe UI Emoji". The emoji family now comes first, and colour glyphs (COLR v0 and v1: solid fills,
+  linear / radial / sweep gradients, clip glyphs, transforms and composite modes) are painted with their own colours
+  into a premultiplied image, cached by font, glyph, size, subpixel phase and text colour, and drawn as an image: the
+  text brush no longer tints them. Output stays deterministic (same pure-Rust skrifa / tiny-skia code on every OS);
+  bitmap-only emoji fonts (CBDT, sbix) still draw monochrome.
+
 - **A one-glyph button no longer shows "…" instead of its glyph (portable renderer).** When a label did not fit its box
   and not even the ellipsis fitted (a toolbar's "‹" / "›" button whose padding leaves no room), the raster canvas
   reduced the text to a lone "…". Like DirectWrite's character trimming, it now keeps the first character, so the
