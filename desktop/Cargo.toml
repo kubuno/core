@@ -68,7 +68,7 @@ members  = [
 ]
 
 [workspace.package]
-version    = "0.1.7-alpha"
+version    = "0.1.8-alpha"
 edition    = "2021"
 license    = "AGPL-3.0-or-later"
 repository = "https://github.com/kubuno/core"

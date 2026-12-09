@@ -9,6 +9,8 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+## [0.1.8-alpha] - 2026-12-09
+
 ### Changed
 - **The raster canvas shares its engine with the mobile renderer.** The parts of `kubuno-desktop-raster` that carry
   no desktop types - the byte-capped LRU, the deterministic `Fx` hash, the glyph coverage cache and the band-parallel
