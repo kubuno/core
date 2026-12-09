@@ -11,6 +11,8 @@ workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repositor
 
 ### Fixed
 - The `Navigation` and `Inbox` icons are drawn again: their outlines were malformed and rendered nothing. A test now checks that every icon of the table parses.
+- A docked child (`Dock="Top"`, `Bottom`, `Left`, `Right`) whose `Visible` is false no longer makes the whole page fail to render: it is skipped and the remaining children dock as if it were absent.
+- Layout tests now pin that hidden children of a `Stack` take no size and no `Gap` slot, and are neither hit-testable nor painted.
 
 ## [0.1.4-alpha] - 2026-12-09
 

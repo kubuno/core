@@ -1121,7 +1121,8 @@ impl Builder<'_> {
             return self.tree.new_with_children(grow(FlexDirection::Column), &kids).ok();
         };
         let rest_node = self.build_dock(rest, fills)?;
-        let me = self.build_el(first, Slot::DockEdge)?;
+        // A hidden (`Visible` falsy) dock child is simply skipped: what remains docks as if it were absent.
+        let Some(me) = self.build_el(first, Slot::DockEdge) else { return Some(rest_node) };
         let (dir, kids) = match dock_edge(first) {
             Some("Top") => (FlexDirection::Column, [me, rest_node]),
             Some("Bottom") => (FlexDirection::Column, [rest_node, me]),
@@ -1837,6 +1838,71 @@ mod tests {
         let hits = view_hits(lit, 390, 400, None, Some((0.0, 0.0)));
         assert!(hits.iter().all(|h| h.name.as_deref() != Some("a")), "Visible=false is absent");
         assert!(hits.iter().any(|h| h.name.as_deref() == Some("b")), "Visible=true is present");
+    }
+
+    /// Test helper: the hit rectangle of the element named `name`.
+    fn rect_of(hits: &[Hit], name: &str) -> HostRect {
+        hits.iter().find(|h| h.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no hit named {name}")).rect
+    }
+
+    #[test]
+    fn hidden_stack_children_take_no_size_and_no_gap() {
+        use crate::{set_data, Scope};
+        set_data(Scope::new().set("off", "false").set("on", "true"));
+        // Row: hidden, hidden, visible icon, hidden, then a box; Gap 16, so only one gap separates icon and box.
+        let src = r#"<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x">
+            <Stack Direction="LeftToRight" Gap="16" Padding="0">
+              <Icon x:Name="h1" Size="40" OnClick="x" Visible="{Bind off}"/>
+              <Icon x:Name="h2" Size="40" OnClick="x" Visible="false"/>
+              <Icon x:Name="shown" Size="40" OnClick="a" Visible="{Bind on}"/>
+              <Icon x:Name="h3" Size="40" OnClick="x" Visible="{Bind missing}"/>
+              <Stack x:Name="text" Width="100" Height="20" OnClick="b"/>
+            </Stack>
+          </Panel>"#;
+        let hits = view_hits(src, 390, 800, None, Some((0.0, 0.0)));
+        let icon = rect_of(&hits, "shown");
+        let text = rect_of(&hits, "text");
+        assert!(icon.x.abs() < 0.5, "hidden leading children leave no offset, got x={}", icon.x);
+        assert!((text.x - (icon.x + icon.w) - 16.0).abs() < 0.5, "exactly one gap: {}", text.x - (icon.x + icon.w));
+        for n in ["h1", "h2", "h3"] {
+            assert!(hits.iter().all(|h| h.name.as_deref() != Some(n)), "{n} is not hit-testable");
+        }
+        // Same for a column with a hidden sibling in the middle.
+        let col = r#"<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x">
+            <Stack Gap="10">
+              <Stack x:Name="a" Height="20" OnClick="a"/>
+              <Stack x:Name="gone" Height="50" Visible="false" OnClick="g"/>
+              <Stack x:Name="b" Height="20" OnClick="b"/>
+            </Stack>
+          </Panel>"#;
+        let hits = view_hits(col, 390, 800, None, Some((0.0, 0.0)));
+        let (a, b) = (rect_of(&hits, "a"), rect_of(&hits, "b"));
+        assert!((b.y - (a.y + a.h) - 10.0).abs() < 0.5, "one gap between a and b");
+    }
+
+    #[test]
+    fn hidden_dock_children_are_skipped_instead_of_failing_the_layout() {
+        use crate::{set_data, Scope};
+        set_data(Scope::new().set("off", "false"));
+        let src = r#"<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x">
+            <Stack x:Name="top" Dock="Top" Visible="{Bind off}" Height="50" OnClick="t"/>
+            <Stack x:Name="bottom" Dock="Bottom" Height="60" OnClick="b"/>
+            <Stack x:Name="left" Dock="Left" Visible="false" Width="30" OnClick="l"/>
+            <Stack x:Name="body" OnClick="c"/>
+          </Panel>"#;
+        let hits = view_hits(src, 390, 800, None, Some((0.0, 0.0)));
+        assert!(hits.iter().all(|h| !matches!(h.name.as_deref(), Some("top" | "left"))), "hidden dock children absent");
+        let (bottom, body) = (rect_of(&hits, "bottom"), rect_of(&hits, "body"));
+        assert!((bottom.h - 60.0).abs() < 0.5 && (bottom.y - 740.0).abs() < 0.5, "bottom bar docks: {bottom:?}");
+        assert!(body.y.abs() < 0.5 && (body.h - 740.0).abs() < 0.5, "body fills the rest: {body:?}");
+        assert!(render_view(src, 390, 800, None, Some((0.0, 0.0))).is_some());
+        // Every dock child hidden: the fill content is still there.
+        let all = r#"<Panel xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x">
+            <Stack Dock="Top" Visible="false" Height="50"/>
+            <Stack x:Name="body" OnClick="c"/>
+          </Panel>"#;
+        let hits = view_hits(all, 390, 800, None, Some((0.0, 0.0)));
+        assert!((rect_of(&hits, "body").h - 800.0).abs() < 0.5);
     }
 
     #[test]
