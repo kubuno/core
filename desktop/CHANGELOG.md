@@ -11,7 +11,14 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ### Added
 
+- **macOS: the traffic lights are vertically centred in the app's title band** (new `Platform::set_native_caption_band`, called by the portable host every frame), like Finder or Safari in a tall title bar, instead of staying at the top of a taller band. They keep their native x positions and size.
+- **macOS: the application menu carries the app's display name** (new `Platform::set_app_name`, set from the first window's display name or title) instead of the executable's name.
+
 - **AppKit: `KUBUNO_CAPTURE_NATIVE_CHROME=<dir>`** writes, once, the native window chrome that `KUBUNO_CAPTURE_FRAME` cannot see (the title-bar and frame views through an in-process readback, plus the frames of the three traffic-light buttons and the menu bar titles). It proves the real traffic lights and menu bar of any app window without the Screen Recording permission.
+
+### Fixed
+
+- Building `kubuno-desktop` off Windows no longer warns about an unused `Path` import.
 
 ### Changed
 

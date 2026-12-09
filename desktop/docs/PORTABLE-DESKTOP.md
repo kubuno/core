@@ -1404,3 +1404,9 @@ live with `KUBUNO_CAPTURE_FRAME`: Linux under Xvfb (X11 backend, Ubuntu) and mac
 carries the native traffic lights (close x=9, minimise x=32, zoom x=55 pt, 14x14, no Kubuno caption buttons) and the
 native menu bar, shown by the new in-process readback `KUBUNO_CAPTURE_NATIVE_CHROME=<dir>` (appkit backend). Not
 available there yet: reminder notifications and the iCalendar file dialogs (M5 services).
+
+*M7 calendar follow-up (2026-12-10).* On macOS the title band of an app taller than the native 28 pt bar (Calendar's
+`Tall` band, 64 DIP) now has the traffic lights centred on its centre line (`Platform::set_native_caption_band`: the
+title-bar container is resized to the band and the buttons keep their native x and size; re-applied every frame because
+AppKit resets it on resize), and the application menu is named after the app (`Platform::set_app_name`). Measured
+with `KUBUNO_CAPTURE_NATIVE_CHROME`: buttons at y = 25 pt in a 64 pt band.

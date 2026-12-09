@@ -391,6 +391,13 @@ pub trait Backend {
         tracing::debug!("{}: set_min_size is not supported", self.name());
     }
 
+    /// The name the application shows the user (the macOS application menu); the executable's name until set.
+    fn set_app_name(&self, _name: &str) {}
+
+    /// The height (DIP) of the title band the app draws under a window system that provides its own caption
+    /// buttons (`Capabilities::native_caption_buttons`): the backend centres those buttons vertically in it.
+    fn set_native_caption_band(&self, _id: WindowId, _height: f32) {}
+
     /// Full screen on (`true`) or off.
     fn set_fullscreen(&self, _id: WindowId, _on: bool) {
         tracing::debug!("{}: set_fullscreen is not supported", self.name());
@@ -807,6 +814,14 @@ impl Platform {
 
     pub fn set_min_size(&self, id: WindowId, width: f32, height: f32) {
         self.0.backend.set_min_size(id, width, height);
+    }
+
+    pub fn set_app_name(&self, name: &str) {
+        self.0.backend.set_app_name(name);
+    }
+
+    pub fn set_native_caption_band(&self, id: WindowId, height: f32) {
+        self.0.backend.set_native_caption_band(id, height);
     }
 
     pub fn set_fullscreen(&self, id: WindowId, on: bool) {

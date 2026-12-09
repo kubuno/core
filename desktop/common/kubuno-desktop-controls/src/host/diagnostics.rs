@@ -110,6 +110,11 @@ pub fn set_display_name(name: &str) {
     }
 }
 
+/// The application's display name when one was set ([`set_display_name`]).
+pub fn display_name() -> Option<String> {
+    SINK.get().and_then(|sink| sink.display.lock().ok().and_then(|d| d.clone()))
+}
+
 /// The name of the running executable without its extension (`dsurfapp`), what the host
 /// passes to [`install`].
 pub fn exe_name() -> String {

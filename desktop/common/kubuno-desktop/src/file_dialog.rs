@@ -15,7 +15,9 @@
 //! if dialog.show_dialog_owned(&self.form) == DialogResult::Ok { export(dialog.file_name.unwrap()) }
 //! ```
 
-use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::path::Path;
+use std::path::PathBuf;
 
 #[cfg(windows)]
 use kubuno_desktop_controls::host;

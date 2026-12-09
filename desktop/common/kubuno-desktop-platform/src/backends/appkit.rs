@@ -623,6 +623,8 @@ struct Win {
     attached: Cell<bool>,
     /// The frame to go back to when leaving the maximised state.
     restore: Cell<Option<NSRect>>,
+    /// The app's title band height (DIP) the traffic lights are centred in; `0`: leave them where AppKit puts them.
+    caption_band: Cell<f32>,
 }
 
 
@@ -702,6 +704,39 @@ fn capture_native_chrome(win: &Win) {
     let _ = std::fs::write(dir.join("native-chrome.txt"), report);
 }
 
+
+/// Centres the traffic lights vertically in the app's title band of `band` DIP, like Finder or Safari do in a
+/// taller (unified) title bar: the title-bar container is resized to the band (it hangs from the window's top
+/// edge) and each button keeps its native x and size, at the band's centre line. AppKit puts the container back to
+/// its own height on a resize or a full-screen change, so this is applied again with every frame.
+fn layout_caption(win: &Win) {
+    let band = win.caption_band.get() as CGFloat;
+    if band <= 0.0 {
+        return;
+    }
+    let Some(close) = win.window.standardWindowButton(NSWindowButton::CloseButton) else { return };
+    // SAFETY: the standard button is installed and alive, as are its ancestors for the window's life.
+    let Some(titlebar) = (unsafe { close.superview() }) else { return };
+    let Some(container) = (unsafe { titlebar.superview() }) else { return };
+    let Some(content) = win.window.contentView() else { return };
+    let (width, height) = (content.frame().size.width, content.frame().size.height);
+    let want = NSRect::new(NSPoint::new(0.0, height - band), NSSize::new(width, band));
+    let have = container.frame();
+    if (have.origin.y - want.origin.y).abs() > 0.5 || (have.size.height - want.size.height).abs() > 0.5 || (have.size.width - want.size.width).abs() > 0.5 {
+        container.setFrame(want);
+        titlebar.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), want.size));
+    }
+    for b in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+        if let Some(button) = win.window.standardWindowButton(b) {
+            let f = button.frame();
+            let y = ((band - f.size.height) / 2.0).round();
+            if (f.origin.y - y).abs() > 0.5 {
+                button.setFrameOrigin(NSPoint::new(f.origin.x, y));
+            }
+        }
+    }
+}
+
 pub struct AppKitBackend {
     mtm: MainThreadMarker,
     app: Retained<NSApplication>,
@@ -722,7 +757,13 @@ fn top_down(r: NSRect, h0: f64) -> RectD {
 }
 
 /// The application's short name (the executable's file stem), for the menu bar titles.
+/// The name the app showed the user ([`Backend::set_app_name`]), for the application menu.
+static APP_NAME: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 fn app_name() -> String {
+    if let Some(name) = APP_NAME.lock().ok().and_then(|n| n.clone()) {
+        return name;
+    }
     std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "Kubuno".into())
 }
 
@@ -1132,6 +1173,7 @@ impl Backend for AppKitBackend {
             show_pending: Cell::new(spec.visible),
             attached: Cell::new(false),
             restore: Cell::new(None),
+            caption_band: Cell::new(0.0),
         };
         self.register(id, win);
         Ok(())
@@ -1178,6 +1220,7 @@ impl Backend for AppKitBackend {
             show_pending: Cell::new(true),
             attached: Cell::new(false),
             restore: Cell::new(None),
+            caption_band: Cell::new(0.0),
         };
         self.register(id, win);
         Ok(())
@@ -1227,6 +1270,7 @@ impl Backend for AppKitBackend {
     fn draw(&self, id: WindowId, width: u32, height: u32, paint: &mut dyn FnMut(FrameBuffer<'_>) -> Vec<PixelRect>) {
         if let Some(win) = self.win(id) {
             self.draw_into(&win, width, height, paint);
+            layout_caption(&win);
             capture_native_chrome(&win);
         }
     }
@@ -1258,6 +1302,22 @@ impl Backend for AppKitBackend {
         let top_left = NSPoint::new(f.origin.x, f.origin.y + f.size.height);
         win.window.setContentSize(NSSize::new(width as f64, height as f64));
         win.window.setFrameTopLeftPoint(top_left);
+    }
+
+    fn set_native_caption_band(&self, id: WindowId, height: f32) {
+        if let Some(win) = self.win(id) {
+            if (win.caption_band.get() - height).abs() > f32::EPSILON {
+                win.caption_band.set(height);
+                layout_caption(&win);
+            }
+        }
+    }
+
+    fn set_app_name(&self, name: &str) {
+        if let Ok(mut n) = APP_NAME.lock() {
+            *n = Some(name.trim().to_string()).filter(|s| !s.is_empty());
+        }
+        install_menu_bar(self.mtm, &self.app);
     }
 
     fn set_min_size(&self, id: WindowId, width: f32, height: f32) {

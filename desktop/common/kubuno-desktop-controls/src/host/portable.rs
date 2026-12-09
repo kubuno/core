@@ -551,6 +551,10 @@ impl PHost {
             return;
         }
         self.rendering = true;
+        if self.native_caption_buttons && self.has_band() {
+            // The window system's own caption buttons sit vertically centred in our band, whatever its height.
+            self.platform.set_native_caption_band(self.id, self.form.effective_chrome().band_height());
+        }
         self.render_frame();
         self.rendering = false;
         if input::unconsumed_close_request().is_some() {
@@ -994,6 +998,10 @@ fn create(opts: HostOptions, on_paint: PaintFn, role: Role) -> Result<(WindowId,
     }
     diagnostics::name_ui_thread();
     let platform = platform()?;
+    if first_window {
+        // The application menu of a window system that has one (macOS) carries the app's name, not the executable's.
+        platform.set_app_name(&diagnostics::display_name().unwrap_or_else(|| title.clone()));
+    }
     let buttons = super::form::caption_buttons(&form);
     let font = font_override.clone();
     window_tls::prepare_next(first_window, move |mut state| {
