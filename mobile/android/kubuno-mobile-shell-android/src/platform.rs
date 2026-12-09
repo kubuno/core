@@ -17,6 +17,7 @@ pub fn install_all(app: &AndroidApp) {
         "ACTION_IMAGE_CAPTURE returns the photo to Activity.onActivityResult, which a pure-Rust NativeActivity cannot receive (needs a small Java/Kotlin glue)",
     )));
     kubuno_mobile_platform::clipboard::install(Arc::new(crate::clipboard::AndroidClipboard));
+    kubuno_mobile_platform::notify::install(Arc::new(crate::notify::AndroidNotifier));
     kubuno_mobile_platform::export::install(Arc::new(crate::export::AndroidExport));
 }
 

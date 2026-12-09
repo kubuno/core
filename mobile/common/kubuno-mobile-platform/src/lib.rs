@@ -12,12 +12,14 @@
 //! | Clipboard (text) | [`clipboard`] |
 //! | File / photo picker | [`picker`] |
 //! | Camera capture (photo, video) | [`camera`] |
+//! | Local notifications (post, tap callback; no push) | [`notify`] |
 //! | Save to user storage, open with, share sheet, open a link | [`export`] |
 
 mod error;
 pub mod camera;
 pub mod clipboard;
 pub mod export;
+pub mod notify;
 pub mod picker;
 pub mod storage;
 

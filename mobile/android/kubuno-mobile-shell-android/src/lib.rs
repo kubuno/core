@@ -16,6 +16,7 @@
 mod clipboard;
 mod export;
 mod jni_util;
+mod notify;
 mod platform;
 mod safe_area;
 mod secret_store;
@@ -97,6 +98,8 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
     platform::install_all(&app);
     // Register the app's host controls before the first frame.
     (kubuno_app.setup)();
+    // The notification that launched the app (queued until the app registers its tap handler).
+    notify::poll_launch_notification();
     // Background work (network calls) posts its result to the UI thread; its waker nudges this loop so the result is
     // applied at once instead of waiting for the next poll.
     let waker = app.create_waker();
@@ -163,6 +166,7 @@ pub fn run(app: AndroidApp, kubuno_app: App) {
                     Some(Surface { window, stale: true })
                 });
             }
+            PollEvent::Main(MainEvent::Resume { .. }) => notify::poll_launch_notification(),
             PollEvent::Main(MainEvent::TerminateWindow { .. }) => {
                 log::info!("KUBUNO: TerminateWindow");
                 surface = None;

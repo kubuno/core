@@ -14,6 +14,11 @@ pub fn install_all(app_id: &str) {
     #[cfg(target_os = "ios")]
     kubuno_mobile_platform::camera::install(Arc::new(crate::camera::IosCamera));
     #[cfg(target_os = "ios")]
+    {
+        crate::notify::install_delegate();
+        kubuno_mobile_platform::notify::install(Arc::new(crate::notify::IosNotifier));
+    }
+    #[cfg(target_os = "ios")]
     kubuno_mobile_platform::export::install(Arc::new(crate::export::IosExport));
 }
 

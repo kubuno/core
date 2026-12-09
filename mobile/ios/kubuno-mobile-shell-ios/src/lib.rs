@@ -15,6 +15,8 @@ mod camera;
 #[cfg(target_os = "ios")]
 mod clipboard;
 #[cfg(target_os = "ios")]
+mod notify;
+#[cfg(target_os = "ios")]
 mod picker;
 #[cfg(target_os = "ios")]
 mod export;
