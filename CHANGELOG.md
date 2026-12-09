@@ -10,6 +10,7 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Added
+- **Visual Studio solution:** kubuno-render-core now has its own .rsproj and is listed in Kubuno.Core.slnx.
 - **Mobile renderer: four foundational binding primitives for every list screen.** The renderer gained the data
   bindings mobile apps kept working around with fragile tricks, so screens stay declarative:
   - **Server images bound per row.** An `Image` box can bind its source to a key (`Image="{Bind thumb}"`), resolved
