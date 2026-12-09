@@ -22,6 +22,7 @@
 //! physical surface by the device pixel ratio.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use kubuno_desktop_views_syntax::ast::{AstNode, Document, Element};
 use kubuno_desktop_views_syntax::syntax::parse;
@@ -31,8 +32,9 @@ use tiny_skia as sk;
 
 use crate::canvas::{draw_icon, Canvas};
 use crate::host::{HostCanvas, HostElement, HostRect};
-use crate::text::{draw_text, ellipsize, text_width, vmetrics, wrap_lines, LINE};
-use crate::text_input::FieldSpec;
+use crate::rich::{self, InlineStyle, Piece};
+use crate::text::{draw_text, draw_text_styled, edit_lines, ellipsize, text_width, vmetrics, wrap_lines, LINE};
+use crate::text_input::{FieldGeometry, FieldSpec};
 use crate::FontHandle;
 
 /// The logical width a Kubuno view is authored in (a phone's CSS width), scaled to the real surface.
@@ -71,6 +73,25 @@ struct TextSpec {
     px: f32,
     wrap: bool,
     bold: bool,
+    /// Inline runs of a rich text block (its plain text is then unused).
+    rich: Option<Arc<Vec<Piece>>>,
+    /// A multiline field: its height follows its text.
+    edit: Option<EditSpec>,
+}
+
+/// What measuring a multiline field needs besides its text: the insets around the lines and how many it shows.
+#[derive(Clone, Copy)]
+struct EditSpec {
+    /// Horizontal inset on each side (plus the left icon).
+    pad_x: f32,
+    /// Vertical inset above and below the lines.
+    pad_y: f32,
+    /// The label above the box.
+    label_h: f32,
+    min_lines: usize,
+    /// 0: no limit.
+    max_lines: usize,
+    wrap: bool,
 }
 
 /// How an element sits in its parent, which shapes its flex style.
@@ -125,6 +146,8 @@ pub struct Hit {
     pub field: Option<FieldSpec>,
     /// For an editable field, its static `Text` (resolved): its value until something is typed.
     pub text: Option<String>,
+    /// For a multiline field, where its text sits (see [`FieldGeometry`]): a tap puts the caret there.
+    pub geometry: Option<FieldGeometry>,
     /// The index of the `Repeater` item this element was expanded for, if any (the innermost repeater when nested):
     /// what tells an app which row of a bound list was tapped. `None` for an element outside any repeater.
     pub item: Option<usize>,
@@ -135,9 +158,10 @@ pub struct Hit {
 /// it, `ReadOnly="true"` makes it not editable. `None` for any other element.
 pub(crate) fn field_spec(el: &Element) -> Option<FieldSpec> {
     let control = el.name()?;
-    if !matches!(control.as_str(), "SearchField" | "TextField") || attr(el, "ReadOnly").as_deref() == Some("true") {
+    if !matches!(control.as_str(), "SearchField" | "TextField" | "TextArea") || attr(el, "ReadOnly").as_deref() == Some("true") {
         return None;
     }
+    let multiline = is_multiline(el);
     let password_char = attr(el, "PasswordChar").and_then(|p| p.chars().next());
     let masked = attr(el, "InputType").is_some_and(|t| t.eq_ignore_ascii_case("Password"))
         || attr(el, "UseSystemPasswordChar").as_deref() == Some("true")
@@ -148,6 +172,8 @@ pub(crate) fn field_spec(el: &Element) -> Option<FieldSpec> {
         mask: password_char.unwrap_or('•'),
         max_len: attr(el, "MaxLength").and_then(|m| m.trim().parse::<usize>().ok()).filter(|m| *m > 0),
         tab_index: attr(el, "TabIndex").and_then(|t| t.trim().parse::<i32>().ok()),
+        multiline,
+        accepts_return: multiline && attr_bool(el, "AcceptsReturn").unwrap_or(true),
     })
 }
 
@@ -356,6 +382,8 @@ enum Draw {
     Box(Option<BoxStyle>),
     /// A `Label` / `TextBlock`: its box, then its text lines.
     Label(Option<BoxStyle>, Option<TextBlock>),
+    /// A `TextBlock` / `Label` of inline runs: its box, then its runs.
+    Rich(Option<BoxStyle>, RichBlock),
     Icon { name: String, size: f32, color: Rgba },
     IconButton { bg: Option<Rgba>, icon: String, size: f32, color: Rgba },
     Avatar { bg: Rgba, text: TextBlock },
@@ -445,6 +473,8 @@ struct Field {
     text: Option<String>,
     placeholder: String,
     left_icon: Option<String>,
+    /// Where the text of a multiline field sits (None for a single-line field).
+    geo: Option<FieldGeometry>,
 }
 
 impl Field {
@@ -525,6 +555,10 @@ impl View {
                     t.draw(cv, font);
                 }
             }
+            Draw::Rich(bx, block) => {
+                paint_box(cv, bx.as_ref(), x, y, w, h, d);
+                block.draw(cv, font);
+            }
             Draw::Icon { name, size, color } => draw_icon(cv, name, x, y, w, h, *size, *color),
             Draw::IconButton { bg, icon, size, color } => {
                 if let Some(bg) = bg {
@@ -574,6 +608,14 @@ impl View {
                 cv.fill_rrect(x, top, x + w, y + h, 8.0 * d, Rgba::WHITE);
                 cv.stroke_rrect(x, top, x + w, y + h, 8.0 * d, 1.0 * d, Rgba::rgb(0xe0, 0xe0, 0xe0));
                 let mut tx = x + 12.0 * d;
+                if let Some(g) = &f.geo {
+                    if let Some(icon) = &f.left_icon {
+                        let s = 18.0 * d;
+                        draw_icon(cv, icon, tx, g.text_y, s, g.line_height(), s, grey);
+                    }
+                    paint_multiline(cv, font, f, g, d);
+                    return;
+                }
                 if let Some(icon) = &f.left_icon {
                     let s = 18.0 * d;
                     draw_icon(cv, icon, tx, top, s, fh, s, grey);
@@ -662,6 +704,144 @@ fn paint_box(cv: &mut Canvas, bx: Option<&BoxStyle>, x: f32, y: f32, w: f32, h: 
     }
 }
 
+/// The runs of a rich text block, placed in frame coordinates.
+struct RichBlock {
+    frags: Vec<rich::Placed>,
+}
+
+impl RichBlock {
+    fn draw(&self, cv: &mut Canvas, font: Option<&FontHandle>) {
+        for f in &self.frags {
+            let st = &f.style;
+            if let Some(bg) = st.background {
+                cv.fill_rrect(f.x, f.line.0, f.x + f.w, f.line.1, 0.0, bg);
+            }
+            if f.text.trim().is_empty() && st.background.is_none() && !st.underline && !st.strike {
+                continue;
+            }
+            draw_text_styled(cv, font, &f.text, f.x, f.baseline, st.px, st.color, st.bold, st.italic);
+            let t = (st.px * 0.07).max(1.0);
+            if st.underline {
+                let uy = f.baseline + st.px * 0.12;
+                cv.fill_rrect(f.x, uy, f.x + f.w, uy + t, 0.0, st.color);
+            }
+            if st.strike {
+                let sy = f.baseline - st.px * 0.3;
+                cv.fill_rrect(f.x, sy, f.x + f.w, sy + t, 0.0, st.color);
+            }
+        }
+    }
+}
+
+/// The ink of a rich block (glyphs reach about an em above the baseline and half an em below).
+fn rich_ink(b: &RichBlock, x: f32, w: f32) -> Ink {
+    if b.frags.is_empty() {
+        return Ink::EMPTY;
+    }
+    let mut ink = Ink { x0: x, y0: f32::MAX, x1: x + w, y1: f32::MIN };
+    for f in &b.frags {
+        ink.y0 = ink.y0.min(f.line.0.min(f.baseline - f.style.px * 1.5));
+        ink.y1 = ink.y1.max(f.line.1.max(f.baseline + f.style.px));
+        ink.x0 = ink.x0.min(f.x - f.style.px);
+        ink.x1 = ink.x1.max(f.x + f.w + f.style.px);
+    }
+    ink
+}
+
+/// Whether `el` is a multiline text field: a `TextArea`, or a `TextField` with `Multiline="true"` or
+/// `AcceptsReturn="true"`.
+fn is_multiline(el: &Element) -> bool {
+    match el.name().as_deref() {
+        Some("TextArea") => true,
+        Some("TextField") => attr_bool(el, "Multiline").unwrap_or(false) || attr_bool(el, "AcceptsReturn").unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// How a multiline field is measured (see [`EditSpec`]): `MinLines` (default 3) and `MaxLines` (default unlimited),
+/// `WordWrap="false"` or `TextWrapping="NoWrap"` to stop wrapping.
+fn edit_spec(el: &Element, d: f32) -> EditSpec {
+    let icon = if attr(el, "LeftIcon").is_some_and(|i| !i.is_empty()) { 26.0 } else { 0.0 };
+    let lines = |name: &str| attr_f32(el, name).filter(|v| *v >= 0.0).map(|v| v.round() as usize);
+    EditSpec {
+        pad_x: (12.0 + icon / 2.0) * d,
+        pad_y: 10.0 * d,
+        label_h: if attr(el, "Label").is_some_and(|l| !l.is_empty()) { 20.0 * d } else { 0.0 },
+        min_lines: lines("MinLines").unwrap_or(3),
+        max_lines: lines("MaxLines").unwrap_or(0),
+        wrap: attr_bool(el, "WordWrap").unwrap_or(true) && !attr(el, "TextWrapping").is_some_and(|w| w.eq_ignore_ascii_case("NoWrap")),
+    }
+}
+
+/// Where the text of the multiline field `el` (laid out at `x, y, w, h`) sits; `None` for any other element.
+fn multiline_geometry(el: &Element, x: f32, y: f32, w: f32, h: f32, d: f32) -> Option<FieldGeometry> {
+    if !matches!(el.name().as_deref(), Some("TextField" | "TextArea")) || !is_multiline(el) {
+        return None;
+    }
+    let e = edit_spec(el, d);
+    let px = 13.5 * d;
+    let icon = if attr(el, "LeftIcon").is_some_and(|i| !i.is_empty()) { 26.0 * d } else { 0.0 };
+    let lh = px * LINE;
+    Some(FieldGeometry {
+        px,
+        text_x: x + 12.0 * d + icon,
+        text_y: y + e.label_h + e.pad_y,
+        width: (w - 24.0 * d - icon).max(0.0),
+        wrap: e.wrap,
+        visible_lines: (((h - e.label_h - 2.0 * e.pad_y) / lh + 0.001).floor() as usize).max(1),
+    })
+}
+
+/// The longest prefix of `text` no wider than `max_w`.
+fn fit_prefix(font: Option<&FontHandle>, text: &str, px: f32, max_w: f32) -> String {
+    let mut acc = 0.0;
+    let mut out = String::new();
+    for (c, a) in text.chars().zip(crate::text::char_advances(font, text, px, false)) {
+        if acc + a > max_w + 0.5 {
+            break;
+        }
+        acc += a;
+        out.push(c);
+    }
+    out
+}
+
+/// Paint the lines of a multiline field: the value (else the placeholder) wrapped in the field, from the first visible
+/// line (the field scrolls by whole lines to keep the caret in view), and the caret while it has the focus.
+fn paint_multiline(cv: &mut Canvas, font: Option<&FontHandle>, f: &Field, g: &FieldGeometry, d: f32) {
+    let (value, focused) = f.shown();
+    let (txt, col) = match &value {
+        Some(t) => (t.clone(), Rgba::rgb(0x20, 0x21, 0x24)),
+        None => (f.placeholder.clone(), Rgba::rgb(0x80, 0x86, 0x8b)),
+    };
+    let chars: Vec<char> = txt.chars().collect();
+    let lines = edit_lines(font, &txt, g.px, g.wrap.then_some(g.width));
+    let (stored_caret, stored_first) = f.name.as_deref().map_or((None, 0), crate::text_input::view_state);
+    let caret_at = if value.is_some() { stored_caret.unwrap_or(chars.len()).min(chars.len()) } else { 0 };
+    let caret_line = lines.iter().rposition(|l| l.start <= caret_at).unwrap_or(0);
+    let visible = g.visible_lines.max(1);
+    let mut first = stored_first.min(lines.len().saturating_sub(visible));
+    if caret_line < first {
+        first = caret_line;
+    } else if caret_line >= first + visible {
+        first = caret_line + 1 - visible;
+    }
+    let lh = g.line_height();
+    let (asc, desc) = vmetrics(font, g.px);
+    for (k, line) in lines.iter().enumerate().skip(first).take(visible) {
+        let shown: String = chars[line.start..line.end].iter().collect();
+        let shown = if g.wrap { shown } else { fit_prefix(font, &shown, g.px, g.width) };
+        let baseline = g.text_y + (k - first) as f32 * lh + (lh - (asc + desc)) / 2.0 + asc;
+        draw_text(cv, font, &shown, g.text_x, baseline, g.px, col, false);
+    }
+    if focused {
+        let line = lines[caret_line];
+        let before: String = chars[line.start..caret_at.max(line.start)].iter().collect();
+        let cx = (g.text_x + text_width(font, &before, g.px, false)).min(g.text_x + g.width);
+        caret(cv, cx, g.text_y + (caret_line - first) as f32 * lh, lh, g.px, d);
+    }
+}
+
 /// Draw the text caret of a focused field: a thin vertical bar at `cx`, centred in the `row_h`-tall row from `top`,
 /// as tall as the text. Shown by the `SearchField` / `TextField` paint while the field holds the keyboard focus.
 fn caret(cv: &mut Canvas, cx: f32, top: f32, row_h: f32, px: f32, d: f32) {
@@ -695,7 +875,7 @@ pub(crate) fn lay_out(
     // Keep fractional positions: everything is drawn anti-aliased, and rounding a text box down by a fraction
     // of a pixel would make it ellipsize text that fits.
     tree.disable_rounding();
-    let mut b = Builder { tree, els: HashMap::new(), font, dpr, item_stack: Vec::new(), texts: HashMap::new(), resolved: HashMap::new(), item_roots: HashMap::new(), view_hash: view_hash(src), scroll_ordinal: 0, scrolls: HashMap::new() };
+    let mut b = Builder { tree, els: HashMap::new(), font, dpr, item_stack: Vec::new(), texts: HashMap::new(), rich: HashMap::new(), resolved: HashMap::new(), item_roots: HashMap::new(), view_hash: view_hash(src), scroll_ordinal: 0, scrolls: HashMap::new() };
     let root_node = b.build_el(&root, Slot::Flow)?;
     // The root fills the safe area.
     if let Ok(style) = b.tree.style(root_node) {
@@ -752,6 +932,8 @@ struct Builder<'a> {
     item_stack: Vec<crate::data::Scope>,
     /// The resolved text of each text node (its `{Bind …}` evaluated at build time, with the item scope then active).
     texts: HashMap<NodeId, String>,
+    /// The runs of each rich text node (its bindings evaluated at build time, like [`Self::texts`]).
+    rich: HashMap<NodeId, Arc<Vec<Piece>>>,
     /// For each node, the resolved value of any *bound* attribute whose binding must be evaluated with the item scope
     /// that was active at build time (the scope is gone when the nodes are resolved): currently `Image`, `BackColor`,
     /// `ForeColor`. A literal (non-`{Bind}`) attribute is not stored - it is read straight from the element.
@@ -854,7 +1036,13 @@ impl Builder<'_> {
         let p = four(el, "Padding", d);
         style.padding = Rect { left: length(p.0), top: length(p.1), right: length(p.2), bottom: length(p.3) };
         // Like `min-width: 0` on the web: a box may shrink below its content (text then ellipsizes / wraps).
-        style.min_size = Size { width: length(0.0_f32), height: Dimension::Auto };
+        style.min_size = Size {
+            width: length(0.0_f32),
+            height: attr_f32(el, "MinHeight").map(|v| length(v * d)).unwrap_or(Dimension::Auto),
+        };
+        if let Some(v) = attr_f32(el, "MaxHeight") {
+            style.max_size.height = length(v * d);
+        }
         if attr(el, "Stack.Fill").as_deref() == Some("true") {
             style.flex_grow = 1.0;
             style.flex_shrink = 1.0;
@@ -918,16 +1106,36 @@ impl Builder<'_> {
             "Label" | "TextBlock" => {
                 let style = self.base_style(el, slot);
                 // Resolve any `{Bind …}` now, with the current repeater item scope; keep the result for paint time.
-                let text = self.text_of(el);
+                let rich = rich::is_rich(el).then(|| {
+                    let base = InlineStyle {
+                        bold: is_bold(el),
+                        italic: attr(el, "FontStyle").is_some_and(|s| matches!(s.trim(), "Italic" | "Oblique")),
+                        underline: false,
+                        strike: false,
+                        color: attr(el, "ForeColor")
+                            .or_else(|| attr(el, "Foreground"))
+                            .and_then(|c| parse_color(&self.resolve(&c)))
+                            .unwrap_or(INK),
+                        background: None,
+                        px: role_px(attr(el, "Role").as_deref()),
+                    };
+                    Arc::new(rich::collect(el, &base, &|raw| self.resolve(raw)))
+                });
+                let text = if rich.is_some() { String::new() } else { self.text_of(el) };
                 let spec = TextSpec {
                     text: text.clone(),
                     px: role_px(attr(el, "Role").as_deref()) * d,
-                    wrap: attr(el, "Overflow").as_deref() == Some("Wrap"),
+                    wrap: if rich.is_some() { rich_wraps(el) } else { wraps(el) },
                     bold: is_bold(el),
+                    rich: rich.clone(),
+                    edit: None,
                 };
                 let node = self.tree.new_leaf_with_context(style, spec).ok()?;
                 self.els.insert(node, el.clone());
                 self.texts.insert(node, text);
+                if let Some(r) = rich {
+                    self.rich.insert(node, r);
+                }
                 Some(node)
             }
             "Repeater" => {
@@ -1001,7 +1209,10 @@ impl Builder<'_> {
                 self.els.insert(node, el.clone());
                 Some(node)
             }
-            "SearchField" | "TextField" | "ProgressBar" => {
+            "SearchField" | "TextField" | "TextArea" | "ProgressBar" => {
+                if is_multiline(el) {
+                    return self.build_multiline(el, slot);
+                }
                 let h = match name.as_str() {
                     "SearchField" => 40.0,
                     "ProgressBar" => 6.0,
@@ -1105,6 +1316,22 @@ impl Builder<'_> {
         }
     }
 
+    /// A multiline text field: a leaf measured by wrapping its current text, so its height follows the text between
+    /// `MinLines` and `MaxLines` (a fixed `Height` wins and the text scrolls inside it).
+    fn build_multiline(&mut self, el: &Element, slot: Slot) -> Option<NodeId> {
+        let d = self.dpr;
+        let mut style = self.base_style(el, slot);
+        style.flex_shrink = 0.0;
+        let text = attr(el, "x:Name")
+            .and_then(|n| crate::text_input::value(&n))
+            .or_else(|| attr(el, "Text").map(|t| self.resolve(&t)))
+            .unwrap_or_default();
+        let spec = TextSpec { text, px: 13.5 * d, wrap: false, bold: false, rich: None, edit: Some(edit_spec(el, d)) };
+        let node = self.tree.new_leaf_with_context(style, spec).ok()?;
+        self.els.insert(node, el.clone());
+        Some(node)
+    }
+
     /// A DockPanel as nested flex boxes: the first docked child takes its edge, the rest dock into what remains,
     /// and the undocked children fill (and overlay) the final remaining area.
     fn build_dock(&mut self, edges: &[Element], fills: &[Element]) -> Option<NodeId> {
@@ -1135,6 +1362,7 @@ impl Builder<'_> {
     /// Run the flexbox layout, measuring text leaves (wrapped to the width they get).
     fn compute(&mut self, root: NodeId, width: f32, height: f32) {
         let font = self.font;
+        let dpr = self.dpr;
         let _ = self.tree.compute_layout_with_measure(
             root,
             Size { width: AvailableSpace::Definite(width), height: AvailableSpace::Definite(height) },
@@ -1146,6 +1374,29 @@ impl Builder<'_> {
              -> Size<f32> {
                 let Some(spec) = ctx else { return Size::ZERO };
                 let lh = spec.px * LINE;
+                if spec.rich.is_some() || spec.edit.is_some() {
+                    let limit = known.width.or(match avail.width {
+                        AvailableSpace::Definite(w) => Some(w),
+                        AvailableSpace::MinContent => Some(0.0),
+                        AvailableSpace::MaxContent => None,
+                    });
+                    if let Some(pieces) = &spec.rich {
+                        let lines = rich::layout(font, pieces, dpr, if spec.wrap { limit } else { None });
+                        let (w, h) = rich::size(&lines);
+                        return Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) };
+                    }
+                    if let Some(e) = spec.edit {
+                        let inner = if e.wrap { limit.map(|w| (w - 2.0 * e.pad_x).max(0.0)) } else { None };
+                        let mut shown = edit_lines(font, &spec.text, spec.px, inner).len().max(e.min_lines.max(1));
+                        if e.max_lines > 0 {
+                            shown = shown.min(e.max_lines);
+                        }
+                        return Size {
+                            width: known.width.unwrap_or(limit.unwrap_or(0.0)),
+                            height: known.height.unwrap_or(e.label_h + shown as f32 * lh + 2.0 * e.pad_y),
+                        };
+                    }
+                }
                 if spec.wrap {
                     let limit = known.width.or(match avail.width {
                         AvailableSpace::Definite(w) => Some(w),
@@ -1199,7 +1450,8 @@ impl Builder<'_> {
                     let rect = HostRect { x, y, w, h };
                     if let Some(rect) = clip.map_or(Some(rect), |c| rect.intersect(c)) {
                         let text = field.as_ref().map(|_| self.resolve(&attr(el, "Text").unwrap_or_default()));
-                        out.hits.push(Hit { name, events, rect, field, text, item });
+                        let geometry = field.as_ref().and_then(|_| multiline_geometry(el, x, y, w, h, self.dpr));
+                        out.hits.push(Hit { name, events, rect, field, text, geometry, item });
                     }
                 }
                 let control = el.name().unwrap_or_default();
@@ -1282,12 +1534,20 @@ impl Builder<'_> {
                 let bx = self.box_style(el, id, w, h, out);
                 let p = four(el, "Padding", d);
                 let (ix, iy, iw, ih) = (x + p.0, y + p.1, w - p.0 - p.2, h - p.1 - p.3);
+                if let Some(pieces) = self.rich.get(&id) {
+                    let limit = rich_wraps(el).then_some(iw);
+                    let lines = rich::layout(font, pieces, d, limit);
+                    let placed = rich::place(&lines, &attr(el, "TextAlign").unwrap_or_default(), ix, iy, iw, ih);
+                    let block = RichBlock { frags: placed };
+                    let ink = box_ink(bx.as_ref(), x, y, w, h, d).union(rich_ink(&block, x, w)).union(edge);
+                    return (Draw::Rich(bx, block), ink);
+                }
                 let px = role_px(attr(el, "Role").as_deref()) * d;
                 let color = color_override(self.resolved.get(&id), el, "ForeColor").unwrap_or(INK);
                 let text = self.texts.get(&id).cloned().unwrap_or_else(|| label_text(el));
                 let block = (!text.is_empty()).then(|| {
                     let bold = is_bold(el);
-                    let lines = if attr(el, "Overflow").as_deref() == Some("Wrap") {
+                    let lines = if wraps(el) {
                         wrap_lines(font, &text, px, Some(iw), bold)
                     } else {
                         vec![ellipsize(font, &text, px, iw, bold)]
@@ -1332,8 +1592,9 @@ impl Builder<'_> {
                     .unwrap_or(Rgba::rgb(0xe0, 0xe0, 0xe0));
                 (Draw::Separator(color), edge)
             }
-            "SearchField" | "TextField" => {
+            "SearchField" | "TextField" | "TextArea" => {
                 let field = Field {
+                    geo: multiline_geometry(el, x, y, w, h, d),
                     name: attr(el, "x:Name"),
                     spec: field_spec(el),
                     text: attr(el, "Text").map(|t| self.resolve(&t)),
@@ -1426,7 +1687,7 @@ fn occlusion(n: &mut Node, clipped: bool, frame_w: f32, later: &mut Vec<(i32, i3
     }
     match &mut n.draw {
         Draw::Host { hidden, .. } => hidden.clone_from(later),
-        Draw::Box(Some(bx)) | Draw::Label(Some(bx), _) if !clipped => {
+        Draw::Box(Some(bx)) | Draw::Label(Some(bx), _) | Draw::Rich(Some(bx), _) if !clipped => {
             if let Some(rows) = opaque_rows(bx, n.x, n.y, n.w, n.h, frame_w) {
                 later.push(rows);
             }
@@ -1584,7 +1845,7 @@ fn attr_override(resolved: Option<&HashMap<String, String>>, el: &Element, name:
 }
 
 /// Resolve a Kubuno colour string: a theme token (default-theme values) or a literal `#RRGGBB`/`#AARRGGBB`.
-fn parse_color(v: &str) -> Option<Rgba> {
+pub(crate) fn parse_color(v: &str) -> Option<Rgba> {
     let v = v.trim();
     if v.starts_with('#') {
         return parse_hex_color(v);
@@ -1661,6 +1922,26 @@ pub(crate) fn attr(el: &Element, name: &str) -> Option<String> {
 
 fn attr_f32(el: &Element, name: &str) -> Option<f32> {
     attr(el, name).and_then(|v| v.trim().parse::<f32>().ok())
+}
+
+/// A boolean attribute (`true` / `false`, any case); `None` when absent or not a boolean.
+fn attr_bool(el: &Element, name: &str) -> Option<bool> {
+    match attr(el, name)?.trim().to_ascii_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether a plain text block wraps: `Overflow="Wrap"` or `TextWrapping="Wrap"` (otherwise it is cut with an ellipsis).
+fn wraps(el: &Element) -> bool {
+    attr(el, "Overflow").as_deref() == Some("Wrap") || attr(el, "TextWrapping").is_some_and(|w| w.eq_ignore_ascii_case("Wrap"))
+}
+
+/// Whether a rich text block wraps: it does, like a paragraph, unless `TextWrapping="NoWrap"` or `Overflow` says otherwise.
+fn rich_wraps(el: &Element) -> bool {
+    !(attr(el, "TextWrapping").is_some_and(|w| w.eq_ignore_ascii_case("NoWrap"))
+        || attr(el, "Overflow").is_some_and(|o| matches!(o.as_str(), "Ellipsis" | "Clip" | "NoWrap")))
 }
 
 fn label_text(el: &Element) -> String {
@@ -1990,6 +2271,126 @@ mod tests {
         assert!(!white(&after), "the registered image covers its box");
     }
 
+    const NS: &str = r#"xmlns="https://kubuno.com/views" xmlns:x="https://kubuno.com/views/x""#;
+
+    /// The box of the hit named `name` in `src` on a 390 px wide surface (1 px per design px, no font: 6.75 px a
+    /// character at the body size).
+    fn hit_named(src: &str, name: &str) -> Hit {
+        view_hits(src, 390, 800, None, Some((0.0, 0.0))).into_iter().find(|h| h.name.as_deref() == Some(name)).expect("hit")
+    }
+
+    #[test]
+    fn a_multiline_field_grows_with_its_text_between_min_and_max_lines() {
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::text_input::clear();
+        let src = format!(r#"<Stack {NS}><TextArea x:Name="doc" MinLines="2" MaxLines="4"/></Stack>"#);
+        let line = 13.5 * LINE;
+        let height = |text: &str| {
+            crate::text_input::set_value("doc", text);
+            hit_named(&src, "doc").rect.h
+        };
+        let pad = 20.0;
+        assert!((height("") - (2.0 * line + pad)).abs() < 0.01, "an empty field shows MinLines lines");
+        assert!((height("one line") - (2.0 * line + pad)).abs() < 0.01);
+        assert!((height("a
+b
+c") - (3.0 * line + pad)).abs() < 0.01, "a line per paragraph");
+        assert!((height("1
+2
+3
+4
+5
+6
+7
+8") - (4.0 * line + pad)).abs() < 0.01, "capped at MaxLines");
+        // Wrapping by width: 6.75 px a character, 366 px of text width = 54 characters a line.
+        let long = "word ".repeat(30);
+        assert!((height(&long) - (3.0 * line + pad)).abs() < 0.01, "150 characters wrap to 3 lines");
+        crate::text_input::clear();
+    }
+
+    #[test]
+    fn a_multiline_field_reports_its_geometry_and_a_fixed_height_scrolls() {
+        let _lock = crate::INPUT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::text_input::clear();
+        let src = format!(
+            r#"<Stack {NS} Padding="8"><TextField x:Name="a" AcceptsReturn="true" Height="100" Label="Notes"/><TextField x:Name="b"/></Stack>"#
+        );
+        let a = hit_named(&src, "a");
+        assert_eq!(a.rect.h, 100.0, "a fixed Height wins");
+        let spec = a.field.expect("field");
+        assert!(spec.multiline && spec.accepts_return);
+        let g = a.geometry.expect("geometry");
+        assert_eq!((g.text_x, g.wrap), (8.0 + 12.0, true));
+        assert_eq!(g.text_y, a.rect.y + 20.0 + 10.0, "below the label and the inset");
+        // 100 - 20 (label) - 20 (insets) = 60 px: three whole 18.9 px lines.
+        assert_eq!(g.visible_lines, 3);
+        let b = hit_named(&src, "b");
+        assert!(b.geometry.is_none() && !b.field.expect("field").multiline, "a plain TextField stays single-line");
+    }
+
+    #[test]
+    fn word_wrap_false_and_accepts_return_false_are_read() {
+        let src = format!(r#"<Stack {NS}><TextArea x:Name="t" WordWrap="false" AcceptsReturn="false"/></Stack>"#);
+        let t = hit_named(&src, "t");
+        assert!(!t.geometry.expect("geometry").wrap);
+        let spec = t.field.expect("field");
+        assert!(spec.multiline && !spec.accepts_return);
+    }
+
+    #[test]
+    fn min_and_max_height_bound_a_box() {
+        let src = format!(r#"<Stack {NS}><Stack x:Name="small" MinHeight="50"/><Panel x:Name="tall" Height="400" MaxHeight="120"/></Stack>"#);
+        assert_eq!(hit_named(&src, "small").rect.h, 50.0);
+        assert_eq!(hit_named(&src, "tall").rect.h, 120.0);
+    }
+
+    #[test]
+    fn rich_text_wraps_across_runs_and_grows_with_its_width() {
+        let rich = |width: &str| {
+            format!(
+                r#"<Stack {NS}><TextBlock x:Name="t" {width} OnClick="x">Hello <Bold>bold world</Bold> and <Run Text="more words" FontStyle="Italic"/> in a longer sentence.</TextBlock></Stack>"#
+            )
+        };
+        let wide = hit_named(&rich(""), "t").rect;
+        let narrow = hit_named(&rich(r#"Width="120""#), "t").rect;
+        let line = 13.5 * LINE;
+        assert!((wide.h - line).abs() < 0.01, "fits on one line at full width: {}", wide.h);
+        assert!(narrow.h > 2.0 * line, "wraps on several lines when narrow: {}", narrow.h);
+        // A larger run makes its line taller.
+        let big = format!(r#"<Stack {NS}><TextBlock x:Name="t" OnClick="x">small <Run Text="BIG" FontSize="30"/></TextBlock></Stack>"#);
+        assert!((hit_named(&big, "t").rect.h - 30.0 * LINE).abs() < 0.01);
+    }
+
+    #[test]
+    fn rich_text_binds_run_text_and_paints() {
+        let src = format!(r##"<Stack {NS}><TextBlock x:Name="t" OnClick="x"><Run Text="{{Bind who}}" FontWeight="Bold" ForeColor="#ff0000"/> is <Italic>here</Italic></TextBlock></Stack>"##);
+        crate::set_data(crate::Scope::new().set("who", "Zoe"));
+        let font = FontHandle::from_bytes(std::fs::read("C:/Windows/Fonts/arial.ttf").unwrap_or_default());
+        let have_font = std::fs::metadata("C:/Windows/Fonts/arial.ttf").is_ok();
+        let pm = render_view(&src, 390, 200, have_font.then_some(&font), Some((0.0, 0.0))).expect("pixmap");
+        let red = pm.data().as_chunks::<4>().0.iter().filter(|p| p[0] > 200 && p[1] < 80 && p[2] < 80).count();
+        if have_font {
+            assert!(red > 20, "the red bound run is painted");
+        }
+        // The bound value feeds the layout: a longer name makes a wider block.
+        let width = |who: &str| {
+            crate::set_data(crate::Scope::new().set("who", who));
+            let wide = format!(r#"<Stack {NS} CrossAlign="Start"><TextBlock x:Name="t" OnClick="x"><Run Text="{{Bind who}}"/></TextBlock></Stack>"#);
+            hit_named(&wide, "t").rect.w
+        };
+        assert!(width("a much longer name") > width("Zoe"));
+        crate::set_data(crate::Scope::new());
+    }
+
+    #[test]
+    fn a_plain_text_block_still_uses_text_wrapping() {
+        let src = format!(
+            r#"<Stack {NS}><TextBlock x:Name="t" OnClick="x" Width="100" TextWrapping="Wrap" Text="aaa bbb ccc ddd eee fff ggg hhh"/></Stack>"#
+        );
+        assert!(hit_named(&src, "t").rect.h > 2.0 * 13.5 * LINE);
+    }
+
     #[test]
     fn stack_fill_splits_a_row_evenly() {
         // Four Stack.Fill tiles in a row share the width equally (the Photos grid).
@@ -2006,6 +2407,7 @@ mod tests {
             dpr: 1.0,
             item_stack: Vec::new(),
             texts: HashMap::new(),
+            rich: HashMap::new(),
             resolved: HashMap::new(),
             item_roots: HashMap::new(),
             view_hash: 0,

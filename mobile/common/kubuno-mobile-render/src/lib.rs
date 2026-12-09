@@ -23,6 +23,7 @@ mod images;
 mod scroll;
 mod tasks;
 mod text;
+mod rich;
 mod text_input;
 mod view;
 pub use data::{set_data, Scope, Value};
@@ -37,7 +38,7 @@ pub use view::scroll_area_id;
 /// [`input_key`]; apps read and set field values ([`input_value`], [`input_set_value`]) and may move the focus.
 pub use text_input::{
     blur as input_blur, clear as input_clear, focus as input_focus, focused as input_focused, handle_key as input_key,
-    set_value as input_set_value, value as input_value, FieldSpec, Key as InputKey,
+    set_value as input_set_value, value as input_value, FieldGeometry, FieldSpec, Key as InputKey,
 };
 pub use host::{register_host_control, HostCanvas, HostControl, HostElement, HostRect};
 /// Images an `Image="…"` box shows: [`register_image`] for an app's embedded ('static) JPEG, and
@@ -111,6 +112,7 @@ pub fn register_input_fields(hits: &[Hit]) {
                     spec: h.field.clone()?,
                     initial: h.text.clone().unwrap_or_default(),
                     events: h.events.clone(),
+                    geometry: h.geometry,
                 })
             })
             .collect(),
@@ -135,6 +137,7 @@ use std::sync::Arc;
 /// A loaded font: the regular weight, and optionally a bold weight (read with skrifa for metrics and glyph
 /// outlines). The shell reads the files from the device (e.g. Android's `/system/fonts`); when no bold file is
 /// given, the renderer synthesises bold by stroking the glyphs.
+#[derive(Clone)]
 pub struct FontHandle {
     regular: Arc<Vec<u8>>,
     bold: Option<Arc<Vec<u8>>>,

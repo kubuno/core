@@ -218,6 +218,13 @@ impl OutlinePen for SkiaPen<'_> {
 /// than drawn as a `.notdef` box.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_text(cv: &mut Canvas, font: Option<&FontHandle>, text: &str, x: f32, baseline: f32, px: f32, color: Rgba, bold: bool) {
+    draw_text_styled(cv, font, text, x, baseline, px, color, bold, false);
+}
+
+/// [`draw_text`] with an optional synthetic italic: the outlines are sheared about the baseline (no italic face is
+/// loaded; colour emoji stay upright).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_text_styled(cv: &mut Canvas, font: Option<&FontHandle>, text: &str, x: f32, baseline: f32, px: f32, color: Rgba, bold: bool, italic: bool) {
     let Some(font) = font else { return };
     // Glyphs stay within about one em above the baseline and half an em below it.
     if text.is_empty() || !cv.touches(baseline - px * 1.5, baseline + px) {
@@ -241,7 +248,14 @@ pub(crate) fn draw_text(cv: &mut Canvas, font: Option<&FontHandle>, text: &str, 
         }
         pen_x += resolver.advance(c, px);
     }
-    if let Some(path) = pb.finish() {
+    if let Some(mut path) = pb.finish() {
+        if italic {
+            // x' = x + k * (baseline - y): a slant of about 12 degrees, the baseline staying put.
+            const SLANT: f32 = 0.21;
+            if let Some(slanted) = path.clone().transform(sk::Transform::from_row(1.0, 0.0, -SLANT, 1.0, SLANT * baseline, 0.0)) {
+                path = slanted;
+            }
+        }
         let paint = color.paint();
         cv.fill_path(&path, &paint, sk::FillRule::Winding);
         // Faux bold: with no real bold face, stroke the glyph outlines to thicken them.
@@ -363,6 +377,65 @@ pub(crate) fn wrap_lines(font: Option<&FontHandle>, text: &str, px: f32, limit: 
         out.push(cur);
     }
     out
+}
+
+/// The advance of each character of `text` at `px` (the font's, or half an em without one).
+pub(crate) fn char_advances(font: Option<&FontHandle>, text: &str, px: f32, bold: bool) -> Vec<f32> {
+    match face(font, bold, px) {
+        Some(f) => text.chars().map(|c| f.advance(c, px)).collect(),
+        None => text.chars().map(|_| px * 0.5).collect(),
+    }
+}
+
+/// One line of an editable multiline text, as a range of character indices `[start, end)` (the line break itself is
+/// not part of it). Consecutive lines tile the text: the next line starts at `end` after a soft wrap (the spaces a
+/// wrap leaves hang at the end of the line it ends) and at `end + 1` after a hard `\n`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineSpan {
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Lossless word wrap of an editable text: every character belongs to exactly one line, so a caret index maps to a
+/// line and a column. Breaks at `\n`, then (with a `limit`, physical px) after a space when the next word does not
+/// fit, and inside a word wider than the limit. `limit == None` only breaks at `\n`. Always at least one line.
+pub(crate) fn edit_lines(font: Option<&FontHandle>, text: &str, px: f32, limit: Option<f32>) -> Vec<LineSpan> {
+    let chars: Vec<char> = text.chars().collect();
+    let adv = char_advances(font, text, px, false);
+    let n = chars.len();
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    loop {
+        let mut j = start;
+        let mut w = 0.0f32;
+        let mut last_break: Option<usize> = None;
+        loop {
+            if j >= n {
+                lines.push(LineSpan { start, end: n });
+                return lines;
+            }
+            let c = chars[j];
+            if c == '\n' {
+                lines.push(LineSpan { start, end: j });
+                start = j + 1;
+                break;
+            }
+            if let Some(limit) = limit {
+                // Spaces hang past the limit rather than wrapping on their own.
+                if c != ' ' && j > start && w + adv[j] > limit + 0.5 {
+                    let cut = last_break.filter(|b| *b > start).unwrap_or(j);
+                    lines.push(LineSpan { start, end: cut });
+                    start = cut;
+                    break;
+                }
+            }
+            w += adv[j];
+            j += 1;
+            if c == ' ' {
+                last_break = Some(j);
+            }
+        }
+    }
 }
 
 /// `text` shortened with a trailing ellipsis so it fits in `max_w` (unchanged when it already fits).

@@ -54,6 +54,8 @@ struct LayoutKey {
     scroll: u64,
     images: u64,
     font: usize,
+    /// The text of the multiline fields (their height follows it).
+    fields: u64,
 }
 
 /// What the painted frame depends on besides the layout.
@@ -107,7 +109,9 @@ impl ViewRenderer {
             scroll: crate::scroll::version(),
             images: crate::images::version(),
             font: font.map_or(0, FontHandle::id),
+            fields: crate::text_input::layout_version(),
         };
+        crate::text_input::set_font(font);
         if self.layout_key != Some(key) || self.layout.is_none() {
             self.layout = if width == 0 || height == 0 { None } else { lay_out(src, width, height, font, self.safe_area) };
             self.layout_key = Some(key);
@@ -237,6 +241,10 @@ impl ViewRenderer {
         };
         if let (Some(_), Some(name)) = (&hit.field, &hit.name) {
             crate::text_input::focus(name);
+            // A tap in a multiline field puts the caret under the finger.
+            if let Some(g) = hit.geometry {
+                crate::text_input::place_caret(name, x - g.text_x, y - g.text_y);
+            }
             return Tap::Focused;
         }
         crate::text_input::blur();
