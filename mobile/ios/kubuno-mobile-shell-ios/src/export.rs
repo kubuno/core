@@ -78,7 +78,7 @@ impl FileExport for IosExport {
             let nsurl = nsurl.ok_or_else(|| PlatformError::Invalid(format!("not a URL: {url}")))?;
             let app: Id<AnyObject> = msg_send_id![class!(UIApplication), sharedApplication];
             let options: Id<AnyObject> = msg_send_id![class!(NSDictionary), dictionary];
-            let none: Option<&block2::Block<dyn Fn(bool)>> = None;
+            let none: Option<&block2::Block<dyn Fn(objc2::runtime::Bool)>> = None;
             let _: () = msg_send![&*app, openURL: &*nsurl, options: &*options, completionHandler: none];
         }
         Ok(())
