@@ -567,6 +567,7 @@ component! {
         PropertyMeta::new("Columns", PropKind::F32, "4", "Columns shown in the ribbon and in the drop-down.").category("Layout"),
         PropertyMeta::new("ItemWidth", PropKind::F32, "72", "Width of a cell, in pixels.").category("Layout"),
         PropertyMeta::new("ItemHeight", PropKind::F32, "56", "Height of a cell, in pixels.").category("Layout"),
+        PropertyMeta::new("MinVisibleItems", PropKind::F32, "3", "Inline gallery only: the fewest items kept visible while the ribbon scales down (the others scroll, and open from the « more » button) before the group folds.").category("Layout"),
         PropertyMeta::new("SelectedValue", PropKind::String, "", "The Value of the selected item.").category("Data").bindable(),
     ],
     events: [
@@ -766,6 +767,7 @@ pub fn french(key: &str) -> Option<&'static str> {
         "RibbonGallery.Columns" => "Colonnes affichées dans le ruban et dans la liste déroulante.",
         "RibbonGallery.ItemWidth" => "Largeur d'une cellule, en pixels.",
         "RibbonGallery.ItemHeight" => "Hauteur d'une cellule, en pixels.",
+        "RibbonGallery.MinVisibleItems" => "Galerie Inline : le nombre minimal d'éléments gardés visibles quand le ruban rétrécit (les autres défilent et s'ouvrent par le bouton « plus ») avant que le groupe ne se replie.",
         "RibbonGallery.SelectedValue" => "La valeur (Value) de l'élément sélectionné.",
         "RibbonGallery.OnItemClick" => "Se produit quand on clique sur un élément (e.new est sa valeur).",
         "RibbonGalleryCategory" => "Une catégorie d'une galerie : ses éléments sous un en-tête dans la liste déroulante.",
@@ -891,6 +893,8 @@ struct Attrs {
     editable: bool,
     range: (f32, f32, f32),
     gallery: Option<GallerySpec>,
+    /// `MinVisibleItems` of an inline gallery.
+    min_visible: Option<usize>,
     color: String,
     group_name: String,
     item_value: String,
@@ -968,6 +972,7 @@ impl Attrs {
             editable: literal_bool(&p, "IsEditable", false),
             range: (literal_f32(&p, "Minimum", 0.0), literal_f32(&p, "Maximum", 100.0), literal_f32(&p, "Increment", 1.0)),
             gallery,
+            min_visible: (meta.name == "RibbonGallery").then(|| literal_f32(&p, "MinVisibleItems", 3.0).max(1.0) as usize),
             color: literal(&p, "Color", ""),
             group_name: literal(&p, "GroupName", ""),
             item_value: literal(&p, "Value", ""),
@@ -1527,6 +1532,7 @@ impl RibbonNode {
                     spec.first_row = 0;
                     spec
                 });
+                it.min_visible = a.min_visible;
                 // The application's painter of the items, set for the gallery's name (`set_gallery_renderer`).
                 it.cell_render = ve.name.as_deref().and_then(kubuno_desktop_ui::ribbon::gallery_renderer);
                 it.value = Some(self.value_of(n, vm)).filter(|v| !v.is_empty());

@@ -6,11 +6,12 @@
 //! Everything here is pure (the model in, the model out) and unit-tested; the ribbon measures the
 //! result with its ordinary layout functions. The default - no policy, every group `Auto` - is
 //! exactly the web port's behaviour: groups stay `Large`, and the right-most ones fold, one by one,
-//! into their chip ([`plan`] reproduces that loop, see its tests).
+//! into their chip ([`plan`] reproduces that loop, see its tests) - except that an inline gallery
+//! first shows fewer items (down to its minimum), as in Office.
 
 use std::borrow::Cow;
 
-use super::{GalleryDisplay, ItemKind, ItemSize, RibbonGroup, RibbonItem};
+use super::{GalleryDisplay, ItemKind, ItemSize, RibbonGroup, RibbonItem, DEFAULT_MIN_VISIBLE_ITEMS};
 
 /// A group's size level, from the ideal (`Large`) to the folded chip (`Collapsed`). Ordered: a
 /// larger value is a smaller group.
@@ -248,37 +249,97 @@ pub fn policy_diagnostics(groups: &[&str], policy: &ScalingPolicy) -> Vec<String
     out
 }
 
-/// The sizes of the groups of a tab: the ideal sizes, then the policy's steps in order, then (so a
-/// tab always ends up fitting) the automatic tail - the right-most group not yet collapsed folds,
-/// one by one - until `fits` accepts the sizes. A step never makes a group larger.
-pub fn plan(groups: &[RibbonGroup], policy: &ScalingPolicy, fits: impl Fn(&[GroupSize]) -> bool) -> Vec<GroupSize> {
+/// The inline gallery of a group that can show fewer items while the ribbon shrinks: its index in
+/// the group, the number of its items and the fewest it keeps visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shrinkable {
+    pub item: usize,
+    pub full: usize,
+    pub min: usize,
+}
+
+/// The first inline gallery of `group` with more items than its minimum (`MinVisibleItems`, else
+/// [`DEFAULT_MIN_VISIBLE_ITEMS`]); `None` when the group has nothing to shrink.
+pub fn shrinkable(group: &RibbonGroup) -> Option<Shrinkable> {
+    group.items.iter().enumerate().find_map(|(item, it)| {
+        let min = it.min_visible.unwrap_or(DEFAULT_MIN_VISIBLE_ITEMS).max(1);
+        (it.visible && it.is_inline_gallery() && it.options.len() > min).then_some(Shrinkable { item, full: it.options.len(), min })
+    })
+}
+
+/// A tab's plan: each group's size level and, for a group with a shrinkable inline gallery, how many
+/// of its items stay visible (`None` = all of them).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub sizes: Vec<GroupSize>,
+    pub caps: Vec<Option<usize>>,
+}
+
+/// The scaling sequence of a tab, like Office's: first the in-ribbon galleries lose items one by one
+/// (right-most group first, down to their minimum), then the policy's steps run in order (large
+/// controls become medium / small), then - so a tab always ends up fitting - the right-most group not
+/// yet collapsed folds into its chip, one by one. `fits` is asked after every single step and the
+/// first plan it accepts wins. A step never makes a group larger; a collapsed group shows all its
+/// items again in its popover.
+pub fn plan(groups: &[RibbonGroup], policy: &ScalingPolicy, fits: impl Fn(&[GroupSize], &[Option<usize>]) -> bool) -> Plan {
     let mut sizes = vec![GroupSize::Large; groups.len()];
     for s in &policy.ideal {
         if let Some(i) = groups.iter().position(|g| g.id == s.group) {
             sizes[i] = s.size;
         }
     }
-    if fits(&sizes) {
-        return sizes;
+    let mut caps: Vec<Option<usize>> = vec![None; groups.len()];
+    let done = |sizes: Vec<GroupSize>, mut caps: Vec<Option<usize>>| {
+        for (c, s) in caps.iter_mut().zip(&sizes) {
+            if *s == GroupSize::Collapsed {
+                *c = None;
+            }
+        }
+        Plan { sizes, caps }
+    };
+    if fits(&sizes, &caps) {
+        return done(sizes, caps);
     }
+    // 1. Galleries, right to left, one item at a time.
+    for i in (0..groups.len()).rev() {
+        let Some(sh) = shrinkable(&groups[i]).filter(|_| sizes[i] != GroupSize::Collapsed) else { continue };
+        for cap in (sh.min..sh.full).rev() {
+            caps[i] = Some(cap);
+            if fits(&sizes, &caps) {
+                return done(sizes, caps);
+            }
+        }
+    }
+    // 2. The policy's steps.
     for s in &policy.steps {
         let Some(i) = groups.iter().position(|g| g.id == s.group) else { continue };
         if s.size > sizes[i] {
             sizes[i] = s.size;
-            if fits(&sizes) {
-                return sizes;
+            if fits(&sizes, &caps) {
+                return done(sizes, caps);
             }
         }
     }
+    // 3. The automatic tail: fold the right-most group not yet folded.
     for i in (0..groups.len()).rev() {
         if sizes[i] != GroupSize::Collapsed {
             sizes[i] = GroupSize::Collapsed;
-            if fits(&sizes) {
-                return sizes;
+            if fits(&sizes, &caps) {
+                return done(sizes, caps);
             }
         }
     }
-    sizes
+    done(sizes, caps)
+}
+
+/// Shows only `cap` items of the group's shrinkable inline gallery in `items` (the group's items at
+/// some size level; indices are the same).
+pub fn cap_gallery(items: &mut [RibbonItem], group: &RibbonGroup, cap: Option<usize>) {
+    if let (Some(cap), Some(sh)) = (cap, shrinkable(group)) {
+        if let Some(it) = items.get_mut(sh.item) {
+            it.visible_cap = Some(cap);
+        }
+    }
 }
 
 /// The group's items as they look at `size` - borrowed unchanged when nothing changes (`Large`
@@ -449,6 +510,7 @@ fn custom(items: &[RibbonItem], level: &LevelDefinition) -> Vec<RibbonItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ribbon::RibbonOption;
 
     fn group(id: &str, items: Vec<RibbonItem>) -> RibbonGroup {
         RibbonGroup::new(id, id, items)
@@ -480,7 +542,7 @@ mod tests {
                 let total: f32 = s.iter().enumerate().map(|(i, s)| if *s == GroupSize::Collapsed { folded[i] } else { natural[i] }).sum();
                 total <= avail - 1.0
             };
-            let sizes = plan(&groups, &ScalingPolicy::default(), fits);
+            let sizes = plan(&groups, &ScalingPolicy::default(), |s, _| fits(s)).sizes;
             let k = sizes.iter().filter(|s| **s == GroupSize::Collapsed).count();
             assert_eq!(k, legacy_k(&natural, &folded, avail), "at {avail}");
             // The folded ones are the right-most, contiguous.
@@ -510,7 +572,7 @@ mod tests {
                 GroupSize::Collapsed => 50.0,
             }
         };
-        let run = |avail: f32| plan(&groups, &policy, |s: &[GroupSize]| s.iter().enumerate().map(|(i, s)| width(i, *s)).sum::<f32>() <= avail);
+        let run = |avail: f32| plan(&groups, &policy, |s: &[GroupSize], _: &[Option<usize>]| s.iter().enumerate().map(|(i, s)| width(i, *s)).sum::<f32>() <= avail).sizes;
         assert_eq!(run(1000.0), [GroupSize::Large; 3]);
         assert_eq!(run(430.0), [GroupSize::Large, GroupSize::Large, GroupSize::Medium]);
         assert_eq!(run(350.0), [GroupSize::Large, GroupSize::Small, GroupSize::Medium]);
@@ -524,7 +586,7 @@ mod tests {
     fn ideal_sizes_are_the_starting_point() {
         let groups = vec![group("a", vec![b("x")]), group("b", vec![b("y")])];
         let policy = ScalingPolicy { ideal: vec![ScaleStep { group: "b".into(), size: GroupSize::Medium }], steps: vec![] };
-        assert_eq!(plan(&groups, &policy, |_| true), [GroupSize::Large, GroupSize::Medium]);
+        assert_eq!(plan(&groups, &policy, |_, _| true).sizes, [GroupSize::Large, GroupSize::Medium]);
     }
 
     #[test]
@@ -598,6 +660,75 @@ mod tests {
         // A level the definition does not give falls back to Auto.
         let s = items_at(&g, GroupSize::Small);
         assert!(s.iter().all(|i| i.visible));
+    }
+
+    fn styles(n: usize, min: Option<usize>) -> RibbonItem {
+        let options = (0..n).map(|i| RibbonOption::new(format!("s{i}"), format!("Style {i}"))).collect();
+        let mut it = RibbonItem::gallery("styles", options);
+        it.min_visible = min;
+        it
+    }
+
+    /// Groups: clipboard (100), font (150), styles (a gallery of 6 chips, 40 each, plus 10), edit (60).
+    /// Collapsed chips are 20 wide; a Medium step shrinks clipboard to 80.
+    fn tab() -> (Vec<RibbonGroup>, ScalingPolicy) {
+        let groups = vec![group("clip", vec![b("a")]), group("font", vec![b("b")]), group("styles", vec![styles(6, None)]), group("edit", vec![b("c")])];
+        let policy = ScalingPolicy { ideal: vec![], steps: vec![ScaleStep { group: "clip".into(), size: GroupSize::Medium }] };
+        (groups, policy)
+    }
+
+    fn tab_fits(avail: f32) -> impl Fn(&[GroupSize], &[Option<usize>]) -> bool {
+        move |s, caps| {
+            let w = |i: usize| -> f32 {
+                match (i, s[i]) {
+                    (_, GroupSize::Collapsed) => 20.0,
+                    (0, GroupSize::Large) => 100.0,
+                    (0, _) => 80.0,
+                    (1, _) => 150.0,
+                    (2, _) => 10.0 + 40.0 * caps[2].unwrap_or(6) as f32,
+                    _ => 60.0,
+                }
+            };
+            (0..4).map(w).sum::<f32>() <= avail
+        }
+    }
+
+    #[test]
+    fn galleries_shrink_first_then_policy_steps_then_groups_collapse() {
+        let (groups, policy) = tab();
+        let run = |avail: f32| plan(&groups, &policy, tab_fits(avail));
+        let l = GroupSize::Large;
+        // Natural width 100 + 150 + 250 + 60 = 560: everything fits.
+        assert_eq!(run(560.0), Plan { sizes: vec![l; 4], caps: vec![None; 4] });
+        // One item at a time off the gallery, before anything else changes.
+        assert_eq!(run(520.0), Plan { sizes: vec![l; 4], caps: vec![None, None, Some(5), None] });
+        assert_eq!(run(440.0), Plan { sizes: vec![l; 4], caps: vec![None, None, Some(3), None] });
+        // The gallery is at its minimum (3 items): now the policy's Medium step.
+        assert_eq!(run(420.0), Plan { sizes: vec![GroupSize::Medium, l, l, l], caps: vec![None, None, Some(3), None] });
+        // Then groups fold right to left; a folded group shows all its items again.
+        assert_eq!(run(380.0), Plan { sizes: vec![GroupSize::Medium, l, l, GroupSize::Collapsed], caps: vec![None, None, Some(3), None] });
+        assert_eq!(run(270.0), Plan { sizes: vec![GroupSize::Medium, l, GroupSize::Collapsed, GroupSize::Collapsed], caps: vec![None; 4] });
+        assert_eq!(run(150.0), Plan { sizes: vec![GroupSize::Medium, GroupSize::Collapsed, GroupSize::Collapsed, GroupSize::Collapsed], caps: vec![None; 4] });
+    }
+
+    #[test]
+    fn a_gallery_never_goes_below_its_author_minimum() {
+        let g = group("styles", vec![styles(6, Some(5))]);
+        assert_eq!(shrinkable(&g), Some(Shrinkable { item: 0, full: 6, min: 5 }));
+        let fits = |_: &[GroupSize], caps: &[Option<usize>]| caps[0].is_some_and(|c| c <= 2);
+        // Never fits, so the gallery goes to its minimum and the group folds.
+        assert_eq!(plan(std::slice::from_ref(&g), &ScalingPolicy::default(), fits), Plan { sizes: vec![GroupSize::Collapsed], caps: vec![None] });
+        // A gallery already at (or under) its minimum has nothing to shrink; grids and buttons neither.
+        assert_eq!(shrinkable(&group("s", vec![styles(3, None)])), None);
+        assert_eq!(shrinkable(&group("s", vec![b("a")])), None);
+    }
+
+    #[test]
+    fn a_capped_gallery_only_marks_the_shrinkable_item() {
+        let g = group("styles", vec![b("a"), styles(6, None)]);
+        let mut items = g.items.clone();
+        cap_gallery(&mut items, &g, Some(4));
+        assert_eq!((items[0].visible_cap, items[1].visible_cap), (None, Some(4)));
     }
 
     #[test]

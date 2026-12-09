@@ -684,7 +684,19 @@ pub struct RibbonItem {
     pub column_break: bool,
     /// Offers « Add to the quick access toolbar » on a right click.
     pub qat:         bool,
+    /// An inline gallery (no grid) never shrinks below this many visible items when the ribbon
+    /// scales (`MinVisibleItems`); `None` is [`DEFAULT_MIN_VISIBLE_ITEMS`].
+    pub min_visible: Option<usize>,
+    /// How many items of an inline gallery are shown while the ribbon is scaled down (set by the
+    /// layout, `None` = all of them). A capped gallery gets a scroll column and a « more » button.
+    pub visible_cap: Option<usize>,
+    /// The first item shown by a capped inline gallery (its scroll position, kept by the ribbon).
+    pub first_option: usize,
 }
+
+/// The fewest items an inline gallery keeps visible while the ribbon scales down (Office keeps a
+/// few styles before it folds the whole group).
+pub const DEFAULT_MIN_VISIBLE_ITEMS: usize = 3;
 
 impl std::fmt::Debug for RibbonItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -721,6 +733,9 @@ impl RibbonItem {
             key_tip: None,
             column_break: false,
             qat: true,
+            min_visible: None,
+            visible_cap: None,
+            first_option: 0,
         }
     }
 
@@ -836,6 +851,12 @@ impl RibbonItem {
         it
     }
 
+    /// The fewest items an inline gallery keeps visible while the ribbon scales down.
+    pub fn min_visible(mut self, n: usize) -> Self {
+        self.min_visible = Some(n);
+        self
+    }
+
     /// A separator.
     pub fn separator(id: impl Into<String>) -> Self {
         Self::new(id, ItemKind::Separator)
@@ -920,6 +941,16 @@ impl RibbonItem {
     /// A gallery shown as a button opening its grid.
     fn is_drop_down_gallery(&self) -> bool {
         self.kind == ItemKind::Gallery && self.gallery.as_ref().is_some_and(|g| g.display == GalleryDisplay::DropDown)
+    }
+
+    /// A gallery of one row of labelled chips (no grid spec).
+    fn is_inline_gallery(&self) -> bool {
+        self.kind == ItemKind::Gallery && self.gallery.is_none()
+    }
+
+    /// An inline gallery showing only a window of its items (with a scroll column).
+    fn capped_window(&self) -> Option<usize> {
+        self.visible_cap.filter(|cap| self.is_inline_gallery() && *cap < self.options.len())
     }
 
     /// A gallery laid out as a grid inside the group.
@@ -1179,6 +1210,10 @@ fn item_width(c: &dyn Canvas, fonts: &Fonts, it: &RibbonItem) -> f32 {
         ItemKind::NumericField => it.width.unwrap_or(m::NUMERIC_W),
         ItemKind::TextBox => it.width.unwrap_or(m::TEXT_BOX_W),
         ItemKind::Gallery if it.is_grid_gallery() => it.gallery.as_ref().map_or(0.0, grid_gallery_width),
+        ItemKind::Gallery if it.capped_window().is_some() => {
+            let cap = it.capped_window().unwrap_or(1);
+            inline_window_width(c, fonts, it, cap) + m::COLUMN_GAP + m::GALLERY_SCROLL_W
+        }
         ItemKind::Gallery if !it.is_drop_down_gallery() => {
             let n = it.options.len() as f32;
             it.options.iter().map(|o| gallery_option_width(c, fonts, o)).sum::<f32>() + m::COLUMN_GAP * (n - 1.0).max(0.0)
@@ -1226,6 +1261,14 @@ fn item_width(c: &dyn Canvas, fonts: &Fonts, it: &RibbonItem) -> f32 {
     }
 }
 
+/// The width of the widest run of `cap` consecutive chips of an inline gallery: scrolling never
+/// resizes the gallery.
+fn inline_window_width(c: &dyn Canvas, fonts: &Fonts, it: &RibbonItem, cap: usize) -> f32 {
+    let widths: Vec<f32> = it.options.iter().map(|o| gallery_option_width(c, fonts, o)).collect();
+    let cap = cap.clamp(1, widths.len().max(1));
+    widths.windows(cap).map(|w| w.iter().sum::<f32>() + m::COLUMN_GAP * (w.len() as f32 - 1.0)).fold(0.0, f32::max)
+}
+
 fn gallery_option_width(c: &dyn Canvas, fonts: &Fonts, o: &RibbonOption) -> f32 {
     let content = if o.icon.is_some() { m::SMALL_ICON } else { c.measure(&o.label, &fonts.item) };
     m::GALLERY_PAD_X * 2.0 + content + 2.0
@@ -1235,6 +1278,7 @@ fn item_height(it: &RibbonItem, full: f32) -> f32 {
     match it.kind {
         ItemKind::Dropdown | ItemKind::ComboBox | ItemKind::NumericField | ItemKind::TextBox => m::DROPDOWN_H,
         ItemKind::Gallery if it.is_grid_gallery() => full,
+        ItemKind::Gallery if it.capped_window().is_some() => full,
         ItemKind::Gallery if !it.is_drop_down_gallery() => m::GALLERY_H,
         ItemKind::ControlGroup => it.children.iter().filter(|c| c.visible).map(|c| item_height(c, full)).fold(m::SMALL_H, f32::max),
         ItemKind::Box if it.vertical => {
@@ -1318,6 +1362,26 @@ fn place_leaf(c: &dyn Canvas, fonts: &Fonts, it: &RibbonItem, key: ItemKey, rect
                     let t = rect.top + third * p as f32;
                     placed.parts.push(Rect::new(sx, t, rect.right, t + third));
                 }
+            }
+        }
+        ItemKind::Gallery if it.capped_window().is_some() => {
+            let cap = it.capped_window().unwrap_or(1);
+            let first = it.first_option.min(it.options.len().saturating_sub(cap));
+            let mut ox = rect.left;
+            for (i, o) in it.options.iter().enumerate() {
+                if i < first || i >= first + cap {
+                    placed.options.push(Rect::default());
+                    continue;
+                }
+                let w = gallery_option_width(c, fonts, o);
+                placed.options.push(Rect::new(ox, rect.top, ox + w, (rect.top + m::GALLERY_H).min(rect.bottom)));
+                ox += w + m::COLUMN_GAP;
+            }
+            let sx = rect.right - m::GALLERY_SCROLL_W;
+            let third = (rect.bottom - rect.top) / 3.0;
+            for p in 0..3 {
+                let t = rect.top + third * p as f32;
+                placed.parts.push(Rect::new(sx, t, rect.right, t + third));
             }
         }
         ItemKind::Gallery if !it.is_drop_down_gallery() => {
@@ -1491,27 +1555,30 @@ fn layout_row_scaled(c: &dyn Canvas, fonts: &Fonts, groups: &[RibbonGroup], poli
     let n = groups.len();
     let avail = (rect.right - rect.left) - m::EDGE_PAD * 2.0;
     let folded: Vec<f32> = groups.iter().enumerate().map(|(i, g)| chip_width(c, fonts, g, i + 1 < n)).collect();
-    // Each group's width at each level, measured once.
-    let widths: Vec<[f32; 4]> = groups
-        .iter()
-        .enumerate()
-        .map(|(i, g)| {
-            let mut w = [0.0; 4];
-            for (k, s) in GroupSize::ALL.iter().enumerate() {
-                w[k] = if *s == GroupSize::Collapsed {
-                    folded[i]
-                } else {
-                    let shown = RibbonGroup { items: scaling::items_at(g, *s).into_owned(), ..g.clone() };
-                    group_width(c, fonts, &shown, i + 1 < n)
-                };
-            }
-            w
-        })
-        .collect();
-    let level = |s: GroupSize| GroupSize::ALL.iter().position(|x| *x == s).unwrap_or(0);
-    let sizes = scaling::plan(groups, policy, |sizes| sizes.iter().enumerate().map(|(i, s)| widths[i][level(*s)]).sum::<f32>() <= avail - 1.0);
-    let shown: Vec<RibbonGroup> = groups.iter().zip(&sizes).map(|(g, s)| RibbonGroup { items: scaling::items_at(g, *s).into_owned(), ..g.clone() }).collect();
-    (place_row(c, fonts, &shown, &sizes, &folded, rect), shown)
+    // A group's width at a size level with a gallery cap, measured once.
+    /// (group, size level, gallery cap) -> width.
+    type WidthKey = (usize, usize, Option<usize>);
+    let memo: RefCell<std::collections::HashMap<WidthKey, f32>> = RefCell::new(std::collections::HashMap::new());
+    let shown_at = |i: usize, s: GroupSize, cap: Option<usize>| -> RibbonGroup {
+        let mut items = scaling::items_at(&groups[i], s).into_owned();
+        scaling::cap_gallery(&mut items, &groups[i], cap);
+        RibbonGroup { items, ..groups[i].clone() }
+    };
+    let width = |i: usize, s: GroupSize, cap: Option<usize>| -> f32 {
+        if s == GroupSize::Collapsed {
+            return folded[i];
+        }
+        let key = (i, GroupSize::ALL.iter().position(|x| *x == s).unwrap_or(0), cap);
+        if let Some(w) = memo.borrow().get(&key) {
+            return *w;
+        }
+        let w = group_width(c, fonts, &shown_at(i, s, cap), i + 1 < n);
+        memo.borrow_mut().insert(key, w);
+        w
+    };
+    let plan = scaling::plan(groups, policy, |sizes, caps| (0..n).map(|i| width(i, sizes[i], caps[i])).sum::<f32>() <= avail - 1.0);
+    let shown: Vec<RibbonGroup> = (0..n).map(|i| shown_at(i, plan.sizes[i], plan.caps[i])).collect();
+    (place_row(c, fonts, &shown, &plan.sizes, &folded, rect), shown)
 }
 
 /// The simplified row: every group's controls on one line (large ones made small, labels kept
@@ -1685,6 +1752,9 @@ fn paint_item(c: &dyn Canvas, col: &Colors, fonts: &Fonts, it: &RibbonItem, p: &
         ItemKind::Gallery if it.is_grid_gallery() => paint_grid_gallery(c, col, fonts, it, p, look),
         ItemKind::Gallery if !it.is_drop_down_gallery() => {
             for (i, (o, or)) in it.options.iter().zip(&p.options).enumerate() {
+                if or.right <= or.left {
+                    continue;
+                }
                 let hot = !dead && is(look.hot, Target::Option(p.key, i));
                 if hot {
                     c.fill_rounded(or, m::ITEM_RADIUS, &col.hover);
@@ -1696,6 +1766,7 @@ fn paint_item(c: &dyn Canvas, col: &Colors, fonts: &Fonts, it: &RibbonItem, p: &
                     None => c.text(&o.label, or, &fonts.item, &ink, true),
                 }
             }
+            paint_gallery_parts(c, col, it, p, look);
         }
         _ => {
             // The surface: active tint, else hover (or open menu).
@@ -1857,6 +1928,12 @@ fn paint_grid_gallery(c: &dyn Canvas, col: &Colors, fonts: &Fonts, it: &RibbonIt
         let cell = panel::Cell { value: o.value.clone(), label: o.label.clone(), icon: o.icon.clone(), color: o.color, selected: it.value.as_deref() == Some(o.value.as_str()), render: it.cell_render.clone() };
         panel::paint_cell(c, &cell, *or, hot, &fonts.item, col.accent);
     }
+    paint_gallery_parts(c, col, it, p, look);
+}
+
+/// A gallery's scroll column: scroll up, scroll down, « more ».
+fn paint_gallery_parts(c: &dyn Canvas, col: &Colors, it: &RibbonItem, p: &PlacedItem, look: Look) {
+    let dead = it.disabled;
     if let (Some(first), Some(last)) = (p.parts.first(), p.parts.last()) {
         let column = Rect::new(first.left, first.top, last.right, last.bottom);
         c.stroke_rounded(&column, m::ITEM_RADIUS, &col.border);
@@ -2432,6 +2509,8 @@ impl Ribbon {
             for it in items.iter_mut() {
                 if let (Some(g), Some(r)) = (it.gallery.as_mut(), rows.get(&it.id)) {
                     g.first_row = *r;
+                } else if let (true, Some(r)) = (it.is_inline_gallery(), rows.get(&it.id)) {
+                    it.first_option = *r;
                 }
                 if let Some((id, text)) = edit {
                     if it.id == id {
@@ -2517,7 +2596,7 @@ impl Ribbon {
             layout_simplified(c, &fonts, &groups, row_rect)
         } else {
             let policy = cur.map(|i| self.tabs[i].scaling.clone()).unwrap_or_default();
-            if policy.is_auto() && groups.iter().all(|g| g.size == SizeDefinition::Auto) {
+            if policy.is_auto() && groups.iter().all(|g| g.size == SizeDefinition::Auto && scaling::shrinkable(g).is_none()) {
                 (layout_row(c, &fonts, &groups, row_rect), groups)
             } else {
                 layout_row_scaled(c, &fonts, &groups, &policy, row_rect)
@@ -2618,7 +2697,7 @@ impl Ribbon {
             self.hover_float(c, area, mx, my, f.wheel_dip().1);
             // The wheel over an in-ribbon gallery scrolls its rows.
             if let Some(Target::Option(k, _) | Target::Part(k, _) | Target::Item(k)) = hot {
-                if let Some(it) = item_of(&groups, k).filter(|it| it.is_grid_gallery()) {
+                if let Some(it) = item_of(&groups, k).filter(|it| it.is_grid_gallery() || it.capped_window().is_some()) {
                     let (_, wy) = f.wheel_dip();
                     if wy != 0.0 && !host::wheel_claimed() {
                         host::claim_wheel();
@@ -2859,6 +2938,12 @@ impl Ribbon {
     }
 
     fn scroll_gallery(&mut self, it: &RibbonItem, delta: i32) {
+        if let Some(cap) = it.capped_window() {
+            let max = it.options.len().saturating_sub(cap);
+            let first = self.gallery_rows.entry(it.id.clone()).or_insert(0);
+            *first = (*first as i32 + delta).clamp(0, max as i32) as usize;
+            return;
+        }
         let Some(spec) = &it.gallery else { return };
         let cols = spec.columns.max(1);
         let max = it.options.len().div_ceil(cols).saturating_sub(spec.rows.max(1));
@@ -3938,7 +4023,8 @@ fn gallery_sections(it: &RibbonItem) -> Vec<(Option<String>, Vec<panel::Cell>)> 
 }
 
 fn gallery_panel(it: &RibbonItem, key: Target, anchor: Rect, _texts: &RibbonTexts) -> Float {
-    let spec = it.gallery.clone().unwrap_or_default();
+    // An inline gallery opens its items as a wide two-column list of labelled cells.
+    let spec = it.gallery.clone().unwrap_or(GallerySpec { columns: 2, item_w: 128.0, item_h: 32.0, ..GallerySpec::default() });
     let mut rows = Vec::new();
     let mut owners = Vec::new();
     for (header, cells) in gallery_sections(it) {
