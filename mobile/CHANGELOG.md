@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to the **Kubuno mobile Rust crates** (`kubuno-mobile-render`, `kubuno-mobile-account`,
+`kubuno-mobile-signin`, `kubuno-mobile-shell-android`, `kubuno-mobile-shell-ios`) are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
+project adheres to [Semantic Versioning](https://semver.org/). The crates are consumed by the modules' `mobile/`
+workspaces as git dependencies pinned on a `mobile-vX.Y.Z` tag of this repository.
+
+## [Unreleased]
+
+## [0.1.1-alpha] - 2026-12-09
+
+### Added
+- First tagged release of the Rust mobile client: the portable renderer (`.kbview`/`.kbcontrol` laid out with taffy
+  and painted on the CPU with tiny-skia, sharing its raster engine with the desktop through `kubuno-render-core`),
+  the account and sign-in flow, and the Android (NativeActivity) and iOS (winit) shells.
+- Modules can now depend on these crates through the `mobile-v0.1.1-alpha` tag instead of a sibling checkout of
+  this repository.
