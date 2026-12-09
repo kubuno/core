@@ -3,7 +3,9 @@
 #
 #   bash <core>/mobile/android/kubuno-mobile-shell-android/java/build-apk.sh [cargo apk build arguments]
 #
-# Run it from the Android crate of the app (the demo shell, or a module's `kubuno-<id>-mobile-android`): it
+# Run it from the Android crate of the app (the demo shell, or a module's `kubuno-<id>-mobile-android`). A module
+# repository has no core checkout: it commits a tiny wrapper (`mobile/android/build-apk.sh`) that finds this script in
+# the shell crate cargo fetched (`cargo metadata`) and runs it. The script:
 #   1. compiles java/com/kubuno/mobile/KubunoActivity.java to classes.dex (javac + d8),
 #   2. runs `cargo apk build` with the arguments you give (cargo-apk cannot package Java),
 #   3. adds classes.dex to each APK that build wrote, then zipaligns and signs it again.
@@ -39,7 +41,14 @@ tools="$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
 [ -f "$platform/android.jar" ] && [ -x "$tools/aapt$exe" ] || { echo "build-apk: no Android SDK platform / build-tools under ANDROID_HOME=$ANDROID_HOME" >&2; exit 1; }
 export PATH="$JAVA_HOME/bin:$PATH"
 
-target="${CARGO_TARGET_DIR:-target}"
+# Where cargo writes the APKs: CARGO_TARGET_DIR, else the workspace's target directory (a crate of a workspace does
+# not build into its own `target/`).
+target="${CARGO_TARGET_DIR:-}"
+if [ -z "$target" ]; then
+  target="$(cargo metadata --format-version 1 --no-deps 2>/dev/null | grep -o '"target_directory":"[^"]*"' | head -n 1 \
+    | sed 's/^"target_directory":"//; s/"$//; s/\\\\/\//g')"
+  target="${target:-target}"
+fi
 work="$target/kubuno-java"
 rm -rf "$work"; mkdir -p "$work/classes"
 

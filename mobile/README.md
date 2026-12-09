@@ -1,9 +1,11 @@
 # Kubuno - Mobile foundation
 
-The libraries every Kubuno mobile app shares: the API client, the device accounts, the UI component library, the
-in-app viewers and the conformance-vector runner. The apps themselves live in their module's repository, under
-`<module>/mobile/` (Drive in `kubuno/drive`, Mail in `kubuno/mail`, and so on), and consume these libraries as
-published Maven artifacts.
+The foundation of the Kubuno mobile apps. The apps are **Rust apps** (UI in `.kbview` screens, rendered by a portable
+engine) built on the shared engine, the shells and the platform services described below; they live in their module's
+repository, under `<module>/mobile/` (today: chat, drive, mail, maps, office, photos) and depend on the crates of this
+folder by git tag (`mobile-v<version>`). The Kotlin / Compose libraries (`core-api`, `core-account`, `core-ui`,
+`core-viewer`, `core-vectors`) are the **legacy** stack: they are kept, and still published as Maven artifacts, only
+while the apps finish migrating to the Rust engine, then they go away.
 
 This folder used to be the separate `kubuno/mobile` repository; it moved here in October 2026 with its history
 (each app moved to its module's repository the same way).
@@ -25,7 +27,7 @@ override. The Kotlin/JVM libraries all sit in `android/` today (the conversion t
 
 ## Rust engine and shells (Visual Studio)
 
-Alongside the Kotlin libraries, `mobile/` hosts the **shared engine of the Rust mobile apps**, built from Visual
+`mobile/` hosts the **shared engine of the Rust mobile apps**, built from Visual
 Studio exactly like Kubuno Desktop (one Cargo workspace, `.rsproj` per crate, `common/` + per-OS folders) - Path B of
 the study `vskubuno/docs/MOBILE-RUST-FEASIBILITY.md`: the UI is a set of `.kbview` screens rendered by a portable Rust
 engine, no Java/Kotlin UI, no webview - the same "one view language, native renderers" identity as web and desktop.
@@ -68,7 +70,7 @@ cd mobile/android/kubuno-mobile-shell-android
 bash java/build-apk.sh --target x86_64-linux-android     # emulator; aarch64-linux-android for devices (see "Android Java glue")
 ```
 
-The Kotlin libraries and the Rust engine coexist during the migration: Gradle ignores `Cargo.toml`, Cargo ignores
+The legacy Kotlin libraries and the Rust engine coexist during the migration: Gradle ignores `Cargo.toml`, Cargo ignores
 Gradle's build files.
 
 ## Platform services
@@ -112,6 +114,16 @@ the shell reads them when the activity resumes (the system delivers both before 
 bash <core>/mobile/android/kubuno-mobile-shell-android/java/build-apk.sh --target aarch64-linux-android   # [--release]
 ```
 
+**From a module repository** (no core checkout): the module commits `mobile/android/build-apk.sh`, a copy of
+`java/module-build-apk.sh`. It runs `cargo metadata` to find the shell crate cargo fetched for the pinned tag, then runs
+that crate's `java/build-apk.sh` from the module's Android crate:
+
+```bash
+bash mobile/android/build-apk.sh --target aarch64-linux-android   # [--release]; KUBUNO_SHELL_DIR overrides the discovery
+```
+
+The glue exists from the tag `mobile-v0.1.3-alpha` on; a module pinned to an older tag gets a clear error.
+
 It compiles the class to `classes.dex` (javac + d8), runs `cargo apk build` with your arguments, then adds the dex to the APK
 and zipaligns and signs it again (debug key, or `CARGO_APK_RELEASE_KEYSTORE` with `--release`). Every module's Android crate
 needs, in its cargo-apk metadata:
@@ -138,7 +150,9 @@ forwards `onNewIntent`). The iOS `Info.plist` needs
 Contracts are tested with the doubles (`ScriptedPicker`, `ScriptedCamera`, `RecordingExport`, `RecordingNotifier`,
 `MemoryClipboard`, `FixedStorage`); the OS implementations are compile-checked on the CI targets and need a device.
 
-## The libraries
+## The legacy Kotlin libraries
+
+Kept during the migration to the Rust apps; new work goes to the Rust crates above.
 
 Coordinates: `com.kubuno.mobile:<name>:<version>`, version = `kubunoMobileVersion` in `gradle.properties`.
 
