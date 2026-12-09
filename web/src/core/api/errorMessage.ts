@@ -24,6 +24,8 @@
  * For callers that already pick their fallback at the point of use - a toast, a
  * banner with its own wording. Same reading rules as {@link apiErrorMessage}.
  */
+import { localizeServerMessage } from './serverMessages'
+
 export function apiErrorDetail(err: unknown): string | undefined {
   const e = err as {
     message?:  string
@@ -31,7 +33,7 @@ export function apiErrorDetail(err: unknown): string | undefined {
   }
   const data = e?.response?.data
   const msg = data?.message ?? data?.error ?? e?.message
-  return msg && msg.trim() !== '' ? msg : undefined
+  return msg && msg.trim() !== '' ? localizeServerMessage(msg) : undefined
 }
 
 export function apiErrorMessage(err: unknown, fallback: string): string {
@@ -41,5 +43,5 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
   }
   const data = e?.response?.data
   const msg = data?.message ?? data?.error ?? e?.message
-  return msg && msg.trim() !== '' ? msg : fallback
+  return msg && msg.trim() !== '' ? localizeServerMessage(msg) : fallback
 }

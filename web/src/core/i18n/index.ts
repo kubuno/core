@@ -6,6 +6,7 @@ import { initReactI18next } from 'react-i18next'
 // cf. LOCALE_LOADERS plus bas - pour ne garder en mémoire que la langue active.
 import en from './locales/en/core.json'
 import { getPublicConfig } from '../api/publicConfig'
+import { ensureServerMessages } from '../api/serverMessages'
 
 export interface LanguageDef { code: string; label: string; flag: string }
 
@@ -131,6 +132,7 @@ const _coreLocales: Record<string, Record<string, unknown>> = {}
  * l'affichage des composants déjà montés.
  */
 export async function loadLocale(lng: string): Promise<void> {
+  void ensureServerMessages(lng)
   if (lng === 'en' || _coreLocales[lng] || !LOCALE_LOADERS[lng]) return
   try {
     const m = await LOCALE_LOADERS[lng]()

@@ -2,6 +2,7 @@ import axios, { type AxiosError } from 'axios'
 import { requestReauth } from '../store/reauthStore'
 import { invalidatePublicConfig } from './publicConfig'
 import { clearSignedUrlCache } from './signedUrl'
+import { localizeServerMessage } from './serverMessages'
 
 export const api = axios.create({
   baseURL: '/api/v1',
@@ -38,6 +39,11 @@ api.interceptors.response.use(
     const url    = String(response.config.url ?? '')
     if (method !== 'get' && /(^|\/)(admin\/)?settings/.test(url)) {
       invalidatePublicConfig()
+    }
+    // The server's own sentences are English; show them in the user's language.
+    const body = response.data as { message?: unknown } | null
+    if (body && typeof body === 'object' && typeof body.message === 'string') {
+      body.message = localizeServerMessage(body.message)
     }
     return response
   },
@@ -126,7 +132,7 @@ api.interceptors.response.use(
 function normalizeError(error: AxiosError): { message: string; code: string } {
   const data = error.response?.data as { message?: string; error?: string } | undefined
   return {
-    message: data?.message ?? error.message ?? 'Unknown error',
+    message: localizeServerMessage(data?.message ?? error.message ?? 'Unknown error'),
     code: data?.error ?? 'UNKNOWN',
   }
 }
