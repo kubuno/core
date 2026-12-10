@@ -1410,3 +1410,18 @@ available there yet: reminder notifications and the iCalendar file dialogs (M5 s
 title-bar container is resized to the band and the buttons keep their native x and size; re-applied every frame because
 AppKit resets it on resize), and the application menu is named after the app (`Platform::set_app_name`). Measured
 with `KUBUNO_CAPTURE_NATIVE_CHROME`: buttons at y = 25 pt in a 64 pt band.
+
+**M7 chat (2026-12-10).** Kubuno Chat opens its real window on Linux and macOS, with the calendar's method: the views, user
+controls, message thread and resources moved to `chat/desktop/common/kubuno-chat-desktop-ui` (the only Win32 code left in
+it is the `kubuno://` hand-off, `cfg(windows)`), run by the Windows, Linux and macOS entry points; `--text` keeps the text
+UI. Built on `desktop-v0.1.11-alpha`, no framework change needed. Verified live with `KUBUNO_CAPTURE_FRAME`: Linux under
+Xvfb (X11) and macOS (arm64, AppKit). On macOS `KUBUNO_CAPTURE_NATIVE_CHROME` shows the native traffic lights (x = 9 / 32 /
+55 pt, 14x14, y = 25 pt in the 64 pt band, no Kubuno caption buttons) and the native menu bar named "Kubuno Chat". Not
+available there yet (M5 services): the `kubuno://` URL handler and single instance, notifications, file dialogs. Note: the
+`.kbres` set registers on its first accessor call, so the portable window calls `Resources::app_title()` before building
+the view (else the title bar showed the executable name).
+
+**M7 maps (2026-12-10).** Same for Kubuno Maps (`maps/desktop/common/kubuno-maps-desktop-ui`, no Win32 code at all): the
+window with the OpenFreeMap tiles (downloaded and cached by `kubuno-maps-desktop-common`) renders on Linux (X11, Xvfb) and
+macOS; both read the local zone through `localtime_r`. macOS: same native chrome measurements as Chat, menu bar named
+"Kubuno Maps". Not available there yet (M5 services): file dialogs, notifications.
