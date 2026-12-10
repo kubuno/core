@@ -80,10 +80,7 @@ pub fn is_blocked(method: &Method, path: &str) -> bool {
     }
     // Remote storage mounts (SMB / WebDAV / SFTP / S3 ...) driven by modules
     // through the internal API.
-    if under("/internal/storage/mounts") || under("/internal/storage/smb-shares") {
-        return true;
-    }
-    false
+    under("/internal/storage/mounts") || under("/internal/storage/smb-shares")
 }
 
 /// Layer: answers `403` with a stable code when the demo forbids the request.

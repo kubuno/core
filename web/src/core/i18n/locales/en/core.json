@@ -81,6 +81,8 @@
     "about": "About Kubuno"
   },
   "shell": {
+    "demo_badge": "Demo",
+    "demo_body": "fictional data, accounts deleted after 24 hours. External connections are disabled.",
     "maintenance_global_title": "Maintenance in progress",
     "maintenance_global_body": "A maintenance operation is running on the instance. Some features may be temporarily unavailable.",
     "maintenance_module_title": "Maintenance in progress",
@@ -472,6 +474,8 @@
     "notif_core_totp": "TOTP (authenticator app)"
   },
   "admin": {
+    "demo_disabled_title": "Disabled in the demo",
+    "demo_disabled_body": "This section connects the instance to external services (identity providers, mail relay, remote databases, module catalogue...). It is turned off in the public demo.",
     "tab_dashboard": "Dashboard",
     "tab_users": "Users",
     "tab_groups": "Groups",

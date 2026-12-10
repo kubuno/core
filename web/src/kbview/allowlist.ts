@@ -171,6 +171,7 @@ export const KBVIEW_ALLOWLIST: readonly AllowEntry[] = [
     { kind: 'property-web-only', element, member: 'AccessibleModal', reason: 'Web aria-modal: a dialog drawn inside the page keeps screen readers in it. Desktop dialogs are windows, modal by the window manager.' },
   ]),
   { kind: 'property-web-only', element: '*', level: 'Control', member: 'AccessibleHidden', reason: 'Web aria-hidden: an element hidden from screen readers (a decorative backdrop). Desktop controls leave the accessibility tree with AccessibleRole None.' },
+  { kind: 'property-web-only', element: 'TextField', member: 'Bare', reason: 'Web only: a chrome-less field (no frame or background, only the focus stroke) for title and search lines such as the floating search pill of a map. Proposed for the desktop TextField.' },
   ...(['InputType', 'AutoComplete'] as const).map((member): AllowEntry => ({ kind: 'property-web-only', element: 'TextField', member, reason: 'Web: the input type (password, email… - the masked field and the phone keyboards) and the browser\'s autofill token. The desktop masks with UseSystemPasswordChar (not on the web yet).' })),
   { kind: 'property-web-only', element: 'Button', member: 'ButtonType', reason: 'Web: a submit or reset button of its form (HTML button type). WinForms marks the form\'s AcceptButton / CancelButton instead.' },
   // ── WV-5b navigation elements ──

@@ -81,6 +81,8 @@
     "about": "À propos de Kubuno"
   },
   "shell": {
+    "demo_badge": "Démo",
+    "demo_body": "données fictives, comptes supprimés après 24 heures. Les connexions externes sont désactivées.",
     "maintenance_global_title": "Maintenance en cours",
     "maintenance_global_body": "Une opération de maintenance est en cours sur l'instance. Certaines fonctionnalités peuvent être temporairement indisponibles.",
     "maintenance_module_title": "Maintenance en cours",
@@ -476,6 +478,8 @@
     "notif_core_totp": "TOTP (application d'authentification)"
   },
   "admin": {
+    "demo_disabled_title": "Désactivé dans la démo",
+    "demo_disabled_body": "Cette section relie l'instance à des services externes (fournisseurs d'identité, relais mail, bases distantes, catalogue de modules...). Elle est désactivée dans la démo publique.",
     "tab_dashboard": "Tableau de bord",
     "tab_users": "Utilisateurs",
     "tab_groups": "Groupes",

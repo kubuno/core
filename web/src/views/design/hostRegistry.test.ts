@@ -7,7 +7,7 @@ import { CompilerWasm, ViewCompiler } from '../../../packages/views-compiler/src
 import { decodeHostMessage, withHostRegistry } from './protocol'
 
 const FRONTEND = resolve(__dirname, '..', '..', '..')
-const UI_REGISTRY = join(FRONTEND, 'packages', 'ui', 'kbview-registry.web.json')
+const UI_REGISTRY = join(FRONTEND, 'src', 'ui', 'kbview-registry.web.json')
 const WASM = join(FRONTEND, 'packages', 'views-compiler', 'wasm', 'kubuno-views-web.wasm')
 
 /** The project's registry (today's `@kubuno/ui`), and the one a design host built before `HtmlTag` existed carries. */
