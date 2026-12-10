@@ -1429,7 +1429,7 @@ macOS; both read the local zone through `localtime_r`. macOS: same native chrome
 *M7 chat follow-up (2026-12-10).* Two macOS-only differences found on the first chat capture. (1) The sample's newest
 message ends with an emoji: "Apple Color Emoji" (bitmap sbix glyphs, not drawable by the renderer) was in the macOS
 system fallback, so it drew nothing and its tall metrics inflated that line (bubble text pushed down, list preview
-clipped); it is no longer a fallback family (`KUBUNO_FONT_FALLBACK=none` had shown the cause). (2) The Mac's visible
+clipped); it inflated that line (`KUBUNO_FONT_FALLBACK=none` had shown the cause). Fixed in two parts: the renderer now draws the sbix and CBDT bitmap strikes in colour (`kubuno-render-core`'s `render_bitmap`, enabled through its `color-bitmap` feature; strike nearest to the size, scaled into the em box, cached as colour images), so Apple Color Emoji is back in the fallback list; and a colour-font run no longer takes part in the line box when the line has other text. (2) The Mac's visible
 screen height (806 pt) is below the 864 pt window (800 + 64 title band), so the window opens clamped; anchors are
 defined against the size change and the first layout pass moves nothing, so children anchored to the bottom of a
 docked panel kept their design position (the profile button fell out of the window). Apps should dock such controls

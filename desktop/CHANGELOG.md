@@ -9,9 +9,13 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+### Added
+
+- **Colour emoji on macOS and Linux (and every system whose emoji font is a bitmap font).** The portable renderer now draws the PNG / BGRA bitmap strikes of `sbix` (Apple Color Emoji) and `CBDT` (older Noto Color Emoji): the strike nearest to the pixel size is decoded and scaled into the glyph box, cached like the COLR glyph images and not tinted by the text colour. COLR v0/v1 emoji (Segoe UI Emoji, recent Noto Color Emoji) were already drawn. Without any colour emoji font the character shows the UI font's missing-glyph box, as before.
+
 ### Fixed
 
-- **macOS: text with an emoji no longer gets a taller, blank line.** "Apple Color Emoji" holds bitmap glyphs (sbix) that the portable renderer cannot draw, yet it was in the system font fallback: it drew nothing and its tall vertical metrics inflated the line (a chat bubble pushed its text down, a list preview was clipped). It is no longer a fallback family, so the emoji uses the UI font's missing-glyph box until bitmap emoji are supported.
+- **An emoji no longer makes its line taller.** A run in a colour font is left out of the line box when the line has text in another font (an emoji is drawn into the em box of the text around it); this removes the taller, blank line that macOS showed in chat bubbles and list previews.
 
 ## [0.1.11-alpha] - 2026-12-10
 

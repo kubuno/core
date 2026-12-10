@@ -358,18 +358,25 @@ fn shaped_height(engine: &mut TextEngine, layout: &parley::Layout<RunBrush>) -> 
 /// (baseline from the line's top, height) of a line box as DirectWrite computes it with its default
 /// line spacing: ascent and descent from the OS/2 win metrics, the hhea gap beyond them, the gap
 /// placed ABOVE the line (DirectWrite's convention), the largest of the line's runs; `size` for an
-/// empty line.
+/// empty line. A run in a colour (emoji) font is left out when the line has text in another font: the emoji is drawn
+/// into the em box of the text around it, so it never makes a line taller (a line of emoji only uses their own
+/// metrics).
 fn line_box(engine: &mut TextEngine, line: &parley::Line<'_, RunBrush>, size: f32) -> (f32, f32) {
-    let (mut ascent, mut descent, mut gap, mut any) = (0.0f32, 0.0f32, 0.0f32, false);
+    // (ascent, descent, gap) of the text runs, and of the colour-font runs apart.
+    let mut text = (0.0f32, 0.0f32, 0.0f32, false);
+    let mut emoji = (0.0f32, 0.0f32, 0.0f32, false);
     for item in line.items() {
         let parley::PositionedLayoutItem::GlyphRun(run) = item else { continue };
+        let colour = engine.is_colour_font(run.run().font());
         let m = engine.vertical_metrics(run.run().font());
         let s = run.run().font_size();
-        ascent = ascent.max(m.ascent * s);
-        descent = descent.max(m.descent * s);
-        gap = gap.max(m.line_gap * s);
-        any = true;
+        let acc = if colour { &mut emoji } else { &mut text };
+        acc.0 = acc.0.max(m.ascent * s);
+        acc.1 = acc.1.max(m.descent * s);
+        acc.2 = acc.2.max(m.line_gap * s);
+        acc.3 = true;
     }
+    let (ascent, descent, gap, any) = if text.3 { text } else { emoji };
     if !any {
         let font = engine.ui_font();
         let m = engine.vertical_metrics(&font);
@@ -2227,5 +2234,26 @@ mod emoji_tests {
         assert_eq!(draw("\u{1F44B}", Color::BLACK), black, "deterministic");
         // Plain text in black stays grey.
         assert_eq!(max_chroma(&draw("Ag", Color::BLACK)), 0);
+    }
+}
+
+#[cfg(test)]
+mod emoji_line_tests {
+    use super::*;
+
+    /// An emoji in a line (drawn from a colour font on the systems that have one, else from the text face) never
+    /// makes the line taller, and a line of text keeps the same height with or without it.
+    #[test]
+    fn an_emoji_does_not_change_the_line_height() {
+        let ctx = RasterContext::new();
+        let theme = Theme::light();
+        let formats = TextFormats::new(None);
+        let mut pixmap = Pixmap::new(16, 16).expect("pixmap");
+        let canvas = RasterCanvas::new(&ctx, &mut pixmap, 1.0, &theme, &formats);
+        let format = TextFormat::new("Segoe UI Variable Text", 14.0, 400);
+        let plain = canvas.measure_text("Parfait, on se voit", &format);
+        let with_emoji = canvas.measure_text("Parfait, on se voit \u{1F44D}", &format);
+        assert_eq!(plain.height, with_emoji.height);
+        assert!(with_emoji.width > plain.width);
     }
 }

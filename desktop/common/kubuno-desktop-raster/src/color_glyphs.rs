@@ -1,4 +1,6 @@
-//! Colour glyphs (emoji) for the raster canvas: COLR v0 and v1, painted with tiny-skia.
+//! Colour glyphs (emoji) for the raster canvas: COLR v0 and v1 (Segoe UI Emoji, Noto Color Emoji with outlines), painted
+//! with tiny-skia, and the PNG / BGRA bitmap strikes of `sbix` (Apple Color Emoji) and `CBDT` (older Noto Color Emoji),
+//! the strike nearest to the pixel size decoded and scaled into the glyph box.
 //!
 //! A monochrome glyph is a coverage mask the text brush tints; a colour glyph carries its own
 //! colours and must NOT be tinted. The painter itself (layers, gradients, clip glyphs, transforms,
@@ -6,8 +8,7 @@
 //! shared with the mobile renderer; this module only caches the resulting pixmaps by (font, glyph,
 //! pixel size, subpixel phase, foreground colour) and hands them to the canvas as plain images.
 //!
-//! Fonts with bitmap emoji only (CBDT, sbix) are not handled here: they fall back to the
-//! monochrome path, as before.
+//! A font with neither kind of colour draws monochrome, as before.
 
 use std::collections::HashMap;
 
@@ -43,13 +44,13 @@ pub struct ColorGlyph {
 /// The cache of colour glyphs, and which fonts have any.
 pub struct ColorGlyphCache {
     images: Lru<ColorKey, Option<ColorGlyph>>,
-    /// Whether the font (id, face index) has a COLR table, decided once.
-    has_colr: HashMap<(u64, u32), bool>,
+    /// Whether the font (id, face index) has colour glyphs (a COLR table or sbix / CBDT strikes), decided once.
+    has_colour: HashMap<(u64, u32), bool>,
 }
 
 impl Default for ColorGlyphCache {
     fn default() -> Self {
-        Self { images: Lru::new(COLOR_CACHE_BYTES), has_colr: HashMap::new() }
+        Self { images: Lru::new(COLOR_CACHE_BYTES), has_colour: HashMap::new() }
     }
 }
 
@@ -68,7 +69,7 @@ impl ColorGlyphCache {
         coords: &[NormalizedCoord],
         fg: [u8; 4],
     ) -> Option<ColorGlyph> {
-        let has = *self.has_colr.entry((font_id, index)).or_insert_with(|| color::has_colr(data, index));
+        let has = *self.has_colour.entry((font_id, index)).or_insert_with(|| font_has_colour(data, index));
         if !has {
             return None;
         }
@@ -98,11 +99,21 @@ impl ColorGlyphCache {
     }
 }
 
-/// Renders `glyph` of the font as a colour image, `None` when it has no COLR layers (or none visible).
+/// Renders `glyph` of the font as a colour image (COLR layers, else the bitmap strikes), `None` when it has none.
 fn render(data: &[u8], index: u32, glyph: u32, ppem: f32, dx: f32, coords: &[NormalizedCoord], fg: [u8; 4]) -> Option<ColorGlyph> {
-    let g = color::render_colr(data, index, glyph, ppem, dx, coords, fg)?;
+    let g = color::render_any(data, index, glyph, ppem, dx, coords, fg)?;
     let image = Image::from_premultiplied_rgba(g.width, g.height, g.rgba)?;
     Some(ColorGlyph { image, left: g.left, top: g.top })
+}
+
+/// Whether the font draws any glyph in colour: a COLR table, or colour bitmap strikes (`sbix`, `CBDT`; the
+/// monochrome `EBDT` strikes do not count).
+pub fn font_has_colour(data: &[u8], index: u32) -> bool {
+    if color::has_colr(data, index) {
+        return true;
+    }
+    let Ok(font) = skrifa::FontRef::from_index(data, index) else { return false };
+    matches!(skrifa::MetadataProvider::bitmap_strikes(&font).format(), Some(skrifa::bitmap::BitmapFormat::Sbix | skrifa::bitmap::BitmapFormat::Cbdt))
 }
 
 /// Whether `glyph` of the font has colour layers (COLR v0 or v1).
@@ -160,5 +171,64 @@ mod tests {
         let b = render(&data, 0, glyph, 40.0, 0.25, &[], [0, 0, 0, 255]).expect("b");
         assert_eq!(a.image.pixels(), b.image.pixels());
         assert_eq!((a.left, a.top), (b.left, b.top));
+    }
+}
+
+#[cfg(test)]
+mod bitmap_tests {
+    #[allow(unused_imports)]
+    use skrifa::MetadataProvider;
+
+    use super::*;
+
+    #[test]
+    fn the_bundled_ui_font_has_no_colour_glyphs() {
+        let ui = kubuno_desktop_fonts::ui_face_for_weight(400).data;
+        assert!(!font_has_colour(ui, 0));
+        assert!(!font_has_colour(&[], 0), "unreadable data is not a colour font");
+    }
+
+    /// Apple Color Emoji (sbix, a TrueType collection): the strike nearest to the size is chosen, the image is
+    /// scaled into the em box, drawn in colour, and cached.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn apple_color_emoji_picks_a_strike_and_scales_into_the_em_box() {
+        let Ok(data) = std::fs::read("/System/Library/Fonts/Apple Color Emoji.ttc") else { return };
+        let font = skrifa::FontRef::from_index(&data, 0).expect("font");
+        let glyph = font.charmap().map('\u{1F44D}').expect("thumbs up").to_u32();
+        assert!(font_has_colour(&data, 0));
+        let mut cache = ColorGlyphCache::default();
+        let small = cache.get(7, &data, 0, glyph, 20.0, 0, &[], [0, 0, 0, 255]).expect("20 ppem");
+        let large = cache.get(7, &data, 0, glyph, 40.0, 0, &[], [0, 0, 0, 255]).expect("40 ppem");
+        // The glyph box follows the em: twice the size, about twice the image.
+        let ratio = large.image.height() as f32 / small.image.height() as f32;
+        assert!((1.8..2.2).contains(&ratio), "ratio {ratio}");
+        // It fits the em box (a little taller than the em at most) and sits on the baseline side.
+        assert!(small.image.height() <= 26 && small.image.width() <= 26, "{}x{}", small.image.width(), small.image.height());
+        assert!(small.top < 0, "above the baseline: top {}", small.top);
+        let coloured = small.image.pixels().as_chunks::<4>().0.iter().any(|p| p[3] == 255 && p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]) > 60);
+        assert!(coloured, "drawn in colour");
+        let again = cache.get(7, &data, 0, glyph, 20.0, 0, &[], [0, 0, 0, 255]).expect("cached");
+        assert_eq!(again.image.id(), small.image.id());
+        // Deterministic.
+        let a = render(&data, 0, glyph, 20.0, 0.0, &[], [0, 0, 0, 255]).expect("a");
+        let b = render(&data, 0, glyph, 20.0, 0.0, &[], [0, 0, 0, 255]).expect("b");
+        assert_eq!(a.image.pixels(), b.image.pixels());
+    }
+
+    /// Noto Color Emoji (CBDT, or COLR in recent releases), when installed.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn noto_color_emoji_renders_in_colour_when_installed() {
+        let Some(data) = ["/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", "/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf"]
+            .iter()
+            .find_map(|p| std::fs::read(p).ok())
+        else {
+            return;
+        };
+        let font = skrifa::FontRef::new(&data).expect("font");
+        let glyph = font.charmap().map('\u{1F44D}').expect("thumbs up").to_u32();
+        let g = ColorGlyphCache::default().get(9, &data, 0, glyph, 24.0, 0, &[], [0, 0, 0, 255]).expect("colour glyph");
+        assert!(g.image.width() > 8 && g.top < 0);
     }
 }

@@ -50,6 +50,8 @@ pub struct TextEngine {
     /// The system fallback families registered so far (`None`: not looked up yet), see
     /// [`SYSTEM_FALLBACK`].
     system_fallback: Option<Vec<&'static str>>,
+    /// Whether a font (id, face index) draws colour glyphs (emoji), decided once; see [`TextEngine::is_colour_font`].
+    colour_fonts: HashMap<(u64, u32), bool>,
 }
 
 /// The system families a character the UI font lacks (arrows, symbols) is drawn with, per OS, in
@@ -59,9 +61,7 @@ pub struct TextEngine {
 #[cfg(windows)]
 const SYSTEM_FALLBACK: &[&str] = &["Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI Historic"];
 #[cfg(target_os = "macos")]
-// "Apple Color Emoji" is left out on purpose: it holds bitmap (sbix) glyphs the renderer cannot draw, so it only
-// drew blanks and inflated the line height with its tall vertical metrics.
-const SYSTEM_FALLBACK: &[&str] = &["Apple Symbols", "Arial Unicode MS"];
+const SYSTEM_FALLBACK: &[&str] = &["Apple Symbols", "Arial Unicode MS", "Apple Color Emoji"];
 #[cfg(all(unix, not(target_os = "macos")))]
 const SYSTEM_FALLBACK: &[&str] = &["DejaVu Sans", "Noto Sans Symbols 2", "Noto Sans Symbols", "Noto Sans", "Noto Color Emoji"];
 #[cfg(not(any(windows, unix)))]
@@ -150,6 +150,7 @@ impl TextEngine {
             documents: HashMap::new(),
             ui_chars: HashMap::new(),
             system_fallback: None,
+            colour_fonts: HashMap::new(),
         }
     }
 
@@ -347,6 +348,13 @@ impl TextEngine {
         };
         out.align(alignment, AlignmentOptions::default());
         out
+    }
+
+    /// Whether `font` draws colour glyphs (an emoji font: COLR layers or sbix / CBDT bitmaps). Such a run does not
+    /// take part in the line box (see `canvas::line_box`): an emoji is drawn into the em box of the text around it.
+    pub fn is_colour_font(&mut self, font: &parley::FontData) -> bool {
+        let key = (font.data.id(), font.index);
+        *self.colour_fonts.entry(key).or_insert_with(|| crate::color_glyphs::font_has_colour(font.data.data(), font.index))
     }
 
     /// The regular UI face, as parley hands fonts out (what an empty line is measured with).
