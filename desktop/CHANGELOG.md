@@ -9,6 +9,8 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+## [0.1.12-alpha] - 2026-12-10
+
 ### Added
 
 - **Colour emoji on macOS and Linux (and every system whose emoji font is a bitmap font).** The portable renderer now draws the PNG / BGRA bitmap strikes of `sbix` (Apple Color Emoji) and `CBDT` (older Noto Color Emoji): the strike nearest to the pixel size is decoded and scaled into the glyph box, cached like the COLR glyph images and not tinted by the text colour. COLR v0/v1 emoji (Segoe UI Emoji, recent Noto Color Emoji) were already drawn. Without any colour emoji font the character shows the UI font's missing-glyph box, as before.
