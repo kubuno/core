@@ -1399,11 +1399,11 @@ fn place_leaf(c: &dyn Canvas, fonts: &Fonts, it: &RibbonItem, key: ItemKey, rect
             placed.rect = core;
         }
         ItemKind::Split | ItemKind::ColorPicker => {
-            // The large split's chevron sits on the label's second line.
-            let cy = rect.bottom - m::GROUP_PAD_Y - m::LARGE_LABEL_H / 4.0;
-            let mid = (rect.left + rect.right) / 2.0;
-            let r = m::CHEVRON;
-            placed.chevron = Some(Rect::new(mid - r, cy - r, mid + r, cy + r));
+            // The menu part of a large split is its label block, down to the bottom of the
+            // button: the chevron is drawn in it wherever the label puts it (under a one-line
+            // label, after the second line of a longer one), and the icon above runs the command.
+            let label_top = rect.bottom - m::GROUP_PAD_Y - m::LARGE_LABEL_H;
+            placed.chevron = Some(Rect::new(rect.left, label_top, rect.right, rect.bottom));
         }
         ItemKind::Gallery if it.is_grid_gallery() => {
             if let Some(spec) = &it.gallery {
@@ -1850,6 +1850,12 @@ fn paint_item(c: &dyn Canvas, col: &Colors, fonts: &Fonts, it: &RibbonItem, p: &
                 c.fill_rounded(&r, m::ITEM_RADIUS, &Colors::faded(bg, dead));
             }
             if it.size == ItemSize::Large {
+                // The menu part of a large split lights up on its own.
+                if let (ItemKind::Split | ItemKind::ColorPicker, Some(ch)) = (it.kind, p.chevron) {
+                    if hot_chev || open {
+                        c.fill_rounded(&ch, m::ITEM_RADIUS, &col.hover);
+                    }
+                }
                 paint_large(c, col, fonts, it, r, fg, dead);
             } else {
                 let icon_r = Rect::new(r.left + m::SMALL_PAD_X, r.top + 2.0, r.left + m::SMALL_PAD_X + m::SMALL_ICON, r.bottom - 2.0);
@@ -4446,6 +4452,27 @@ mod tests {
         let short = RibbonItem::button("p", "Coller", "ClipboardPaste").large();
         assert_eq!(item_width(&canvas, &fonts, &short), m::LARGE_MIN_W);
         assert!(fit_with_ellipsis(&canvas, &fonts, "Anticonstitutionnellement", 30.0).ends_with('…'));
+    }
+
+    /// The menu part of a large split button is where its chevron is drawn: the label block.
+    #[test]
+    fn the_menu_part_of_a_large_split_covers_its_chevron() {
+        use crate::graphics::testing::RecordingCanvas;
+        let canvas = RecordingCanvas::new();
+        let fonts = Fonts::of(&canvas);
+        for label in ["Coller", "Insérer une note de bas de page"] {
+            let item = RibbonItem::split("s", label, "ClipboardPaste", vec![]).large();
+            let w = item_width(&canvas, &fonts, &item);
+            let rect = Rect::new(100.0, 2.0, 100.0 + w, 67.0);
+            let placed = place_leaf(&canvas, &fonts, &item, ItemKey { group: 0, item: 0, sub: None }, rect);
+            let menu = placed.chevron.expect("a menu part");
+            assert_eq!(placed.rect, rect, "the button keeps its whole rectangle");
+            // Both lines of the label block, across the button: the chevron is under a short
+            // label and after the second line of a long one.
+            let label_top = rect.bottom - m::GROUP_PAD_Y - m::LARGE_LABEL_H;
+            assert!(menu.left <= rect.left && menu.right >= rect.right && menu.top <= label_top && menu.bottom >= rect.bottom - m::GROUP_PAD_Y);
+            assert!(menu.top - rect.top >= m::LARGE_ICON, "the icon stays the command part");
+        }
     }
 
     /// A folded group is a button that carries the name of the group: wide enough for it, and

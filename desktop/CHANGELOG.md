@@ -28,6 +28,7 @@ number at release time, and CI publishes that section as the GitHub Release note
 ### Fixed
 
 - **The label of a large ribbon button no longer runs into its icon.** A label too long for two lines of the standard width ("Insérer une note de bas de page") wrapped on three lines, the first drawn over the icon and cut. A large button is now as wide as the two lines of its label need (up to the maximum width, beyond which a line ends with an ellipsis), and each line is laid out on its own.
+- **The menu part of a large split button is where its chevron is.** Only a small square in the middle of the second label line opened the menu, while the chevron of a two-line label is drawn after the text: a click on it ran the command. The whole label block now opens the menu (the icon above runs the command) and lights up on its own under the pointer.
 
 ### Removed
 
