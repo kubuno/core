@@ -9,6 +9,21 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+### Added
+
+- **Platform services off Windows (milestone M5).** New crate `kubuno-desktop-services` (and `kubuno_desktop::services`), plus clipboard and URL events in `kubuno-desktop-platform`:
+  - **Notifications.** `NotifyIcon::show_balloon_tip` shows a real notification: `org.freedesktop.Notifications` on Linux (actions, click and close callbacks through `services::notify`), `UNUserNotificationCenter` on macOS when the program runs from an `.app` bundle. Without a notification daemon, or unbundled on macOS, the notification is only logged and reported as `Delivery::LoggedOnly`, so the caller can show its own notice. Nothing spawns a process.
+  - **File dialogs.** `OpenFileDialog`, `SaveFileDialog` and `FolderBrowserDialog` use the `xdg-desktop-portal` FileChooser on Linux (the window loop keeps running while the dialog is up) and `NSOpenPanel` / `NSSavePanel` on macOS. With no portal on the session bus a dialog logs why and answers Cancel (there is no drawn fallback picker yet).
+  - **Clipboard.** Text boxes copy, cut and paste through the system clipboard: X11 `CLIPBOARD` selection (served and read on the backend's connection, `INCR` in both directions), Wayland `wl_data_device`, macOS `NSPasteboard`. Text, HTML, PNG and custom formats are available through `host::clipboard_read`, `clipboard_write` and `clipboard_formats` (new `Platform::clipboard_*`, `ClipboardItem`). Without a window system the clipboard stays private to the process, as before.
+  - **Theme and accent.** `Application::follow_system_theme(bool)`: the light or dark theme and the system accent colour (portal Settings on Linux, followed live; `NSApp.effectiveAppearance` and the accent colour on macOS), on by default for an application that never calls `Application::set_theme`; `KUBUNO_THEME=light|dark` pins the theme. New `Theme::with_accent`.
+  - **Single instance and `kubuno://` hand-off.** `kubuno_desktop::handoff::start` and `Instance::serve`: on every OS a second launch's `kubuno://` URL goes to the running instance (the single-instance crate's lock and endpoint); on macOS the system's `GetURL` Apple Event of a bundled app reaches the same handler (`platform::url_events`). Registering the scheme is packaging work (`.desktop` `MimeType`, `Info.plist` `CFBundleURLTypes`).
+  - New `host::wait_for`: runs the window loop, nested, while a worker answers.
+  - A D-Bus mock (`kubuno-desktop-services` example `dbus_mock`) and a live check tool (`kubuno-desktop-platform` example `m5-check`) test the services on a machine without a desktop session.
+
+### Fixed
+
+- **macOS: the single-instance socket path could overflow `sockaddr_un`** (a long `$TMPDIR` plus a long program name): such a path now falls back to a short name derived from the key's digest, the same on both ends.
+
 ## [0.1.12-alpha] - 2026-12-10
 
 ### Added

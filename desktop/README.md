@@ -42,8 +42,8 @@ desktop/
 │   ├── kubuno-desktop, -ui, -controls, -views, -views-ls, -data, -data-tool, -print, -resources,
 │   │   -app-storage-components, -shell-controls, -header-data   the UI framework: facade, design system, control
 │   │                                  library, views, data and resources, header menus and their data
-│   ├── kubuno-desktop-gfx, -raster, -fonts, -platform   the portable graphics vocabulary, the CPU renderer
-│   │                                  (tiny-skia / skrifa), the bundled fonts and the platform layer
+│   ├── kubuno-desktop-gfx, -raster, -fonts, -platform, -services   the portable graphics vocabulary, the CPU renderer
+│   │                                  (tiny-skia / skrifa), the bundled fonts, the platform layer and its services
 │   ├── kubuno-desktop-gallery/        the control gallery, the sample app of the design system (UI reference)
 │   ├── kubuno-desktop-views-syntax, -views-model, -views-meta, -views-macros, -data-model, -data-macros,
 │   │   -resources-model, -resources-macros, -resources-tool, kubuno-web-views-compiler-core,
@@ -88,6 +88,23 @@ and the **Kubuno Office** apps (Documents, Spreadsheets, Presentations, Diagrams
 [`kubuno/office`](https://github.com/kubuno/office). They link this framework **statically**, through a git tag of
 the core repository (below), and depend on Kubuno Desktop only as a service (the account/token broker on the named
 pipe).
+
+### Platform services (Linux and macOS)
+
+Off Windows the framework's system services come from `common/kubuno-desktop-services` and the platform layer
+(`common/kubuno-desktop-platform`); applications keep calling the same Windows Forms-named APIs:
+
+| Service | API an app uses | Linux | macOS |
+|---|---|---|---|
+| Notifications | `NotifyIcon::show_balloon_tip`, or `kubuno_desktop::services::notify` (actions, click callback) | `org.freedesktop.Notifications` over D-Bus (zbus); no daemon: logged only | `UNUserNotificationCenter` from an `.app` bundle; an unbundled launch (`cargo run`) is logged only and reported as `Delivery::LoggedOnly` |
+| File dialogs | `OpenFileDialog`, `SaveFileDialog`, `FolderBrowserDialog` | `xdg-desktop-portal` FileChooser (zbus); no portal: the dialog answers Cancel and logs why (no drawn fallback picker yet) | `NSOpenPanel` / `NSSavePanel`, modal |
+| Clipboard | text boxes (copy, cut, paste); `kubuno_desktop::controls::host::{clipboard_read, clipboard_write, clipboard_formats}` for text, HTML, PNG and custom formats | X11 `CLIPBOARD` selection with `INCR`; Wayland `wl_data_device` | `NSPasteboard` |
+| Theme and accent | `Application::follow_system_theme(bool)`; on by default until the app calls `set_theme`; `KUBUNO_THEME=light\|dark` pins it | portal Settings `org.freedesktop.appearance`, followed live | `NSApp.effectiveAppearance` and the accent colour (a "multicolour" accent keeps the app's own), re-read every 2 s |
+| Single instance and `kubuno://` | `kubuno_desktop::handoff::start(app, scheme)`, then `Instance::serve(handler)` | a second launch's command line goes to the running instance (flock and Unix socket) | the same, plus the system's `GetURL` Apple Event of a bundled app (`application:openURLs:`) |
+
+Registering the `kubuno://` scheme with the system is packaging work, not done by the app on Linux and macOS: a
+`.desktop` file with `MimeType=x-scheme-handler/kubuno;` and `Exec=... %u` (Linux), `CFBundleURLTypes` with the
+`kubuno` scheme in `Info.plist` (macOS). Nothing here spawns a process.
 
 ### Versions and tags
 

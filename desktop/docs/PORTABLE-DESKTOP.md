@@ -717,7 +717,7 @@ on Linux and `dispatch_async(main_queue)` / `CFRunLoopSource` on macOS.
 | IME | IMM32 composition + candidate placement | text-input-v3 (Wayland), XIM (X11); IBus/Fcitx through them | `NSTextInputClient` (marked text, `firstRectForCharacterRange`) | `InputEvent::Composition` (exists) + `host::set_ime_cursor_area(rect)` replacing Documents' `platform/ime.rs` |
 | Drag and drop | OLE target + source | `wl_data_device` / XDND | `NSDraggingDestination` / `NSDraggingSource` | existing `host::dnd` API, files + text + custom formats |
 | Accessibility | AccessKit + accesskit_windows | **accesskit_unix** (AT-SPI over D-Bus, X11 and Wayland, Orca) | **accesskit_macos** (VoiceOver) | unchanged tree (`host::access`), adapter per backend; align versions |
-| File dialogs | IFileDialog | xdg-desktop-portal FileChooser via **ashpd** (zbus, pure Rust); Kubuno-drawn fallback when no portal | `NSOpenPanel` / `NSSavePanel` (modal loop) | existing `OpenFileDialog`/`SaveFileDialog`/`FolderBrowserDialog`; **owner decision D5**: native picker (like Windows' own IFileDialog) vs Kubuno-drawn picker for identical look |
+| File dialogs | IFileDialog | xdg-desktop-portal FileChooser over zbus (done, M5; ashpd was not needed); no drawn fallback yet: no portal answers Cancel and logs why | `NSOpenPanel` / `NSSavePanel` (modal loop) | existing `OpenFileDialog`/`SaveFileDialog`/`FolderBrowserDialog`; **owner decision D5**: native picker (like Windows' own IFileDialog) vs Kubuno-drawn picker for identical look |
 | Printing | D2D print control -> XPS, winspool, comdlg32 dialogs | Kubuno-drawn print and page-setup dialogs; pages rendered through a **PDF Canvas backend** (krilla, MIT OR Apache-2.0, fonts embedded via skrifa); job submitted by **IPP to CUPS** (local socket or :631, `ipp` crate) - no process spawned | same IPP-to-CUPS path (macOS uses CUPS), or `NSPrintOperation` with the PDF | `PrintDocument` unchanged; "Save as PDF" everywhere |
 | Notifications | (toasts via the shell) | `org.freedesktop.Notifications` or the portal Notification interface (zbus) | `UNUserNotificationCenter` (needs a signed bundle) | `notify(title, body, actions)` |
 | Tray / NotifyIcon | `Shell_NotifyIconW` | StatusNotifierItem over D-Bus (KDE, XFCE, MATE; GNOME needs the AppIndicator extension: **D8**) | `NSStatusItem` | existing `NotifyIcon` |
@@ -1403,7 +1403,7 @@ macOS entry points through `Application::run` and the portable host (the splash 
 live with `KUBUNO_CAPTURE_FRAME`: Linux under Xvfb (X11 backend, Ubuntu) and macOS (arm64, AppKit). On macOS the window
 carries the native traffic lights (close x=9, minimise x=32, zoom x=55 pt, 14x14, no Kubuno caption buttons) and the
 native menu bar, shown by the new in-process readback `KUBUNO_CAPTURE_NATIVE_CHROME=<dir>` (appkit backend). Not
-available there yet: reminder notifications and the iCalendar file dialogs (M5 services).
+available there at the time: reminder notifications and the iCalendar file dialogs (since M5 below).
 
 *M7 calendar follow-up (2026-12-10).* On macOS the title band of an app taller than the native 28 pt bar (Calendar's
 `Tall` band, 64 DIP) now has the traffic lights centred on its centre line (`Platform::set_native_caption_band`: the
@@ -1417,14 +1417,26 @@ it is the `kubuno://` hand-off, `cfg(windows)`), run by the Windows, Linux and m
 UI. Built on `desktop-v0.1.11-alpha`, no framework change needed. Verified live with `KUBUNO_CAPTURE_FRAME`: Linux under
 Xvfb (X11) and macOS (arm64, AppKit). On macOS `KUBUNO_CAPTURE_NATIVE_CHROME` shows the native traffic lights (x = 9 / 32 /
 55 pt, 14x14, y = 25 pt in the 64 pt band, no Kubuno caption buttons) and the native menu bar named "Kubuno Chat". Not
-available there yet (M5 services): the `kubuno://` URL handler and single instance, notifications, file dialogs. Note: the
+available there at the time (M5 services, below): the `kubuno://` URL handler and single instance, notifications, file dialogs. Note: the
 `.kbres` set registers on its first accessor call, so the portable window calls `Resources::app_title()` before building
 the view (else the title bar showed the executable name).
 
 **M7 maps (2026-12-10).** Same for Kubuno Maps (`maps/desktop/common/kubuno-maps-desktop-ui`, no Win32 code at all): the
 window with the OpenFreeMap tiles (downloaded and cached by `kubuno-maps-desktop-common`) renders on Linux (X11, Xvfb) and
 macOS; both read the local zone through `localtime_r`. macOS: same native chrome measurements as Chat, menu bar named
-"Kubuno Maps". Not available there yet (M5 services): file dialogs, notifications.
+"Kubuno Maps". File dialogs and notifications were not available there at the time (M5 below).
+
+**M5 status (2026-12-10, for `desktop-v0.1.13-alpha`).** The services are behind the existing portable APIs; Windows code is unchanged. New crate `kubuno-desktop-services` (re-exported as `kubuno_desktop::services`), clipboard and URL events in `kubuno-desktop-platform`, `kubuno_desktop::handoff`. Pure D-Bus (zbus 5, blocking) and in-process AppKit: nothing spawns a process, and `ashpd` was not needed.
+
+| Service | Linux | macOS |
+|---|---|---|
+| Notifications | `org.freedesktop.Notifications` (actions, click and close events); live with a mock daemon (click event received) and with a real daemon (MATE) under Xvfb: delivered. No daemon: logged only | `UNUserNotificationCenter` from a bundle (live: a hand-made, ad-hoc signed `.app` reports `Delivery::System`); unbundled: logged only (`LoggedOnly`, live) |
+| File dialogs | xdg-desktop-portal FileChooser; live against a mock portal (open, save, folder, cancel) and the real portal with the GTK backend driven by xdotool (typed path, Escape, save name); no drawn fallback picker | `NSOpenPanel` / `NSSavePanel` modal; live: opened and aborted programmatically (no one to click); picking a file not exercised |
+| Clipboard | X11 CLIPBOARD (TARGETS, TIMESTAMP, INCR both ways; live between two processes with 300 B and 3 MB, text/html/png, owner replacement). Wayland `wl_data_device`: compiled and unit-tested only, no compositor available | `NSPasteboard` (live between two processes, 3 MB text, html, png) |
+| Theme and accent | portal Settings `color-scheme` and `accent-color`, live `SettingChanged` (mock portal flips dark to light, the app follows) | `NSApp.effectiveAppearance` and `AppleAccentColor`, polled every 2 s; detection live, a change of the system setting not exercised |
+| Single instance and `kubuno://` | second launch hands its command line over (flock and socket; tested in-process); chat moved onto it | same, plus `application:openURLs:` live: `open kubuno://...` reaches a running bundle, and a bundle launched from a link receives its URL (queued until the handler exists) |
+
+Findings: a Unix socket path overflowed `sockaddr_un` on macOS (long `$TMPDIR`); the single-instance crate now falls back to a digest name. Text boxes use the system clipboard off Windows (`host::clipboard_*`); `host::wait_for` runs the window loop while a dialog or a clipboard owner answers. Not done: Wayland live test, drawn fallback picker, IME, DnD, tray (StatusNotifierItem), printing (the rest of the M5 line). Scheme registration is packaging (M8): `.desktop` with `MimeType=x-scheme-handler/kubuno;` and `Exec=... %u`, `CFBundleURLTypes` in `Info.plist`.
 
 *M7 chat follow-up (2026-12-10).* Two macOS-only differences found on the first chat capture. (1) The sample's newest
 message ends with an emoji: "Apple Color Emoji" (bitmap sbix glyphs, not drawable by the renderer) was in the macOS
