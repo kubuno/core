@@ -27,7 +27,8 @@
 //!   action + chevron menu), menu (the whole surface opens the menu), gallery,
 //!   separator, custom (a caller-painted slot of a given width).
 //! * **Responsive collapse**: when the groups do not fit, the right-most ones
-//!   fold one by one into a chip (icon + chevron + label) whose click opens the
+//!   fold one by one into a chip (a button of the row's height: the group's
+//!   icon, its name, a chevron) whose click opens the
 //!   whole group in a popover - never a scroll bar, never a clipped control.
 //! * **Ribbon collapse + peek**: collapsed, the group row is gone; clicking a
 //!   tab shows its groups in a floating flyout that closes on a click outside
@@ -151,11 +152,11 @@ pub mod metrics {
     /// `rounded-xs`.
     pub const ITEM_RADIUS: f32 = 2.0;
 
-    /// A folded group: `minWidth 48`, icon 22, chevron 12, `gap-1`.
-    pub const CHIP_MIN_W: f32 = 48.0;
-    pub const CHIP_ICON: f32 = 22.0;
-    pub const CHIP_CHEVRON: f32 = 12.0;
-    pub const CHIP_GAP: f32 = 4.0;
+    /// A folded group is a button of the height of the row: the group's icon (32, the size of a
+    /// large button's, so a 16 px drawing doubles exactly), its name, a chevron under it.
+    pub const CHIP_MIN_W: f32 = 56.0;
+    pub const CHIP_ICON: f32 = 32.0;
+    pub const CHIP_CHEVRON: f32 = 11.0;
     /// The folded group's popover: `padding 4`, `borderRadius 8`, 2 DIP under
     /// the chip, kept 8 DIP inside the screen.
     pub const POPOVER_PAD: f32 = 4.0;
@@ -410,7 +411,6 @@ impl Colors {
 #[derive(Clone)]
 struct Fonts {
     item:      TextFormat,
-    item_wrap: TextFormat,
     label:     TextFormat,
     tab:       TextFormat,
     tab_file:  TextFormat,
@@ -438,7 +438,6 @@ impl Fonts {
     fn of(c: &dyn Canvas) -> Self {
         Self {
             item: format(c, m::ITEM_FONT, 400, false),
-            item_wrap: format(c, m::ITEM_FONT, 400, true),
             label: format(c, m::GROUP_LABEL_FONT, 400, false),
             tab: format(c, m::TAB_FONT, 500, false),
             tab_file: format(c, m::TAB_FONT, 600, false),
@@ -1207,6 +1206,59 @@ fn large_label_width(c: &dyn Canvas, fonts: &Fonts, label: &str) -> f32 {
     c.measure(label, &fonts.item)
 }
 
+/// Where a large label that does not fit one line breaks: the byte offset of the space that
+/// gives the narrowest pair of lines, and the width of that pair (`tail` is what follows the
+/// second line: the chevron of a menu). `None` for a single word.
+fn large_label_break(c: &dyn Canvas, fonts: &Fonts, label: &str, tail: f32) -> Option<(usize, f32)> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, ch) in label.char_indices() {
+        if !ch.is_whitespace() {
+            continue;
+        }
+        let (first, second) = (label[..i].trim_end(), label[i..].trim_start());
+        if first.is_empty() || second.is_empty() {
+            continue;
+        }
+        let w = c.measure(first, &fonts.item).max(c.measure(second, &fonts.item) + tail);
+        if best.is_none_or(|(_, b)| w < b) {
+            best = Some((i, w));
+        }
+    }
+    best
+}
+
+/// The width of the label block of a large button: the label on one line when it fits the
+/// standard block, else on its two lines - wider than the standard block when the two lines
+/// need it, so that no label is cut or runs into the icon.
+fn large_block_width(c: &dyn Canvas, fonts: &Fonts, it: &RibbonItem) -> f32 {
+    let Some(label) = it.label.as_deref() else { return 0.0 };
+    let one = large_label_width(c, fonts, label);
+    if one <= m::LARGE_LABEL_W {
+        return one;
+    }
+    let tail = if it.opens_menu() { m::CHEVRON + 2.0 } else { 0.0 };
+    match large_label_break(c, fonts, label, tail) {
+        Some((_, w)) => w.ceil().max(m::LARGE_LABEL_W),
+        None => one.ceil(),
+    }
+}
+
+/// `text` cut to `width` with an ellipsis (a line of a large label that is still too long at
+/// the widest a large button gets).
+fn fit_with_ellipsis(c: &dyn Canvas, fonts: &Fonts, text: &str, width: f32) -> std::borrow::Cow<'static, str> {
+    if c.measure(text, &fonts.item) <= width {
+        return std::borrow::Cow::Owned(text.to_string());
+    }
+    let mut cut = text.to_string();
+    while cut.pop().is_some() {
+        let candidate = format!("{}…", cut.trim_end());
+        if c.measure(&candidate, &fonts.item) <= width {
+            return std::borrow::Cow::Owned(candidate);
+        }
+    }
+    std::borrow::Cow::Borrowed("…")
+}
+
 /// The width of an in-ribbon gallery: its visible columns and its scroll column.
 fn grid_gallery_width(spec: &GallerySpec) -> f32 {
     let cols = spec.columns.max(1) as f32;
@@ -1255,7 +1307,7 @@ fn item_width(c: &dyn Canvas, fonts: &Fonts, it: &RibbonItem) -> f32 {
             }
         }
         _ if it.size == ItemSize::Large => {
-            let label = it.label.as_deref().map_or(0.0, |l| large_label_width(c, fonts, l).min(m::LARGE_LABEL_W));
+            let label = large_block_width(c, fonts, it);
             (m::LARGE_PAD_X * 2.0 + label.max(m::LARGE_ICON)).clamp(m::LARGE_MIN_W, m::LARGE_MAX_W)
         }
         _ => {
@@ -1332,7 +1384,8 @@ fn group_width(c: &dyn Canvas, fonts: &Fonts, g: &RibbonGroup, rule: bool) -> f3
 }
 
 fn chip_width(c: &dyn Canvas, fonts: &Fonts, g: &RibbonGroup, rule: bool) -> f32 {
-    let label = c.measure(&g.label, &fonts.label);
+    // The name is the button's label: in the font of the items, with a large button's padding.
+    let label = c.measure(&g.label, &fonts.item).ceil() + m::LARGE_PAD_X * 2.0;
     m::GROUP_PAD_X * 2.0 + m::CHIP_MIN_W.max(label) + if rule { 1.0 } else { 0.0 }
 }
 
@@ -1508,16 +1561,17 @@ fn place_group(c: &dyn Canvas, fonts: &Fonts, g: &RibbonGroup, index: usize, x: 
 #[allow(clippy::too_many_arguments)]
 fn place_chip(w: f32, index: usize, x: f32, top: f32, bottom: f32, rule: bool) -> (ChipBox, f32) {
     let right = x + w;
-    let label_bottom = bottom - m::GROUP_PAD_Y;
-    let label_top = label_bottom - m::GROUP_LABEL_H;
+    // The button takes the whole height of the row, the line of the group names included: a
+    // folded group has no content to caption, its name is the label of its button. The label
+    // block is a large button's (two lines: the name, then the chevron).
+    let button_bottom = bottom - m::GROUP_PAD_Y;
     let inner_l = x + m::GROUP_PAD_X;
     let inner_r = right - m::GROUP_PAD_X - if rule { 1.0 } else { 0.0 };
-    let bw = m::CHIP_MIN_W;
-    let bx = (inner_l + inner_r) / 2.0 - bw / 2.0;
+    let label_top = button_bottom - m::GROUP_PAD_Y - m::LARGE_LABEL_H;
     let chip = ChipBox {
         index,
-        button: Rect::new(bx, top + m::GROUP_PAD_Y, bx + bw, label_top),
-        label: Rect::new(x, label_top, right - if rule { 1.0 } else { 0.0 }, label_bottom),
+        button: Rect::new(inner_l, top + m::GROUP_PAD_Y, inner_r, button_bottom),
+        label: Rect::new(inner_l, label_top, inner_r, label_top + m::LARGE_LABEL_H / 2.0),
         rule: rule.then(|| Rect::new(right - 1.0, top + m::GROUP_PAD_Y * 3.0, right, bottom - m::GROUP_PAD_Y * 3.0)),
     };
     (chip, right)
@@ -1846,27 +1900,40 @@ fn paint_large(c: &dyn Canvas, col: &Colors, fonts: &Fonts, it: &RibbonItem, r: 
         c.fill_rounded(&bar, 0.0, &Colors::faded(it.color.unwrap_or(col.text), dead));
     }
     let cx = (r.left + r.right) / 2.0;
-    let block_w = m::LARGE_LABEL_W.min(r.right - r.left - m::LARGE_PAD_X * 2.0);
+    // The block is the width the button was measured for (`large_block_width`), one DIP of
+    // slack on each side so that a label measured to the block is never clipped by rounding.
+    let block_w = r.right - r.left - m::LARGE_PAD_X * 2.0 + 2.0;
     let block = Rect::new(cx - block_w / 2.0, label_top, cx + block_w / 2.0, label_bottom);
     let chevron = it.opens_menu();
     let line_h = m::LARGE_LABEL_H / 2.0;
     let label = it.label.as_deref().unwrap_or("");
     let one_line = large_label_width(c, fonts, label) <= block_w;
     let chev_ink = Colors::faded(if it.active { fg } else { col.text }, dead);
+    let tail = if chevron { m::CHEVRON + 2.0 } else { 0.0 };
+    let first_line = Rect::new(block.left, block.top, block.right, block.top + line_h);
+    let second_line = Rect::new(block.left, block.top + line_h, block.right, block.bottom);
     c.push_clip(&block);
-    if one_line {
-        c.text(label, &Rect::new(block.left, block.top, block.right, block.top + line_h), &fonts.item, &fg, true);
-        if chevron {
-            let row = Rect::new(block.left, block.top + line_h, block.right, block.bottom);
-            c.vector_icon("ChevronDown", &row, m::CHEVRON, &chev_ink);
+    match large_label_break(c, fonts, label, tail).filter(|_| !one_line) {
+        None => {
+            // One line (or one word, cut if it must be); the chevron on the second.
+            c.text(&fit_with_ellipsis(c, fonts, label, block_w), &first_line, &fonts.item, &fg, true);
+            if chevron {
+                c.vector_icon("ChevronDown", &second_line, m::CHEVRON, &chev_ink);
+            }
         }
-    } else {
-        // `line-clamp-2`, the chevron after the text on the second line.
-        let text_block = if chevron { Rect::new(block.left, block.top, block.right - m::CHEVRON, block.bottom) } else { block };
-        c.text(label, &text_block, &fonts.item_wrap, &fg, true);
-        if chevron {
-            let row = Rect::new(block.right - m::CHEVRON - 2.0, block.top + line_h, block.right, block.bottom);
-            c.vector_icon("ChevronDown", &row, m::CHEVRON, &chev_ink);
+        Some((at, _)) => {
+            // Two lines, each laid out on its own: the text never wraps a third time into the
+            // icon. The chevron follows the text of the second line.
+            let first = fit_with_ellipsis(c, fonts, label[..at].trim_end(), block_w);
+            let second = fit_with_ellipsis(c, fonts, label[at..].trim_start(), block_w - tail);
+            c.text(&first, &first_line, &fonts.item, &fg, true);
+            let w = c.measure(&second, &fonts.item);
+            let left = cx - (w + tail) / 2.0;
+            c.text(&second, &Rect::new(left, second_line.top, left + w + 1.0, second_line.bottom), &fonts.item, &fg, false);
+            if chevron {
+                let row = Rect::new(left + w + 2.0, second_line.top, left + w + 2.0 + m::CHEVRON, second_line.bottom);
+                c.vector_icon("ChevronDown", &row, m::CHEVRON, &chev_ink);
+            }
         }
     }
     c.pop_clip();
@@ -2006,16 +2073,15 @@ fn paint_chip(c: &dyn Canvas, col: &Colors, fonts: &Fonts, g: &RibbonGroup, chip
         c.fill_rounded(&chip.button, m::ITEM_RADIUS, &col.hover);
     }
     let b = chip.button;
-    let stack = m::CHIP_ICON + m::CHIP_GAP + m::CHIP_CHEVRON;
-    let top = (b.top + b.bottom) / 2.0 - stack / 2.0;
     // The group's own icon, else its first item's, stands for it.
     if let Some(icon) = g.icon.as_ref().or_else(|| g.items.iter().find_map(|it| it.icon.as_ref())) {
-        let ir = Rect::new(b.left, top, b.right, top + m::CHIP_ICON);
+        let ir = Rect::new(b.left, b.top + m::GROUP_PAD_Y, b.right, chip.label.top);
         c.vector_icon(icon_str(icon), &ir, m::CHIP_ICON, &col.text);
     }
-    let cr = Rect::new(b.left, top + m::CHIP_ICON + m::CHIP_GAP, b.right, top + stack);
+    // The name of the group is the label of the button, the chevron on the line under it.
+    c.text(&g.label, &chip.label, &fonts.item, &col.text, true);
+    let cr = Rect::new(b.left, chip.label.bottom, b.right, chip.label.bottom + m::LARGE_LABEL_H / 2.0);
     c.vector_icon("ChevronDown", &cr, m::CHIP_CHEVRON, &col.text_dim);
-    c.text(&g.label, &chip.label, &fonts.label, &col.text_dim, true);
     if let Some(rule) = chip.rule {
         c.fill_rounded(&rule, 0.0, &col.border);
     }
@@ -3737,7 +3803,7 @@ impl Ribbon {
         }
         for ch in &row.chips {
             if let Some(g) = groups.get(ch.index) {
-                let r = Rect::new(ch.label.left, ch.button.top, ch.label.right, ch.label.bottom);
+                let r = ch.button;
                 out.push(RibbonRegion::new(g.id.clone(), RegionKind::Chip, r));
             }
         }
@@ -4353,6 +4419,50 @@ mod tests {
         assert_eq!(first.height, second.height);
         assert_eq!(first.regions, second.regions);
         assert_eq!(drawn, canvas.calls(), "the same picture twice");
+    }
+
+    /// A large label too long for the standard block goes on two lines of its own, and the button
+    /// is as wide as they need: nothing wraps a third time into the icon, nothing is cut.
+    #[test]
+    fn a_long_large_label_takes_two_lines_that_fit_the_button() {
+        use crate::graphics::testing::RecordingCanvas;
+        let canvas = RecordingCanvas::new();
+        let fonts = Fonts::of(&canvas);
+        let label = "Insérer une note de bas de page";
+        for item in [RibbonItem::button("fn", label, "Superscript").large(), RibbonItem::menu("m", label, "Superscript", vec![]).large()] {
+            let tail = if item.opens_menu() { m::CHEVRON + 2.0 } else { 0.0 };
+            assert!(large_label_width(&canvas, &fonts, label) > m::LARGE_LABEL_W, "the label needs two lines");
+            let block = large_block_width(&canvas, &fonts, &item);
+            let (at, _) = large_label_break(&canvas, &fonts, label, tail).expect("a break");
+            let (first, second) = (label[..at].trim_end(), label[at..].trim_start());
+            assert!(canvas.measure(first, &fonts.item) <= block, "the first line fits");
+            assert!(canvas.measure(second, &fonts.item) + tail <= block, "the second line and its chevron fit");
+            let width = item_width(&canvas, &fonts, &item);
+            assert!(width >= block + m::LARGE_PAD_X * 2.0 && width <= m::LARGE_MAX_W, "the button holds the block: {width}");
+            // Neither line is shortened when painted.
+            assert_eq!(fit_with_ellipsis(&canvas, &fonts, first, width - m::LARGE_PAD_X * 2.0 + 2.0), first);
+        }
+        // A short label keeps the standard button.
+        let short = RibbonItem::button("p", "Coller", "ClipboardPaste").large();
+        assert_eq!(item_width(&canvas, &fonts, &short), m::LARGE_MIN_W);
+        assert!(fit_with_ellipsis(&canvas, &fonts, "Anticonstitutionnellement", 30.0).ends_with('…'));
+    }
+
+    /// A folded group is a button that carries the name of the group: wide enough for it, and
+    /// as high as the row.
+    #[test]
+    fn a_folded_group_is_a_button_with_the_name_of_the_group() {
+        use crate::graphics::testing::RecordingCanvas;
+        let canvas = RecordingCanvas::new();
+        let fonts = Fonts::of(&canvas);
+        let group = RibbonGroup::new("refs", "Table des références", vec![RibbonItem::button("a", "Insérer", "Book")]);
+        let w = chip_width(&canvas, &fonts, &group, true);
+        let (chip, right) = place_chip(w, 0, 10.0, 0.0, m::CONTENT_H - 1.0, true);
+        assert_eq!(right, 10.0 + w);
+        assert!(chip.label.right - chip.label.left >= canvas.measure(&group.label, &fonts.item), "the name fits the button");
+        assert!(chip.button.left <= chip.label.left && chip.button.right >= chip.label.right);
+        assert!(chip.button.top < chip.label.top && chip.label.bottom + m::LARGE_LABEL_H / 2.0 <= chip.button.bottom + 0.01, "the name and the chevron are inside the button");
+        assert!(chip.label.top - chip.button.top >= m::CHIP_ICON, "the icon has its room above the name");
     }
 
     #[test]

@@ -23,6 +23,11 @@ number at release time, and CI publishes that section as the GitHub Release note
 - **A disabled control fades the whole of a multicolour icon.** The opacity of the colour a control paints its icon with now applies to every colour of an SVG or of a picture, not only to the parts drawn in `currentColor`. An SVG of a resource drawn in `currentColor` was faded twice; it is faded once.
 - **An image icon fills the 16 DIP slot of a small ribbon item.** A glyph of the built-in set is still drawn 14 DIP wide; an image made for the 16 px grid was scaled down to 14 and blurred.
 - The `currentColor` of an SVG picture shown by an image property is the text colour of the current theme (it was always the light theme's).
+- **A ribbon group folded for lack of room is a button that carries its name.** It showed a small icon and a chevron, with the name of the group in the dimmed caption line under it, and read as a button without a label. It is now one button of the height of the row: the group's icon at the size of a large button's, the name of the group as its label, the chevron under it.
+
+### Fixed
+
+- **The label of a large ribbon button no longer runs into its icon.** A label too long for two lines of the standard width ("Insérer une note de bas de page") wrapped on three lines, the first drawn over the icon and cut. A large button is now as wide as the two lines of its label need (up to the maximum width, beyond which a line ends with an ellipsis), and each line is laid out on its own.
 
 ### Removed
 
