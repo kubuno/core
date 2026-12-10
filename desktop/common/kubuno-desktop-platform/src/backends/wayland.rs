@@ -16,6 +16,8 @@
 //!   with compose (sctk), IME through `zwp_text_input_v3`.
 //! * Wake: a pipe polled together with the display fd.
 
+mod clipboard;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -147,6 +149,7 @@ struct WlState {
     ti_enabled: bool,
     pending_preedit: Option<(String, i32)>,
     pending_commit: Option<String>,
+    clip: clipboard::ClipState,
 }
 
 pub struct WaylandBackend {
@@ -220,9 +223,15 @@ impl WaylandBackend {
             ti_enabled: false,
             pending_preedit: None,
             pending_commit: None,
+            clip: clipboard::ClipState::default(),
         };
         // Seats and outputs arrive in the first roundtrips.
         queue.roundtrip(&mut state).map_err(|e| e.to_string())?;
+        queue.roundtrip(&mut state).map_err(|e| e.to_string())?;
+        // The clipboard: the data device manager and the seat's data device (the first roundtrip delivers the
+        // current selection).
+        state.clip.manager = bind_opt(&globals, &qh, 3);
+        state.init_clipboard(&qh);
         queue.roundtrip(&mut state).map_err(|e| e.to_string())?;
         tracing::info!(
             "wayland: fractional-scale {}, viewporter {}, xdg-activation {}, xdg-dialog {}, text-input-v3 {}",
@@ -1240,6 +1249,18 @@ impl Backend for WaylandBackend {
                 return;
             }
         }
+    }
+
+    fn clipboard_write(&self, items: &[crate::ClipboardItem]) -> bool {
+        self.clip_write(items)
+    }
+
+    fn clipboard_read(&self, mime: &str) -> Option<Vec<u8>> {
+        self.clip_read(mime)
+    }
+
+    fn clipboard_formats(&self) -> Vec<String> {
+        self.clip_formats()
     }
 
     fn wake_handle(&self) -> Arc<dyn Fn() + Send + Sync> {

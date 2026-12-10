@@ -20,6 +20,8 @@
 //! live pump while AppKit runs its own tracking loop (live resize by the window edges, and our own
 //! edge-resize loop), so the content follows the frame.
 
+mod services;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -744,6 +746,8 @@ pub struct AppKitBackend {
     windows: RefCell<HashMap<WindowId, Rc<Win>>>,
     /// `-[CALayer setContentsChanged]` exists: one surface per window, updated in place.
     in_place: bool,
+    /// The application delegate (receives `kubuno://` URLs); AppKit keeps only a weak reference.
+    _app_delegate: Retained<services::KubunoAppDelegate>,
 }
 
 /// Height of the primary screen: Cocoa's global coordinates grow upwards from its bottom edge.
@@ -867,12 +871,14 @@ impl AppKitBackend {
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
         install_menu_bar(mtm, &app);
+        let app_delegate = services::KubunoAppDelegate::new(mtm);
+        app.setDelegate(Some(ProtocolObject::from_ref(&*app_delegate)));
         app.finishLaunching();
         // `KUBUNO_APPKIT_BUFFERS=2` forces the two-surface presenter (measurements, fallback test).
         let forced_double = std::env::var("KUBUNO_APPKIT_BUFFERS").is_ok_and(|v| v.trim() == "2");
         let in_place = !forced_double && CALayer::new().respondsToSelector(sel!(setContentsChanged));
         tracing::debug!("appkit: presenter with {} surface(s) per window", if in_place { 1 } else { 2 });
-        Ok(Self { mtm, app, shared: shared(), windows: RefCell::new(HashMap::new()), in_place })
+        Ok(Self { mtm, app, shared: shared(), windows: RefCell::new(HashMap::new()), in_place, _app_delegate: app_delegate })
     }
 
     /// Frame buffers per window of the presenter (1: in place, 2: alternating).
@@ -1464,6 +1470,18 @@ impl Backend for AppKitBackend {
             // No borrow is held here: the view and delegate callbacks re-enter `Shared`.
             self.app.sendEvent(&event);
         }
+    }
+
+    fn clipboard_write(&self, items: &[crate::ClipboardItem]) -> bool {
+        services::write(items)
+    }
+
+    fn clipboard_read(&self, mime: &str) -> Option<Vec<u8>> {
+        services::read(mime)
+    }
+
+    fn clipboard_formats(&self) -> Vec<String> {
+        services::formats()
     }
 
     fn wake_handle(&self) -> Arc<dyn Fn() + Send + Sync> {

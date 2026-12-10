@@ -40,6 +40,7 @@
 //!
 //! `KUBUNO_PRESENT_STATS=1` prints present timings (put, completion latency, waits) at exit.
 
+mod clipboard;
 mod ibus;
 
 use std::cell::{Cell, RefCell};
@@ -100,6 +101,12 @@ x11rb::atom_manager! {
         _MOTIF_WM_HINTS,
         _GTK_SHOW_WINDOW_MENU,
         _XSETTINGS_SETTINGS,
+        CLIPBOARD,
+        TARGETS,
+        INCR,
+        TIMESTAMP,
+        MULTIPLE,
+        _KUBUNO_CLIPBOARD,
     }
 }
 
@@ -286,6 +293,7 @@ pub struct X11Backend {
     ime_spot: Cell<Option<(i32, i32, i32, i32)>>,
     preedit: RefCell<(String, usize)>,
     stats: Option<Stats>,
+    clip: RefCell<clipboard::ClipState>,
 }
 
 fn xkb_names(conn: &RustConnection, root: u32) -> Vec<String> {
@@ -535,6 +543,7 @@ impl X11Backend {
             ime_spot: Cell::new(None),
             preedit: RefCell::new((String::new(), 0)),
             stats: std::env::var_os("KUBUNO_PRESENT_STATS").map(|_| Stats::default()),
+            clip: RefCell::new(clipboard::ClipState::default()),
         };
         this.load_keymap();
         this.load_xsettings();
@@ -1343,6 +1352,9 @@ impl X11Backend {
                 }
             }
             XEvent::PropertyNotify(e) => {
+                if self.clip_incr_property(&e) {
+                    return;
+                }
                 if e.window == self.xsettings_owner.get() && e.atom == self.atoms._XSETTINGS_SETTINGS {
                     self.load_xsettings();
                     return;
@@ -1448,6 +1460,8 @@ impl X11Backend {
                     let _ = self.conn.send_event(false, self.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, reply);
                 }
             }
+            XEvent::SelectionRequest(e) => self.clip_serve(e),
+            XEvent::SelectionClear(e) => self.clip_cleared(e),
             XEvent::Error(e) => tracing::debug!("x11: {e:?}"),
             _ => {}
         }
@@ -1971,6 +1985,18 @@ impl Backend for X11Backend {
                 return;
             }
         }
+    }
+
+    fn clipboard_write(&self, items: &[crate::ClipboardItem]) -> bool {
+        self.clip_write(items)
+    }
+
+    fn clipboard_read(&self, mime: &str) -> Option<Vec<u8>> {
+        self.clip_read(mime)
+    }
+
+    fn clipboard_formats(&self) -> Vec<String> {
+        self.clip_formats()
     }
 
     fn wake_handle(&self) -> Arc<dyn Fn() + Send + Sync> {

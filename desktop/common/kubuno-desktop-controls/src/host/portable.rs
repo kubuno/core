@@ -111,7 +111,7 @@ fn platform() -> Result<Platform, PortableHostError> {
     })
 }
 
-fn current_platform() -> Option<Platform> {
+pub(super) fn current_platform() -> Option<Platform> {
     PLATFORM.with(|p| p.borrow().clone())
 }
 
@@ -685,7 +685,9 @@ impl PHost {
             }
             // The frame is recorded: the backend lends the window's buffer only to rasterise it.
             let mut result = None;
-            let want_capture = capture.is_some() && last_capture.is_none_or(|t| t.elapsed() >= Duration::from_millis(400));
+            let capture_due = last_capture.is_none_or(|t| t.elapsed() >= Duration::from_millis(400));
+            let want_capture = capture.is_some() && capture_due;
+            let mut held_back = false;
             let mut captured = None;
             platform.draw(*id, w, h, &mut |fb| {
                 if fb.fresh {
@@ -693,11 +695,17 @@ impl PHost {
                 }
                 let surface = Surface { data: fb.data, width: fb.width, height: fb.height, stride: fb.stride, bgra: fb.bgra };
                 result = Some(painter.finish_into(surface, Some(damage)));
+                held_back = capture.is_some() && !capture_due && !damage.dirty.is_empty();
                 if want_capture && !damage.dirty.is_empty() {
                     captured = Some(to_rgba(fb.data, fb.width, fb.height, fb.stride, fb.bgra));
                 }
                 damage.dirty.iter().map(|r| platform::PixelRect::new(r.x0, r.y0, r.x1, r.y1)).collect()
             });
+            if held_back {
+                // A changed frame the capture's rate limit skipped: paint again so the file ends on the final state.
+                damage.invalidate();
+                input::request_repaint_after(420);
+            }
             if let (Some(path), Some(rgba)) = (capture.as_ref(), captured) {
                 write_capture(path, w, h, &rgba);
                 *last_capture = Some(Instant::now());
@@ -1285,4 +1293,18 @@ fn note_visible(id: WindowId, visible: bool) {
             h.insert(id.0);
         }
     });
+}
+
+/// Runs the host's event loop, nested, until `done()` (windows keep painting; input to the other windows is not
+/// filtered, as for any worker the UI waits for), after calling `start` with a thread-safe wake-up for that loop:
+/// a worker thread calls it when its answer is ready. `false` (nothing run) when no portable window exists on
+/// this thread.
+#[cfg_attr(windows, allow(dead_code))]
+pub(super) fn wait_for(start: impl FnOnce(std::sync::Arc<dyn Fn() + Send + Sync>), done: impl Fn() -> bool) -> bool {
+    let Some(platform) = current_platform() else { return false };
+    let Some(window) = HOSTS.with(|h| h.borrow().keys().next().copied()) else { return false };
+    let waker = platform.waker(WindowId(window), 0);
+    start(std::sync::Arc::new(move || waker.wake()));
+    platform.run_until(done);
+    true
 }

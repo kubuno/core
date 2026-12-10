@@ -25,7 +25,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub mod backends;
+pub mod clipboard;
 pub mod keys;
+pub mod url_events;
+
+pub use clipboard::ClipboardItem;
 
 // ---------------------------------------------------------------------------------------------
 // Vocabulary
@@ -437,6 +441,22 @@ pub trait Backend {
     /// OS runs a modal loop of its own (Win32 move/size loop, AppKit live resize), so windows keep
     /// painting while `wait` cannot return.
     fn set_live_pump(&self, _pump: LivePump) {}
+
+    /// Replaces the system clipboard's content with `items` (one payload per format). `false` when this backend
+    /// has no clipboard or the system refused (Wayland: no input serial yet). The default has no clipboard.
+    fn clipboard_write(&self, _items: &[ClipboardItem]) -> bool {
+        false
+    }
+    /// The clipboard's payload in format `mime` (compared canonically, see [`clipboard::canonical_mime`]), or `None`
+    /// when the clipboard has no such format. May run the connection's events for a moment (X11, Wayland): call it
+    /// from the UI thread.
+    fn clipboard_read(&self, _mime: &str) -> Option<Vec<u8>> {
+        None
+    }
+    /// The formats the clipboard currently offers (canonical MIME types).
+    fn clipboard_formats(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -822,6 +842,21 @@ impl Platform {
 
     pub fn set_native_caption_band(&self, id: WindowId, height: f32) {
         self.0.backend.set_native_caption_band(id, height);
+    }
+
+    /// Replaces the system clipboard's content; `false` when the backend has no clipboard.
+    pub fn clipboard_write(&self, items: &[ClipboardItem]) -> bool {
+        self.0.backend.clipboard_write(items)
+    }
+
+    /// The clipboard's payload in format `mime`.
+    pub fn clipboard_read(&self, mime: &str) -> Option<Vec<u8>> {
+        self.0.backend.clipboard_read(mime)
+    }
+
+    /// The formats the clipboard offers.
+    pub fn clipboard_formats(&self) -> Vec<String> {
+        self.0.backend.clipboard_formats()
     }
 
     pub fn set_fullscreen(&self, id: WindowId, on: bool) {

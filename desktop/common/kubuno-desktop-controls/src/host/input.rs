@@ -1043,25 +1043,61 @@ pub fn set_clipboard_text(text: &str) -> bool {
     ok
 }
 
-// Off Windows (no system clipboard service yet, PORTABLE-DESKTOP.md milestone M5): a clipboard
-// private to the process, so copy and paste between the controls of one application work.
+// Off Windows the clipboard is the window system's (PORTABLE-DESKTOP.md 4.9): the portable platform's backend owns
+// the transport (X11 selections, Wayland `wl_data_device`, `NSPasteboard`). When no window system is reachable
+// (tests, a headless run) or the system refused the last write (Wayland before any key press), copy and paste
+// between the controls of one application still work through a clipboard private to the thread.
 #[cfg(not(windows))]
 thread_local! {
     static CLIPBOARD: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The last write did not reach the system clipboard: reads answer the private one until the next write does.
+    static PRIVATE_ONLY: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The clipboard's text (the process' own clipboard off Windows).
+/// The clipboard's text.
 #[cfg(not(windows))]
 pub fn clipboard_text() -> Option<String> {
-    CLIPBOARD.with(|c| c.borrow().clone())
+    if let Some(bytes) = clipboard_read(kubuno_desktop_platform::clipboard::TEXT) {
+        return String::from_utf8(bytes).ok();
+    }
+    match super::portable::current_platform() {
+        Some(_) if !PRIVATE_ONLY.with(Cell::get) => None,
+        _ => CLIPBOARD.with(|c| c.borrow().clone()),
+    }
 }
 
-/// Replaces the clipboard's content with `text` (the process' own clipboard off Windows).
+/// Replaces the clipboard's content with `text`.
 #[cfg(not(windows))]
 pub fn set_clipboard_text(text: &str) -> bool {
     CLIPBOARD.with(|c| *c.borrow_mut() = Some(text.to_string()));
+    let system = clipboard_write(&[kubuno_desktop_platform::ClipboardItem::text(text)]);
+    PRIVATE_ONLY.with(|p| p.set(!system));
     true
 }
+
+/// Replaces the system clipboard's content with `items` (several formats at once, e.g. text and HTML); `false`
+/// when there is no window system or it refused.
+#[cfg(not(windows))]
+pub fn clipboard_write(items: &[kubuno_desktop_platform::ClipboardItem]) -> bool {
+    super::portable::current_platform().is_some_and(|p| p.clipboard_write(items))
+}
+
+/// The clipboard's payload in format `mime` (see `kubuno_desktop_platform::clipboard`): `None` when the clipboard
+/// has no such format or no window system is reachable.
+#[cfg(not(windows))]
+pub fn clipboard_read(mime: &str) -> Option<Vec<u8>> {
+    if PRIVATE_ONLY.with(Cell::get) {
+        return None;
+    }
+    super::portable::current_platform().and_then(|p| p.clipboard_read(mime))
+}
+
+/// The formats the system clipboard offers.
+#[cfg(not(windows))]
+pub fn clipboard_formats() -> Vec<String> {
+    super::portable::current_platform().map(|p| p.clipboard_formats()).unwrap_or_default()
+}
+
 
 // ── IME composition (imm32) ──────────────────────────────────────────────
 //

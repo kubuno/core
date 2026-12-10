@@ -58,6 +58,7 @@ libc       = "0.2"
 kubuno-desktop-gfx.workspace                = true
 kubuno-desktop-raster.workspace             = true
 kubuno-drive-desktop-app-controls.workspace = true
+kubuno-desktop-services.workspace           = true
 
 [[example]]
 name = "s2-demo"
@@ -73,3 +74,9 @@ path = "examples/appkit_ime_test.rs"
 [[example]]
 name = "appkit-native-chrome"
 path = "examples/appkit_native_chrome.rs"
+
+# M5 platform services check (PORTABLE-DESKTOP.md 4.9): the system clipboard of the backend (serve in one process,
+# read in another), notifications, file dialogs, the system theme and `kubuno://` URLs, each printing a verdict.
+[[example]]
+name = "m5-check"
+path = "examples/m5_check.rs"

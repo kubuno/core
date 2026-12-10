@@ -78,6 +78,9 @@ pub use input::{
     band_ink, claim_wheel, close_window, set_caption_colors, set_clipboard_text, set_cursor, take_key, take_key_any, take_text, vk, wheel_claimed,
     Cursor, InputEvent, Modifiers, WHEEL_NOTCH_DIP,
 };
+// Multi-format clipboard (PORTABLE-DESKTOP.md 4.9): off Windows only.
+#[cfg(not(windows))]
+pub use input::{clipboard_formats, clipboard_read, clipboard_write};
 // Lifecycle and cross-thread services (`vskubuno/docs/EVENTS.md` EVT-6).
 pub use input::{cancel_close, defer_close, request_close, request_wake_after, set_clock_override, ui_waker, CloseReason, UiWaker, WM_KUBUNO_WAKE};
 #[cfg(windows)]
@@ -1222,4 +1225,13 @@ pub fn activate_window(hwnd: isize) {
     }
     #[cfg(not(windows))]
     let _ = hwnd;
+}
+
+/// Runs the event loop of this thread's windows, nested, until `done()` - how a blocking call waits for a worker
+/// (a system file dialog answered by another process) without freezing the windows. `start` is called first with
+/// a thread-safe wake-up the worker calls when it has finished. Returns `false` when there is no window loop to
+/// run (the caller then waits some other way). Off Windows only.
+#[cfg(not(windows))]
+pub fn wait_for(start: impl FnOnce(std::sync::Arc<dyn Fn() + Send + Sync>), done: impl Fn() -> bool) -> bool {
+    portable::wait_for(start, done)
 }
