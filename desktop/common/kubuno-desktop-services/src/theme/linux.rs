@@ -44,7 +44,14 @@ fn accent_of(v: &Value<'_>) -> Option<[u8; 3]> {
     accent_from_components(comps[0], comps[1], comps[2])
 }
 
-pub(super) fn detect() -> Option<SystemTheme> {
+/// How long the UI thread waits for the settings portal before it gives up on it: a portal that cannot be
+/// started (no desktop session behind the bus, a hung backend) makes a D-Bus call wait for its own 25 s timeout,
+/// twice per key, and `detect` runs on the first frame of the window.
+const PORTAL_PATIENCE: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long a portal that did not answer in time is left alone before it is asked again.
+const PORTAL_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn read_theme() -> Option<SystemTheme> {
     let conn = Connection::session().ok()?;
     let scheme = read(&conn, "color-scheme").and_then(|v| scheme_of(&v));
     let accent = read(&conn, "accent-color").and_then(|v| accent_of(&v));
@@ -52,6 +59,34 @@ pub(super) fn detect() -> Option<SystemTheme> {
         return None;
     }
     Some(SystemTheme { dark: scheme.unwrap_or(false), accent })
+}
+
+/// The system theme, or `None` when the portal has none or does not answer within [`PORTAL_PATIENCE`] (the read
+/// then finishes on its own thread and the portal is not asked again for [`PORTAL_COOLDOWN`]).
+pub(super) fn detect() -> Option<SystemTheme> {
+    static STALLED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    if let Ok(stalled) = STALLED_AT.lock() {
+        if stalled.is_some_and(|t| t.elapsed() < PORTAL_COOLDOWN) {
+            return None;
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new().name("kubuno-theme-read".into()).spawn(move || {
+        let _ = tx.send(read_theme());
+    });
+    if spawned.is_err() {
+        return read_theme();
+    }
+    match rx.recv_timeout(PORTAL_PATIENCE) {
+        Ok(theme) => theme,
+        Err(_) => {
+            tracing::warn!("the settings portal did not answer within {PORTAL_PATIENCE:?}: not following the system theme for now");
+            if let Ok(mut stalled) = STALLED_AT.lock() {
+                *stalled = Some(std::time::Instant::now());
+            }
+            None
+        }
+    }
 }
 
 pub(super) fn start_watching() -> bool {

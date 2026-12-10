@@ -1446,3 +1446,27 @@ screen height (806 pt) is below the 864 pt window (800 + 64 title band), so the 
 defined against the size change and the first layout pass moves nothing, so children anchored to the bottom of a
 docked panel kept their design position (the profile button fell out of the window). Apps should dock such controls
 (Chat's rail now docks a bottom panel) rather than anchor them inside a docked panel.
+
+**M6 Documents (2026-12-10, Kubuno Documents on Linux and macOS).** Built on `desktop-v0.1.13-alpha`. The Windows crate's
+window (`.kbview` views, ribbon, page canvas, rulers, document painter, resources) moved to the portable
+`office/desktop/common/kubuno-office-documents-ui`; the Windows entry point keeps `main`, the splash screen, the manifest and the
+icon, and the Linux and macOS entries run `WindowUi` through the portable host (`--text` keeps the text UI, also used when no
+display is reachable). Text was already measured on the portable engine off Windows (`doc/fonts.rs`) and painted through Canvas v2;
+what M6 added: the clipboard on the M5 service (private format as `application/x-kubuno-documents-blocks`, HTML, text, PNG and one
+copied image file; kept in the process when there is no window system), dates in the local zone and the UI language, and
+metric-compatible stand-ins for Arial, Times New Roman, Courier New, Calibri and Cambria when the system lacks them (Liberation,
+Croscore, Carlito, Caladea), because without them Linux set those documents in the bundled UI font and broke lines differently.
+`KUBUNO_DOC_MEASURE=portable` makes Windows measure with the portable engine (default stays DirectWrite) so the three systems can
+be compared with the same shaper. Verified on .220 (Linux, Xvfb, X11) and .23 (macOS arm64), with `office/desktop/common/
+kubuno-office-documents-ui/examples/m6_check` (headless layout dump and scripted session): the layout of the six reference
+documents (the four templates, `web/basic`, `web/decorations`) is **identical on Windows (DirectWrite and portable) and macOS**,
+and on Linux for five of six; `web/basic` differs only by its Georgia line (no Georgia on that machine, set in the UI font). The
+scripted session (typing, bold, image insert, undo, undo, redo) gives byte-identical document JSON on the three systems; live,
+xdotool typing, Ctrl+B, Ctrl+Z, Ctrl+A/C/V through the system clipboard work on X11. Not done: IME composition and system caret off
+Windows (stubs), live clipboard against another application, saving to a real server (the session code is portable and unit-tested
+but only a stub was available), captures at scale 2.0 on Linux, Wayland. Framework fix found on the way (in the next tag): on
+Linux the system theme was read from the settings portal on the UI thread on the first frame; with a portal that cannot start
+(here: the real session bus of .220 from an ssh shell) the window stayed invisible for over 95 s (D-Bus timeouts, twice per key); the
+read now has a 1.5 s budget and the portal is left alone for 60 s after a miss (first frame in 3 s). Also noted: on macOS the first
+application-menu item takes the window title ("basic - Kubuno Documents") because the portable host names the app after the first window's
+title; apps whose title carries the document name should set the app name explicitly.
