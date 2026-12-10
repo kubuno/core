@@ -9,6 +9,8 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+## [0.1.13-alpha] - 2026-12-10
+
 ### Added
 
 - **Platform services off Windows (milestone M5).** New crate `kubuno-desktop-services` (and `kubuno_desktop::services`), plus clipboard and URL events in `kubuno-desktop-platform`:
