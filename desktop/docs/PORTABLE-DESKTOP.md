@@ -1425,3 +1425,12 @@ the view (else the title bar showed the executable name).
 window with the OpenFreeMap tiles (downloaded and cached by `kubuno-maps-desktop-common`) renders on Linux (X11, Xvfb) and
 macOS; both read the local zone through `localtime_r`. macOS: same native chrome measurements as Chat, menu bar named
 "Kubuno Maps". Not available there yet (M5 services): file dialogs, notifications.
+
+*M7 chat follow-up (2026-12-10).* Two macOS-only differences found on the first chat capture. (1) The sample's newest
+message ends with an emoji: "Apple Color Emoji" (bitmap sbix glyphs, not drawable by the renderer) was in the macOS
+system fallback, so it drew nothing and its tall metrics inflated that line (bubble text pushed down, list preview
+clipped); it is no longer a fallback family (`KUBUNO_FONT_FALLBACK=none` had shown the cause). (2) The Mac's visible
+screen height (806 pt) is below the 864 pt window (800 + 64 title band), so the window opens clamped; anchors are
+defined against the size change and the first layout pass moves nothing, so children anchored to the bottom of a
+docked panel kept their design position (the profile button fell out of the window). Apps should dock such controls
+(Chat's rail now docks a bottom panel) rather than anchor them inside a docked panel.

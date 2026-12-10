@@ -59,7 +59,9 @@ pub struct TextEngine {
 #[cfg(windows)]
 const SYSTEM_FALLBACK: &[&str] = &["Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI Historic"];
 #[cfg(target_os = "macos")]
-const SYSTEM_FALLBACK: &[&str] = &["Apple Symbols", "Arial Unicode MS", "Apple Color Emoji"];
+// "Apple Color Emoji" is left out on purpose: it holds bitmap (sbix) glyphs the renderer cannot draw, so it only
+// drew blanks and inflated the line height with its tall vertical metrics.
+const SYSTEM_FALLBACK: &[&str] = &["Apple Symbols", "Arial Unicode MS"];
 #[cfg(all(unix, not(target_os = "macos")))]
 const SYSTEM_FALLBACK: &[&str] = &["DejaVu Sans", "Noto Sans Symbols 2", "Noto Sans Symbols", "Noto Sans", "Noto Color Emoji"];
 #[cfg(not(any(windows, unix)))]

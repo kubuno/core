@@ -9,6 +9,10 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+### Fixed
+
+- **macOS: text with an emoji no longer gets a taller, blank line.** "Apple Color Emoji" holds bitmap glyphs (sbix) that the portable renderer cannot draw, yet it was in the system font fallback: it drew nothing and its tall vertical metrics inflated the line (a chat bubble pushed its text down, a list preview was clipped). It is no longer a fallback family, so the emoji uses the UI font's missing-glyph box until bitmap emoji are supported.
+
 ## [0.1.11-alpha] - 2026-12-10
 
 ### Added
