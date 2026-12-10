@@ -160,6 +160,24 @@ export default function LoginAnimationGL({ yShift = 0 }: { yShift?: number }) {
     let t = 80, last = 0, raf = 0
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
 
+    // Adaptive render scale. The shader integrates 80 depth layers per pixel:
+    // at full resolution a software WebGL renderer (no GPU acceleration, a
+    // virtual machine, a remote desktop) or a weak GPU on a HiDPI screen only
+    // manages a few frames per second, and the sheet stutters instead of
+    // rippling. The picture is smooth by nature, so the backing store is
+    // shrunk (the browser upscales it with filtering) until the frame rate
+    // holds, down to a floor expressed in pixels (so a 2x screen may shrink
+    // further than a 1x one). `scale` only ever goes down: it cannot oscillate.
+    const MIN_PIXELS = 60_000
+    const SOFTWARE_PIXELS = 100_000
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info')
+    const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : ''
+    const software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer)
+    let scale = 1, fullPx = 0
+    const samples: number[] = []
+    let accMs = 0, prevMs = 0, prevScale = scale, locked = false
+    let sizedW = 0, sizedH = 0, warmUntil = 0
+
     function render() {
       const p = animTuning.get()
       gl!.uniform1f(uT, t)
@@ -175,22 +193,61 @@ export default function LoginAnimationGL({ yShift = 0 }: { yShift?: number }) {
     function resize() {
       const rect = cv!.getBoundingClientRect()
       if (rect.width < 2 || rect.height < 2) return
-      const DPR = Math.min(2, window.devicePixelRatio || 1)
-      cv!.width = Math.max(2, Math.round(rect.width * DPR))
-      cv!.height = Math.max(2, Math.round(rect.height * DPR))
-      gl!.viewport(0, 0, cv!.width, cv!.height)
-      gl!.uniform2f(uRes, cv!.width, cv!.height)
-      if (reduced) render()
+      const full = Math.min(2, window.devicePixelRatio || 1)
+      // A software renderer starts small instead of stuttering while it adapts.
+      if (!fullPx && software) scale = Math.min(1, Math.sqrt(SOFTWARE_PIXELS / (rect.width * rect.height * full * full)))
+      fullPx = rect.width * rect.height * full * full
+      const DPR = full * scale
+      const w = Math.max(2, Math.round(rect.width * DPR))
+      const h = Math.max(2, Math.round(rect.height * DPR))
+      if (w === sizedW && h === sizedH) return
+      sizedW = w; sizedH = h
+      cv!.width = w
+      cv!.height = h
+      gl!.viewport(0, 0, w, h)
+      gl!.uniform2f(uRes, w, h)
+      // Resizing clears the canvas: redraw at once so no blank frame shows.
+      render()
+    }
+
+    // Called once per frame with the interval since the previous one.
+    function adapt(ms: number, now: number) {
+      // Page load and shader compilation make the first frames irregular.
+      if (locked || ms <= 0 || ms > 1000 || now < warmUntil) return
+      accMs += ms; samples.push(ms)
+      if (samples.length < 4 || accMs < 400) return
+      // Median, not mean: a few long frames (GC, layout, images decoding) are
+      // page jank, not a slow renderer, and must not cost any resolution.
+      samples.sort((a, b) => a - b)
+      const typical = samples[samples.length >> 1]
+      accMs = 0; samples.length = 0
+      if (prevMs > 0 && typical > prevMs * 0.9) {
+        // The last reduction bought nothing: the frame rate is capped by
+        // something else (a 30 Hz display, a throttled tab). Undo it and stop.
+        scale = prevScale; locked = true
+        resize()
+        return
+      }
+      const floor = Math.min(1, Math.sqrt(MIN_PIXELS / fullPx))
+      if (typical <= 24 || scale <= floor) { prevMs = 0; return }
+      prevMs = typical; prevScale = scale
+      // Cost is proportional to the pixel count, hence the square root.
+      scale = Math.max(floor, scale * Math.max(0.5, Math.sqrt(16 / typical)))
+      resize()
     }
 
     function frame(now: number) {
-      const dt = Math.min(0.05, (now - last) / 1000 || 0); last = now
+      const ms = now - last; last = now
+      // Real elapsed time (bounded, so a long stall does not make the sheet
+      // jump): the ripple keeps its speed whatever the frame rate.
+      const dt = Math.min(0.1, ms / 1000 || 0)
       t += dt * animTuning.get().speed
       render()
+      adapt(ms, now)
       raf = requestAnimationFrame(frame)
     }
 
-    const onVisibility = () => { if (!document.hidden) last = performance.now() }
+    const onVisibility = () => { if (!document.hidden) { last = performance.now(); accMs = 0; samples.length = 0; warmUntil = last + 800 } }
     document.addEventListener('visibilitychange', onVisibility)
     const onLost = (e: Event) => { e.preventDefault(); setFallback(true) }
     cv.addEventListener('webglcontextlost', onLost)
@@ -204,6 +261,7 @@ export default function LoginAnimationGL({ yShift = 0 }: { yShift?: number }) {
 
     if (!reduced) {
       last = performance.now()
+      warmUntil = last + 800
       raf = requestAnimationFrame(frame)
     }
 

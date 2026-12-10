@@ -184,6 +184,7 @@ number at release time, and CI publishes that section as the GitHub Release note
   store, and the live map that uses it are next).
 
 ### Fixed
+- **Login animation: smooth again without GPU acceleration.** The silk sheet behind the sign-in form integrates 80 depth layers per pixel; on a browser that renders WebGL in software (hardware acceleration off or unavailable, virtual machine, remote desktop) or on a weak GPU driving a HiDPI screen it ran at a few frames per second and, because the time step was capped, also in slow motion - a jerky, frozen-looking sheet instead of a slow ripple. The animation now measures its own frame time and lowers its internal render resolution until the frame rate holds (the picture is soft by nature, so the upscaling is not visible), starts small when the renderer is a software one, and advances on real elapsed time so the ripple keeps its speed at any frame rate. Fast GPUs keep the full resolution.
 - **The mobile account and sign-in libraries appear in the Visual Studio solution.** `kubuno-mobile-account` and
   `kubuno-mobile-signin` had no project file, so `Kubuno.Core.slnx` did not show them and they could not be built
   or tested from Visual Studio; they are now listed as `Kubuno.Mobile.Account` and `Kubuno.Mobile.Signin` under
