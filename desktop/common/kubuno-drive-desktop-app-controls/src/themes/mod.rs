@@ -480,3 +480,50 @@ pub fn system_uses_light_theme() -> bool {
     };
     status.is_ok() && value != 0
 }
+
+/// The linear mix of two colours (`t` = 0 gives `a`), opaque.
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    Color { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: 1.0 }
+}
+
+/// The relative luminance of an sRGB colour (Rec. 709 weights on the gamma-encoded channels: enough to pick
+/// a legible foreground).
+fn luminance(c: Color) -> f32 {
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+}
+
+impl Theme {
+    /// This theme with `rgb` (sRGB, the system's accent colour) as its accent: the accent itself, its hover, the
+    /// tinted ground of an active row (`accent_light`), the label on that ground (`text_nav_active`) and a
+    /// foreground that stays legible on the accent. The rest of the palette is untouched.
+    pub fn with_accent(mut self, rgb: [u8; 3]) -> Self {
+        let accent = Color::rgba8(rgb[0], rgb[1], rgb[2], 1.0);
+        let dark = self.mode == ThemeMode::Dark;
+        self.accent = accent;
+        self.accent_hover = if dark { mix(accent, Color::WHITE, 0.25) } else { mix(accent, Color::BLACK, 0.2) };
+        self.accent_light = mix(self.layer_background, accent, if dark { 0.30 } else { 0.18 });
+        self.text_nav_active = if dark { mix(accent, Color::WHITE, 0.55) } else { mix(accent, Color::BLACK, 0.45) };
+        self.accent_foreground = if luminance(accent) > 0.6 { rgba(32, 33, 36, 1.0) } else { Color::WHITE };
+        self
+    }
+}
+
+#[cfg(test)]
+mod accent_tests {
+    use super::*;
+
+    #[test]
+    fn an_accent_replaces_the_accent_family_only() {
+        let base = Theme::light();
+        let t = Theme::light().with_accent([200, 30, 30]);
+        assert_eq!(t.accent, Color::rgba8(200, 30, 30, 1.0));
+        assert_ne!(t.accent_light, base.accent_light);
+        assert!(t.accent_hover.r < t.accent.r, "hover is darker in the light theme");
+        assert_eq!(t.accent_foreground, Color::WHITE, "white on a dark red");
+        assert_eq!(t.window_background, base.window_background);
+        // A pale accent gets a dark foreground, and hover goes lighter in the dark theme.
+        let pale = Theme::dark().with_accent([250, 230, 120]);
+        assert_eq!(pale.accent_foreground, rgba(32, 33, 36, 1.0));
+        assert!(pale.accent_hover.b > pale.accent.b);
+    }
+}

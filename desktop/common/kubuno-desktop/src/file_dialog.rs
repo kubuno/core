@@ -326,33 +326,127 @@ fn owner_of(owner: &dyn AsForm) -> Option<Owner> {
     owner.as_form().handle()
 }
 
-// Off Windows the system dialogs (the xdg-desktop-portal FileChooser on Linux, NSOpenPanel and NSSavePanel on
-// macOS) come with the platform services (PORTABLE-DESKTOP.md M5). Until then a dialog says so in the log and
-// answers `Cancel`: nothing is chosen behind the user's back.
+// Off Windows the system dialogs come from `kubuno-desktop-services` (PORTABLE-DESKTOP.md 4.9): the
+// xdg-desktop-portal FileChooser on Linux (answered by another process, so the window loop keeps running while it
+// is up), `NSOpenPanel` / `NSSavePanel` run modally on macOS. Where there is no system dialog (no portal on the
+// session bus) the dialog says so in the log and answers `Cancel`: nothing is chosen behind the user's back, and
+// Kubuno has no drawn fallback picker yet.
 #[cfg(not(windows))]
-fn unavailable(what: &str) -> DialogResult {
-    tracing::warn!("{what}: the system file dialog is not available on this OS yet (milestone M5); answered Cancel");
-    DialogResult::Cancel
+mod system {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use kubuno_desktop_controls::host;
+    use kubuno_desktop_services::dialogs::{self, FileFilter, FolderSpec, OpenSpec, Outcome, Pending, SaveSpec, Wake};
+
+    use super::parse_filter;
+    use crate::forms::DialogResult;
+
+    fn filters(filter: &str) -> Vec<FileFilter> {
+        parse_filter(filter).into_iter().map(|(label, patterns)| FileFilter::from_pattern_list(&label, &patterns)).collect()
+    }
+
+    /// Starts a dialog and waits for its answer, running the windows' event loop meanwhile.
+    fn wait<T: Send + 'static>(what: &str, start: impl FnOnce(Wake) -> Pending<Outcome<T>> + 'static) -> Option<T> {
+        let pending: Rc<RefCell<Option<Pending<Outcome<T>>>>> = Rc::new(RefCell::new(None));
+        let start: Rc<RefCell<Option<_>>> = Rc::new(RefCell::new(Some(start)));
+        let (slot, check, launch) = (pending.clone(), pending.clone(), start.clone());
+        let looped = host::wait_for(
+            move |wake| {
+                if let Some(start) = launch.borrow_mut().take() {
+                    *slot.borrow_mut() = Some(start(wake));
+                }
+            },
+            move || check.borrow().as_ref().is_none_or(Pending::is_done),
+        );
+        if !looped {
+            // No window loop on this thread (a console tool): the dialog runs without one and is polled.
+            tracing::debug!("{what}: no window loop; waiting for the dialog without one");
+            if let Some(start) = start.borrow_mut().take() {
+                *pending.borrow_mut() = Some(start(Arc::new(|| {})));
+            }
+        }
+        let started = pending.borrow_mut().take()?;
+        while !started.is_done() {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        match started.take()? {
+            Ok(choice) => choice,
+            Err(e) => {
+                tracing::warn!("{what}: {e}; answered Cancel");
+                None
+            }
+        }
+    }
+
+    pub(super) fn open(title: &str, filter: &str, dir: Option<&PathBuf>, multiple: bool) -> Vec<PathBuf> {
+        let spec = OpenSpec { title: title.to_string(), multiple, filters: filters(filter), initial_dir: dir.cloned() };
+        wait("OpenFileDialog", move |wake| dialogs::open_files(spec.clone(), wake)).unwrap_or_default()
+    }
+
+    pub(super) fn save(title: &str, filter: &str, default_ext: &str, dir: Option<&PathBuf>, name: Option<&PathBuf>) -> Option<PathBuf> {
+        let spec = SaveSpec {
+            title: title.to_string(),
+            filters: filters(filter),
+            initial_dir: dir.cloned().or_else(|| name.and_then(|n| n.parent()).filter(|p| !p.as_os_str().is_empty()).map(PathBuf::from)),
+            file_name: name.and_then(|n| n.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            default_ext: (!default_ext.is_empty()).then(|| default_ext.to_string()),
+        };
+        wait("SaveFileDialog", move |wake| dialogs::save_file(spec.clone(), wake))
+    }
+
+    pub(super) fn folder(title: &str, dir: Option<&PathBuf>) -> Option<PathBuf> {
+        let spec = FolderSpec { title: title.to_string(), initial_dir: dir.cloned() };
+        wait("FolderBrowserDialog", move |wake| dialogs::pick_folder(spec.clone(), wake))
+    }
+
+    pub(super) fn result<T>(picked: Option<T>) -> (Option<T>, DialogResult) {
+        match picked {
+            Some(p) => (Some(p), DialogResult::Ok),
+            None => (None, DialogResult::Cancel),
+        }
+    }
 }
 
 #[cfg(not(windows))]
 impl OpenFileDialog {
     fn run(&mut self, _owner: Option<Owner>) -> DialogResult {
-        unavailable("OpenFileDialog")
+        // The folder to open in: the explicit one, else the folder of a proposed full path.
+        let dir = self.initial_directory.clone().or_else(|| self.file_name.as_ref().and_then(|n| n.parent()).filter(|p| !p.as_os_str().is_empty()).map(PathBuf::from));
+        let paths = system::open(&self.title, &self.filter, dir.as_ref(), self.multiselect);
+        match paths.first() {
+            Some(first) => {
+                self.file_name = Some(first.clone());
+                self.file_names = paths;
+                DialogResult::Ok
+            }
+            None => DialogResult::Cancel,
+        }
     }
 }
 
 #[cfg(not(windows))]
 impl SaveFileDialog {
     fn run(&mut self, _owner: Option<Owner>) -> DialogResult {
-        unavailable("SaveFileDialog")
+        let (path, result) = system::result(system::save(&self.title, &self.filter, &self.default_ext, self.initial_directory.as_ref(), self.file_name.as_ref()));
+        if path.is_some() {
+            self.file_name = path;
+        }
+        result
     }
 }
 
 #[cfg(not(windows))]
 impl FolderBrowserDialog {
     fn run(&mut self, _owner: Option<Owner>) -> DialogResult {
-        unavailable("FolderBrowserDialog")
+        let (path, result) = system::result(system::folder(&self.description, self.selected_path.as_ref()));
+        if path.is_some() {
+            self.selected_path = path;
+        }
+        result
     }
 }
 

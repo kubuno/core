@@ -85,6 +85,11 @@ pub mod singleton;
 /// An icon in the notification area of the taskbar, with balloon notifications (Windows Forms `NotifyIcon`).
 pub mod notify_icon;
 pub use notify_icon::{NotifyIcon, ToolTipIcon};
+/// The platform services (notifications, system file dialogs, system theme): `kubuno-desktop-services`, re-exported.
+/// Off Windows these are what `NotifyIcon` balloons, the file dialogs and `Application::follow_system_theme` use.
+pub use kubuno_desktop_services as services;
+/// Following the system's dark mode and accent colour (`Application::follow_system_theme`).
+mod system_theme;
 pub mod storage;
 mod view;
 

@@ -106,10 +106,24 @@ impl Application {
     /// Uses `theme` for every window: the windows opened from now on, and - live - the ones
     /// already open (their title bars, pages, dialogs and tool windows repaint in it).
     pub fn set_theme(theme: Theme) {
+        crate::system_theme::theme_chosen();
+        Self::apply_theme(theme);
+    }
+
+    /// Applies `theme` without counting it as the application's own choice (the system theme follower uses it).
+    pub(crate) fn apply_theme(theme: Theme) {
         // The print preview dialog is drawn by `kubuno-desktop-print` in the application's theme too.
         kubuno_desktop_print::set_dialog_theme(theme.clone());
         SETTINGS.with(|s| s.borrow_mut().theme = theme.clone());
         host::set_theme_all(theme);
+    }
+
+    /// Follows the system's dark mode and accent colour, live (off Windows; PORTABLE-DESKTOP.md 4.9). On by default
+    /// for an application that never called [`Application::set_theme`]; `false` keeps the application's own theme,
+    /// `true` follows even after `set_theme`. `KUBUNO_THEME=light|dark` pins the theme instead. Windows is
+    /// unchanged (this does nothing there).
+    pub fn follow_system_theme(on: bool) {
+        crate::system_theme::set_follow(on);
     }
 
     /// The theme in force.
@@ -334,6 +348,10 @@ impl Driver {
 
     /// One frame of the window.
     pub(crate) fn paint<V: View>(&mut self, view: &mut V, canvas: &dyn ControlCanvas, frame: &Frame) {
+        if !self.inner {
+            // The main window's frames also follow the system's theme (off Windows; a no-op on Windows).
+            crate::system_theme::on_frame();
+        }
         let shared = self.form.shared.clone();
         if !shared.open.get() && !self.closed {
             shared.open.set(true);

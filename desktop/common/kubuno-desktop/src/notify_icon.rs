@@ -263,10 +263,10 @@ impl Drop for NotifyIcon {
     }
 }
 
-/// An icon in the notification area: off Windows the StatusNotifierItem (Linux) and NSStatusItem (macOS)
-/// services come with milestone M5 (PORTABLE-DESKTOP.md 4.9). Until then the icon keeps its text and state,
-/// is never shown (`is_visible` stays `false`, as on Windows when the shell refuses an icon), and a balloon
-/// is written to the log instead of the screen.
+/// An icon in the notification area: off Windows the StatusNotifierItem (Linux) and NSStatusItem (macOS) are not
+/// there yet (PORTABLE-DESKTOP.md 4.9): the icon keeps its text and state,
+/// is never shown (`is_visible` stays `false`, as on Windows when the shell refuses an icon), but a balloon is a
+/// real system notification (`kubuno_desktop_services::notify`; only logged where the system has no service).
 #[cfg(not(windows))]
 pub struct NotifyIcon {
     text: RefCell<String>,
@@ -308,7 +308,7 @@ impl NotifyIcon {
 
     pub fn set_visible(&self, visible: bool) {
         if visible {
-            tracing::warn!("NotifyIcon '{}': the notification area is not available on this OS yet (milestone M5)", self.text.borrow());
+            tracing::warn!("NotifyIcon '{}': the notification area icon is not available on this OS yet", self.text.borrow());
         }
         self.visible.set(false);
     }
@@ -321,8 +321,19 @@ impl NotifyIcon {
         self.show_balloon_tip_with_icon(title, text, timeout_ms, ToolTipIcon::Info);
     }
 
-    pub fn show_balloon_tip_with_icon(&self, title: &str, text: &str, _timeout_ms: u32, icon: ToolTipIcon) {
-        tracing::warn!("NotifyIcon notification not shown (no notification service on this OS yet, M5): {icon:?} {title}: {text}");
+    pub fn show_balloon_tip_with_icon(&self, title: &str, text: &str, timeout_ms: u32, icon: ToolTipIcon) {
+        use kubuno_desktop_services::notify::{notify_simple, Delivery, Notification, Urgency};
+        let app = self.text.borrow().clone();
+        let mut n = Notification::new(if app.is_empty() { "Kubuno" } else { &app }, title, text);
+        n.timeout_ms = Some(timeout_ms);
+        n.urgency = if icon == ToolTipIcon::Error { Urgency::Critical } else { Urgency::Normal };
+        match notify_simple(&n) {
+            Ok(Delivery::System) => {}
+            // No notification service (no daemon on the session bus, an unbundled macOS launch): the caller's
+            // own in-app notice is the only one the user sees; the system one is logged.
+            Ok(Delivery::LoggedOnly) => tracing::warn!("NotifyIcon notification only logged (no system notification service here): {icon:?} {title}: {text}"),
+            Err(e) => tracing::warn!("NotifyIcon notification not shown ({e}): {icon:?} {title}: {text}"),
+        }
     }
 }
 

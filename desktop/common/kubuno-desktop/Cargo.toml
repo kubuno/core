@@ -33,6 +33,11 @@ serde_json = { workspace = true }
 kubuno-desktop-data         = { workspace = true, optional = true }
 # `singleton::focus`: bringing a window to the front (restore, foreground, flash when the system refuses).
 kubuno-desktop-single-instance = { workspace = true }
+# The platform services that need no window connection (`kubuno_desktop::services`): notifications, the system
+# file dialogs and the system theme off Windows (PORTABLE-DESKTOP.md 4.9, M5). Windows keeps its own (the shell's).
+kubuno-desktop-services = { workspace = true }
+# `kubuno_desktop::handoff`: the URLs the operating system opens in this process (macOS Apple Events).
+kubuno-desktop-platform = { workspace = true }
 
 # Windows: the system file dialogs (`OpenFileDialog`, `SaveFileDialog`, `FolderBrowserDialog`: the shell's
 # IFileDialog over COM) and `NotifyIcon` (the notification area: Shell_NotifyIcon, its hidden window and the

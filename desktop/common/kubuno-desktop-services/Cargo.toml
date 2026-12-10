@@ -1,0 +1,23 @@
+[package]
+name         = "kubuno-desktop-services"
+version.workspace    = true
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+description  = "The platform services of the portable Kubuno desktop that do not need a window connection (PORTABLE-DESKTOP.md 4.9, milestone M5): desktop notifications (org.freedesktop.Notifications over D-Bus on Linux, UNUserNotificationCenter on macOS), the system file dialogs (xdg-desktop-portal FileChooser on Linux, NSOpenPanel and NSSavePanel on macOS) and the system theme and accent colour (portal Settings on Linux, NSAppearance on macOS). Nothing here spawns a process."
+
+[dependencies]
+tracing.workspace = true
+
+# Linux: D-Bus through zbus (MIT), blocking API; the portal and notification requests are built by this crate.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus  = "5"
+serde = { workspace = true }
+
+# macOS: the objc2 family (MIT; framework bindings Zlib OR Apache-2.0 OR MIT).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2                      = "0.6"
+objc2-foundation           = "0.3"
+objc2-app-kit              = "0.3"
+objc2-user-notifications   = "0.3"
+block2                     = "0.6"
