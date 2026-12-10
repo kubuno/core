@@ -26,6 +26,10 @@ libm      = "0.2"
 parley    = { version = "=0.12.0", default-features = false, features = ["std"] }
 skrifa    = "=0.44.0"   # the version parley 0.12 shapes with (one copy in the binary)
 png       = "0.18"
+# SVG documents (icons, pictures) rendered by this crate on every system: resvg draws with the very
+# tiny-skia pinned above. No text, no fonts, no raster decoders, no compressed documents: an icon has
+# none of them, and the document never reaches the disk or the system.
+resvg     = { version = "=0.51.0", default-features = false }
 # The dirty tiles are rasterised by bands on a small pool: the pool and the work driver are in
 # kubuno-render-core (shared with the mobile renderer), which owns the rayon dependency.
 

@@ -21,15 +21,20 @@
 //! - **Views.** `Text="{Res welcome_text}"`, `Image="{Res logo}"`: [`lookup`] across the registered
 //!   sets; image properties receive the URI `kbres:<set>/<name>` ([`uri`]), resolved when painted
 //!   ([`resolve_uri`]).
+//! - **Variants.** An image may have a drawing per theme and per size, as entries named with
+//!   qualifiers (`logo.theme-dark`, `logo.size-32`): [`resolve_variant`] gives the one to paint
+//!   (see [`variant`]).
 
 mod culture;
 mod set;
 mod types;
+pub mod variant;
 
 pub use culture::{culture, follow_system_culture, generation, on_culture_changed, set_culture, system_culture, Subscription};
 pub use kubuno_desktop_resources_model as model;
 pub use kubuno_desktop_resources_model::Kind;
 pub use set::{EmbeddedSet, LoadedSet, Source, StaticSet};
+pub use variant::resolve_variant;
 pub use types::{image_size, ico_sizes, Audio, Bytes, Color, FontSpec, Icon, Image, ResolvedValue};
 
 use std::sync::{Arc, RwLock};

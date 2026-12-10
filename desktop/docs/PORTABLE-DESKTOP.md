@@ -1447,6 +1447,18 @@ defined against the size change and the first layout pass moves nothing, so chil
 docked panel kept their design position (the profile button fell out of the window). Apps should dock such controls
 (Chat's rail now docks a bottom panel) rather than anchor them inside a docked panel.
 
+**SVG icons and resource variants (2026-12-10, `desktop-v0.1.15-alpha`).** Icons drawn from SVG files or resources no
+longer depend on Direct2D's SVG renderer: `kubuno_desktop_raster::svg` (resvg 0.51 over the workspace's tiny-skia 0.12,
+no text, no fonts, no decoders, no disk access) renders them on the three systems and for both backends, at the device
+pixel size they cover, through the existing `icon_image::rasterize` and its caches. Documents are rendered at twice the
+size and averaged up to 1024 px a side: tiny-skia draws a stroke of one device pixel or less as a hairline, without
+joins, which left the corners of a 1 px outline three quarters covered. An image resource may hold a drawing per theme
+and per size as entries named with qualifiers (`paste.theme-dark`, `paste.size-32`, the way Windows names packaged
+resource variants): `kubuno_desktop_resources::variant` picks one, `icon_source::variant` remembers the choice per
+icon value, and both painters ask it before drawing, so the caches key on the variant and a theme switch repaints with
+the other drawing. The format of `.kbres` is unchanged (plain entries), so the Visual Studio resource editor shows and
+edits every variant. Raster image formats (PNG, ICO…) as icons are still Windows-only (WIC).
+
 **M6 Documents (2026-12-10, Kubuno Documents on Linux and macOS).** Built on `desktop-v0.1.13-alpha`. The Windows crate's
 window (`.kbview` views, ribbon, page canvas, rulers, document painter, resources) moved to the portable
 `office/desktop/common/kubuno-office-documents-ui`; the Windows entry point keeps `main`, the splash screen, the manifest and the

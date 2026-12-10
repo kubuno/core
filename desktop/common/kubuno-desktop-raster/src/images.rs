@@ -14,7 +14,8 @@ use kubuno_drive_desktop_app_controls::Theme;
 #[derive(Clone, Copy)]
 pub struct IconHooks {
     /// Renders icon `value` (an image file or a glyph, with its options) into `width` x `height`
-    /// pixels in `color` (an SVG's `currentColor`), as premultiplied RGBA.
+    /// pixels in `color` (an SVG's `currentColor`; its opacity fades the whole icon), as
+    /// premultiplied RGBA.
     pub rasterize: fn(value: &str, width: u32, height: u32, color: Color, theme: &Theme) -> Option<Image>,
     /// Resolves a tint option that names a theme colour.
     pub tint: fn(name: &str, theme: &Theme) -> Option<Color>,

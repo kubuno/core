@@ -1,7 +1,6 @@
 //! Every image format an icon can name is decoded and drawn at the size asked for
 //! (`kubuno_desktop_controls::icon_image`): the fixtures are a red disc (PNG, JPEG, BMP, GIF, TIFF, WebP),
-//! an icon file with three sizes (16 and 32 red, 48 blue), an SVG drawn in `currentColor` and a
-//! 2:1 green SVG.
+//! and an icon file with three sizes (16 and 32 red, 48 blue). The SVG icons are in `icon_svg.rs`.
 //!
 //! The decoders are WIC's (Windows only for now).
 #![cfg(windows)]
@@ -64,22 +63,6 @@ fn an_icon_file_gives_its_closest_size() {
     assert!(b > 200 && r < 60 && g < 60, "48 px: {:?}", (r, g, b));
     let (r, g, b, _) = px(&render("multi.ico", 20), 10, 10);
     assert!(r > 200 && b < 60 && g < 60, "20 px: {:?}", (r, g, b));
-}
-
-#[test]
-fn an_svg_follows_the_colour_and_its_scaling() {
-    // `currentColor` is the colour asked for: the square's outline is blue.
-    let r = render("currentcolor.svg", 48);
-    let edge = (0..48).map(|y| px(&r, 6, y)).find(|p| p.3 > 200).expect("an outline pixel on the left edge");
-    assert!(edge.2 > 200 && edge.0 < 40, "{edge:?}");
-    // A 2:1 SVG fits a square box (transparent bands above and below)…
-    let fit = render("wide.svg", 32);
-    assert_eq!(px(&fit, 16, 2).3, 0);
-    assert!(px(&fit, 16, 16).1 > 200);
-    // …and covers it with `scaling=Fill`.
-    com();
-    let fill = rasterize(&format!("{}\u{1}scaling=Fill", fixture("wide.svg")), 32, 32, INK, None).expect("fill");
-    assert!(px(&fill, 16, 2).1 > 200);
 }
 
 #[test]

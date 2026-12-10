@@ -546,6 +546,11 @@ pub fn set_resource_image_resolver(resolver: ResourceImageResolver) {
 /// localised picture follows a culture switch).
 fn load_resource_image(c: &dyn ControlCanvas, uri: &str) -> Option<Image> {
     let resolver = RESOURCE_IMAGES.read().ok().and_then(|r| *r)?;
+    // The drawing of the theme, when the picture has one (`logo.theme-dark`); a picture has no
+    // size to choose a drawing by.
+    let dark = c.theme().mode == kubuno_drive_desktop_app_controls::themes::ThemeMode::Dark;
+    let themed = kubuno_drive_desktop_app_controls::icon_source::resource_variant(uri, dark, 0.0);
+    let uri = themed.as_deref().unwrap_or(uri);
     let mut found = None;
     let known = resolver(uri, &mut |id, bytes, _format| {
         found = if crate::icon_image::is_svg(bytes) { load_svg_bytes(c, id, bytes) } else { load_image_bytes(c, id, bytes) };
@@ -568,20 +573,17 @@ fn device_key(c: &dyn ControlCanvas) -> usize {
     0
 }
 
-#[cfg(not(windows))]
-fn load_svg_bytes(_c: &dyn ControlCanvas, _key: u64, _bytes: &[u8]) -> Option<Image> {
-    None
-}
-
-#[cfg(windows)]
 fn load_svg_bytes(c: &dyn ControlCanvas, key: u64, bytes: &[u8]) -> Option<Image> {
-    // An SVG is rendered into plain pixels by Direct2D's SVG renderer on a software target of its
-    // own (`icon_image`): any surface draws it, the portable renderer's included.
-    let cache_key = (device_key(c), format!("svg:{key:x}"));
+    // An SVG is rendered into plain pixels by the framework's own renderer (`icon_image`): any
+    // surface draws it, on every system. Its `currentColor` is the theme's text colour, so the
+    // picture is kept per colour and follows a theme switch.
+    let ink = c.theme().text_primary;
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let cache_key = (device_key(c), format!("svg:{key:x}:{:06x}", (byte(ink.r) << 16) | (byte(ink.g) << 8) | byte(ink.b)));
     if let Some(found) = IMAGES.with(|m| m.borrow_mut().get(&cache_key)) {
         return found;
     }
-    let bitmap = match crate::icon_image::decode_svg_bytes(bytes) {
+    let bitmap = match crate::icon_image::decode_svg_bytes(bytes, ink) {
         Ok(b) => Some(b),
         Err(error) => {
             tracing::warn!("an SVG of {} bytes could not be rendered: {error}", bytes.len());

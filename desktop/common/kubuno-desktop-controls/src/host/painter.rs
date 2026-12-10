@@ -274,6 +274,9 @@ impl<'a> Painter<'a> {
         base: Color,
         pick: &dyn Fn(&kubuno_drive_desktop_app_controls::IconLayer) -> Color,
     ) {
+        // A resource image with a drawing per theme or per size: the one for this paint.
+        let dark = self.theme.mode == kubuno_drive_desktop_app_controls::themes::ThemeMode::Dark;
+        let name = kubuno_drive_desktop_app_controls::icon_source::variant(name, dark, size);
         let spec = kubuno_drive_desktop_app_controls::icon_source::parse(name);
         if spec.is_image() {
             let drawn = crate::icon_image::draw(self.ctx, name, (rect.left, rect.top, rect.right, rect.bottom), size, self.scale.get(), base, self.theme);

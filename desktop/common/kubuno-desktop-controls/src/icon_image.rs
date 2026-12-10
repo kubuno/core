@@ -9,11 +9,18 @@
 //! high-quality filter, an `.ico` gives the frame closest to that size) and keeps the result per
 //! device.
 //!
-//! * **SVG** - Direct2D's own SVG renderer (`ID2D1DeviceContext5`, Windows 10 1703+). The icon's
-//!   colour is the document's `currentColor`, so an SVG drawn with `currentColor` (Lucide's) follows
-//!   the control's colour and the theme; any other colour is kept.
-//! * **PNG, JPEG, BMP, GIF (first frame), ICO, TIFF, WebP** - Windows Imaging Component (WebP
-//!   needs the system's WebP codec, present on Windows 10 1809+ and Windows 11).
+//! * **SVG** - the framework's own renderer (`kubuno_desktop_raster::svg`, pure Rust), on Windows,
+//!   Linux and macOS, on screen and off screen: the same pixels everywhere. The icon's colour is
+//!   the document's `currentColor`, so an SVG drawn with `currentColor` (Lucide's) follows the
+//!   control's colour and the theme; any other colour is kept (a multicolour icon), and the
+//!   colour's opacity fades the whole icon (a disabled control).
+//! * **PNG, JPEG, BMP, GIF (first frame), ICO, TIFF, WebP** - Windows Imaging Component, on
+//!   Windows only for now (WebP needs the system's WebP codec, present on Windows 10 1809+ and
+//!   Windows 11).
+//!
+//! An image of a resource file (`kbres:…`) may have a drawing per theme and per size
+//! (`kubuno_desktop_resources::variant`): the painters ask `icon_source::variant` which one to draw
+//! before they come here, so each drawing is rendered and cached under its own name.
 //!
 //! Options (`tint`, `size`, `scaling`, `mirror`): a tint recolours every pixel, its transparency
 //! kept (a monochrome icon in another colour); `scaling` places a non-square image in its square
@@ -33,11 +40,11 @@ use std::time::{Duration, Instant, SystemTime};
 use kubuno_drive_desktop_app_controls::icon_source::{self, IconScaling, IconSpec};
 use kubuno_drive_desktop_app_controls::Theme;
 #[cfg(windows)]
-use windows::core::{w, Interface};
+use windows::core::Interface;
 #[cfg(windows)]
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
 #[cfg(windows)]
-use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1DeviceContext5, ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_SVG_ASPECT_ALIGN_NONE, D2D1_SVG_ASPECT_SCALING_MEET, D2D1_SVG_ATTRIBUTE_POD_TYPE_COLOR, D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, D2D1_SVG_ATTRIBUTE_POD_TYPE_PRESERVE_ASPECT_RATIO, D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX, D2D1_SVG_LENGTH, D2D1_SVG_LENGTH_UNITS_NUMBER, D2D1_SVG_LENGTH_UNITS_PERCENTAGE, D2D1_SVG_PRESERVE_ASPECT_RATIO, D2D1_SVG_VIEWBOX, ID2D1SvgElement};
+use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE};
 #[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 #[cfg(windows)]
@@ -102,11 +109,11 @@ pub fn tint_color(text: &str, theme: Option<&Theme>) -> Option<Color> {
 
 // ── Decoded sources ────────────────────────────────────────────────────────────────────────────
 
-/// An image file read once: the SVG text, or the raster frames converted to premultiplied BGRA
-/// (every frame of an `.ico`, the first of anything else), largest last.
-#[cfg(windows)]
+/// An image file read once: the SVG text, or (Windows) the raster frames converted to
+/// premultiplied BGRA (every frame of an `.ico`, the first of anything else), largest last.
 enum Source {
     Svg(Vec<u8>),
+    #[cfg(windows)]
     Raster(Vec<Frame>),
 }
 
@@ -118,7 +125,6 @@ struct Frame {
     pixels: Vec<u8>,
 }
 
-#[cfg(windows)]
 struct Cached {
     source: Option<Rc<Source>>,
     modified: Option<SystemTime>,
@@ -126,7 +132,6 @@ struct Cached {
 }
 
 /// How often a file already read is checked for a change (the designer shows an edited image).
-#[cfg(windows)]
 const RECHECK: Duration = Duration::from_secs(2);
 
 /// (device, icon value, pixel width, pixel height, colour as RGBA).
@@ -135,9 +140,12 @@ type BitmapKey = (usize, usize, u32, u32, u32);
 /// Resolves a resource image (`kbres:…`) to its bytes.
 type ResourceLoader = fn(&str) -> Option<Vec<u8>>;
 
-#[cfg(windows)]
 thread_local! {
     static SOURCES: RefCell<HashMap<String, Cached>> = RefCell::new(HashMap::new());
+}
+
+#[cfg(windows)]
+thread_local! {
     /// Device bitmaps: (device, icon value, pixel size, colour) → the rendered icon.
     static BITMAPS: RefCell<HashMap<BitmapKey, Option<ID2D1Bitmap1>>> = RefCell::new(HashMap::new());
     /// The software factory, the WIC factory and the glyph geometries of [`rasterize`].
@@ -149,7 +157,6 @@ thread_local! {
 /// so both grow without bound over a long session. Past the cap the cache starts over
 /// (the `color::raster` pattern); a still-drawing caller keeps its own clone of the
 /// returned bitmap, so the reset only costs a later re-render.
-#[cfg(windows)]
 const SOURCES_MAX: usize = 256;
 #[cfg(windows)]
 const BITMAPS_MAX: usize = 512;
@@ -188,7 +195,6 @@ fn with_offscreen<R>(f: impl FnOnce(&mut Offscreen) -> Option<R>) -> Option<R> {
     })
 }
 
-#[cfg(windows)]
 fn modified(path: &str) -> Option<SystemTime> {
     if icon_source::is_resource(path) {
         return None;
@@ -207,8 +213,7 @@ pub fn set_resource_loader(loader: ResourceLoader) {
 
 /// The decoded image at `path` - a file, or a resource (`kbres:…`) - cached; a file is read again
 /// when it changed on disk.
-#[cfg(windows)]
-fn source(path: &str, wic: &IWICImagingFactory) -> Option<Rc<Source>> {
+fn source(path: &str) -> Option<Rc<Source>> {
     let now = Instant::now();
     let fresh = SOURCES.with(|m| {
         let mut m = m.borrow_mut();
@@ -227,7 +232,7 @@ fn source(path: &str, wic: &IWICImagingFactory) -> Option<Rc<Source>> {
     } else {
         std::fs::read(path).map_err(|e| e.to_string())
     };
-    let decoded = match bytes.and_then(|b| decode_bytes(&b, wic).map_err(|e| e.to_string())) {
+    let decoded = match bytes.and_then(|b| decode_bytes(&b)) {
         Ok(s) => Some(Rc::new(s)),
         Err(error) => {
             tracing::warn!("icon image {path} could not be read: {error}");
@@ -252,25 +257,28 @@ pub fn is_svg(bytes: &[u8]) -> bool {
     t.starts_with('<') && t.contains("<svg")
 }
 
-/// Decodes an image held in memory: an SVG document, or anything WIC reads (every frame of an
-/// icon file, the first of anything else - a GIF's first frame, a TIFF's first page) as
+/// Decodes an image held in memory: an SVG document, or (Windows) anything WIC reads (every frame
+/// of an icon file, the first of anything else - a GIF's first frame, a TIFF's first page) as
 /// premultiplied BGRA pixels.
 ///
-/// The decoding runs on a short-lived worker thread of the multithreaded apartment while the
+/// The WIC decoding runs on a short-lived worker thread of the multithreaded apartment while the
 /// caller waits: some codecs (the WebP one, installed as a Store extension) make cross-apartment
 /// COM calls, and from the UI thread those pump window messages in the middle of a paint - a
 /// `WM_SIZE` then resizes the swap chain while it is being drawn on (`DXGI_ERROR_INVALID_CALL`).
 /// A plain thread join does not pump.
-#[cfg(windows)]
-fn decode_bytes(bytes: &[u8], _wic: &IWICImagingFactory) -> windows::core::Result<Source> {
+fn decode_bytes(bytes: &[u8]) -> Result<Source, String> {
     if is_svg(bytes) {
         return Ok(Source::Svg(bytes.to_vec()));
     }
-    let decoded = std::thread::scope(|scope| scope.spawn(|| decode_raster(bytes)).join());
-    match decoded {
-        Ok(result) => result.map(Source::Raster),
-        Err(_) => Err(windows::core::Error::new(windows::core::HRESULT(0x8000_FFFF_u32 as i32), "the image decoder failed")),
+    #[cfg(windows)]
+    {
+        match std::thread::scope(|scope| scope.spawn(|| decode_raster(bytes)).join()) {
+            Ok(result) => result.map(Source::Raster).map_err(|e| e.to_string()),
+            Err(_) => Err("the image decoder failed".to_string()),
+        }
     }
+    #[cfg(not(windows))]
+    Err("only SVG icons are drawn on this system".to_string())
 }
 
 /// [`decode_bytes`]' worker: the frames, smallest first.
@@ -310,17 +318,12 @@ fn decode_raster(bytes: &[u8]) -> windows::core::Result<Vec<Frame>> {
     }
 }
 
-/// An SVG document held in memory as an image at its intrinsic size (its
-/// `viewBox`, else `width`/`height`) - what an image property (`Image`, `BackgroundImage`) shows
-/// for an SVG resource. `currentColor` is the theme's text colour.
-#[cfg(windows)]
-pub fn decode_svg_bytes(bytes: &[u8]) -> windows::core::Result<Image> {
-    let fail = || windows::core::Error::new(windows::core::HRESULT(0x8007_000D_u32 as i32), "not an SVG document Direct2D can render");
-    let (w, h) = svg_intrinsic_size(bytes).ok_or_else(fail)?;
-    let source = Source::Svg(bytes.to_vec());
-    let ink = kubuno_drive_desktop_app_controls::Theme::light().text_primary;
-    let raster = with_offscreen(|o| render_source(o, Some(&source), &IconSpec::default(), w.ceil() as u32, h.ceil() as u32, ink, None)).ok_or_else(fail)?;
-    raster.to_image().ok_or_else(fail)
+/// An SVG document held in memory as an image at its intrinsic size (its `viewBox`, else
+/// `width`/`height`) - what an image property (`Image`, `BackgroundImage`) shows for an SVG
+/// resource. `currentColor` is `ink` (the theme's text colour).
+pub fn decode_svg_bytes(bytes: &[u8], ink: Color) -> Result<Image, String> {
+    let (w, h) = svg_intrinsic_size(bytes).ok_or_else(|| "not an SVG document".to_string())?;
+    kubuno_desktop_raster::svg::render(bytes, w.ceil() as u32, h.ceil() as u32, IconScaling::Stretch, ink).map_err(|e| e.to_string())
 }
 
 /// The frame to draw in a box of `want` pixels: the smallest at least that large, else the largest.
@@ -331,23 +334,22 @@ fn best_frame(frames: &[Frame], want: u32) -> Option<&Frame> {
 
 /// The intrinsic size of image file `path`, in pixels (an SVG's `viewBox` or `width`/`height`);
 /// `None` when it cannot be read.
-#[cfg(windows)]
 pub fn image_size(path: &str) -> Option<(f32, f32)> {
-    with_offscreen(|o| match &*source(path, &o.wic)? {
+    match &*source(path)? {
         Source::Svg(bytes) => svg_intrinsic_size(bytes),
+        #[cfg(windows)]
         Source::Raster(frames) => frames.last().map(|f| (f.width as f32, f.height as f32)),
-    })
+    }
 }
 
 /// Whether image `path` is an icon file with several sizes (an `.ico`, by its content: a resource has
 /// no extension).
-#[cfg(windows)]
 pub fn has_several_sizes(path: &str) -> bool {
-    with_offscreen(|o| match &*source(path, &o.wic)? {
-        Source::Raster(frames) => Some(frames.len() > 1),
-        Source::Svg(_) => Some(false),
-    })
-    .unwrap_or(false)
+    match source(path).as_deref() {
+        #[cfg(windows)]
+        Some(Source::Raster(frames)) => frames.len() > 1,
+        _ => false,
+    }
 }
 
 /// An SVG's `viewBox` size, else its `width`/`height` (24 × 24 when it states neither). Pure.
@@ -390,15 +392,19 @@ pub fn svg_intrinsic_size(bytes: &[u8]) -> Option<(f32, f32)> {
 
 /// Renders icon `value` (a glyph name or an image file, with its options) into `width` × `height`
 /// pixels: its `scaling` places a non-square image, `color` is a glyph's colour and an SVG's
-/// `currentColor`, a `tint` option recolours every pixel (resolved in `theme`), `mirror` flips it.
-/// `None` when the source cannot be read or the system cannot render it.
-#[cfg(windows)]
+/// `currentColor` - its opacity fades the whole icon -, a `tint` option recolours every pixel
+/// (resolved in `theme`), `mirror` flips it. `None` when the source cannot be read or the system
+/// cannot render it (off Windows: anything but an SVG image).
 pub fn rasterize(value: &str, width: u32, height: u32, color: Color, theme: Option<&Theme>) -> Option<Raster> {
     let spec = icon_source::parse(value);
     let (width, height) = (width.clamp(1, 1024), height.clamp(1, 1024));
-    let mut raster = with_offscreen(|o| render(o, &spec, width, height, color, theme))?;
-    if let Some(t) = spec.tint.and_then(|t| tint_color(t, theme)) {
-        recolor(&mut raster.pixels, t);
+    let mut raster = render(&spec, width, height, color, theme)?;
+    match spec.tint.and_then(|t| tint_color(t, theme)) {
+        Some(t) => recolor(&mut raster.pixels, t),
+        // An image keeps its own colours: the colour's opacity is the icon's (a glyph is already
+        // drawn in the colour, opacity included).
+        None if spec.is_image() => fade(&mut raster.pixels, color.a),
+        None => {}
     }
     if spec.mirror {
         mirror(&mut raster);
@@ -406,13 +412,41 @@ pub fn rasterize(value: &str, width: u32, height: u32, color: Color, theme: Opti
     Some(raster)
 }
 
-#[cfg(windows)]
-fn render(o: &mut Offscreen, spec: &IconSpec<'_>, width: u32, height: u32, color: Color, theme: Option<&Theme>) -> Option<Raster> {
-    let source = if spec.is_image() { Some(source(spec.source, &o.wic)?) } else { None };
-    render_source(o, source.as_deref(), spec, width, height, color, theme)
+fn render(spec: &IconSpec<'_>, width: u32, height: u32, color: Color, theme: Option<&Theme>) -> Option<Raster> {
+    if !spec.is_image() {
+        #[cfg(windows)]
+        return with_offscreen(|o| render_source(o, None, spec, width, height, color, theme));
+        // The glyphs of the embedded set are drawn by the canvas itself off Windows.
+        #[cfg(not(windows))]
+        {
+            let _ = theme;
+            return None;
+        }
+    }
+    let source = source(spec.source)?;
+    match &*source {
+        Source::Svg(bytes) => render_svg(bytes, spec.scaling, width, height, color),
+        #[cfg(windows)]
+        Source::Raster(_) => with_offscreen(|o| render_source(o, Some(&source), spec, width, height, color, theme)),
+    }
 }
 
-/// Renders `source` (a decoded image; `None` for the glyph `spec` names) into `width` × `height` pixels.
+/// An SVG document, rendered as vectors at the box's size: `currentColor` is `color`, opaque.
+fn render_svg(bytes: &[u8], scaling: IconScaling, width: u32, height: u32, color: Color) -> Option<Raster> {
+    match kubuno_desktop_raster::svg::render(bytes, width, height, scaling, color) {
+        Ok(image) => {
+            // Premultiplied RGBA to premultiplied BGRA.
+            let pixels = image.pixels().as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+            Some(Raster { width, height, pixels })
+        }
+        Err(error) => {
+            tracing::warn!("an SVG icon could not be rendered: {error}");
+            None
+        }
+    }
+}
+
+/// Renders `source` (a decoded raster image; `None` for the glyph `spec` names) into `width` × `height` pixels.
 #[cfg(windows)]
 fn render_source(o: &mut Offscreen, source: Option<&Source>, spec: &IconSpec<'_>, width: u32, height: u32, color: Color, theme: Option<&Theme>) -> Option<Raster> {
     // SAFETY: plain Direct2D/WIC calls on objects created here; the render target draws into
@@ -434,8 +468,9 @@ fn render_source(o: &mut Offscreen, source: Option<&Source>, spec: &IconSpec<'_>
         let (w, h) = (width as f32, height as f32);
         let drawn = match source {
             None => draw_glyph(o, &ctx, spec, w, h, color, theme),
-            Some(Source::Svg(bytes)) => draw_svg(&ctx, bytes, spec.scaling, w, h, color),
             Some(Source::Raster(frames)) => draw_raster(&ctx, frames, spec.scaling, w, h),
+            // An SVG never comes here: `render` draws it with the portable renderer.
+            Some(Source::Svg(_)) => false,
         };
         let ended = ctx.EndDraw(None, None);
         if !drawn || ended.is_err() {
@@ -488,51 +523,6 @@ unsafe fn draw_glyph(o: &mut Offscreen, ctx: &ID2D1DeviceContext, spec: &IconSpe
     true
 }
 
-/// An SVG document, rendered as vectors at the box's size: `currentColor` is `color`.
-#[cfg(windows)]
-unsafe fn draw_svg(ctx: &ID2D1DeviceContext, bytes: &[u8], scaling: IconScaling, w: f32, h: f32, color: Color) -> bool {
-    let Ok(ctx5) = ctx.cast::<ID2D1DeviceContext5>() else {
-        tracing::warn!("SVG icons need Windows 10 1703 or later");
-        return false;
-    };
-    let Some(stream) = windows::Win32::UI::Shell::SHCreateMemStream(Some(bytes)) else { return false };
-    let (iw, ih) = svg_intrinsic_size(bytes).unwrap_or((24.0, 24.0));
-    let (x, y, dw, dh) = scaling.place((iw, ih), (w, h));
-    let Ok(doc) = ctx5.CreateSvgDocument(&stream, D2D_SIZE_F { width: dw.max(1.0), height: dh.max(1.0) }) else {
-        tracing::warn!("an SVG icon could not be parsed");
-        return false;
-    };
-    let Ok(root) = doc.GetRoot() else { return false };
-    // The document fills its viewport exactly (the placement above already kept or not its
-    // proportions): its viewBox spans the intrinsic size, its own width and height are 100 %.
-    let set = |root: &ID2D1SvgElement, name: windows::core::PCWSTR, ty, value: *const std::ffi::c_void, size: usize| {
-        let _ = root.SetAttributeValue2(name, ty, value, size as u32);
-    };
-    let mut viewbox = D2D1_SVG_VIEWBOX::default();
-    let has_viewbox = root
-        .GetAttributeValue2(w!("viewBox"), D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX, &mut viewbox as *mut _ as *mut _, std::mem::size_of::<D2D1_SVG_VIEWBOX>() as u32)
-        .is_ok()
-        && viewbox.width > 0.0
-        && viewbox.height > 0.0;
-    if !has_viewbox {
-        let vb = D2D1_SVG_VIEWBOX { x: 0.0, y: 0.0, width: iw, height: ih };
-        set(&root, w!("viewBox"), D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX, &vb as *const _ as *const _, std::mem::size_of::<D2D1_SVG_VIEWBOX>());
-    }
-    let full = D2D1_SVG_LENGTH { value: 100.0, units: D2D1_SVG_LENGTH_UNITS_PERCENTAGE };
-    set(&root, w!("width"), D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, &full as *const _ as *const _, std::mem::size_of::<D2D1_SVG_LENGTH>());
-    set(&root, w!("height"), D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, &full as *const _ as *const _, std::mem::size_of::<D2D1_SVG_LENGTH>());
-    let aspect = D2D1_SVG_PRESERVE_ASPECT_RATIO { defer: false.into(), align: D2D1_SVG_ASPECT_ALIGN_NONE, meetOrSlice: D2D1_SVG_ASPECT_SCALING_MEET };
-    set(&root, w!("preserveAspectRatio"), D2D1_SVG_ATTRIBUTE_POD_TYPE_PRESERVE_ASPECT_RATIO, &aspect as *const _ as *const _, std::mem::size_of::<D2D1_SVG_PRESERVE_ASPECT_RATIO>());
-    set(&root, w!("color"), D2D1_SVG_ATTRIBUTE_POD_TYPE_COLOR, &color as *const _ as *const _, std::mem::size_of::<Color>());
-    let _ = D2D1_SVG_LENGTH_UNITS_NUMBER; // Lengths in user units are kept as written.
-    ctx.PushAxisAlignedClip(&D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    ctx.SetTransform(&windows_numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: x, M32: y });
-    ctx5.DrawSvgDocument(&doc);
-    ctx.SetTransform(&windows_numerics::Matrix3x2::identity());
-    ctx.PopAxisAlignedClip();
-    true
-}
-
 /// A raster image (its best frame), resampled into the box with a high-quality filter.
 #[cfg(windows)]
 unsafe fn draw_raster(ctx: &ID2D1DeviceContext, frames: &[Frame], scaling: IconScaling, w: f32, h: f32) -> bool {
@@ -557,6 +547,17 @@ pub fn recolor(pixels: &mut [u8], tint: Color) {
         px[1] = (channel(tint.g) * a * 255.0).round() as u8;
         px[2] = (channel(tint.r) * a * 255.0).round() as u8;
         px[3] = (a * 255.0).round() as u8;
+    }
+}
+
+/// Every pixel fades by `opacity` (premultiplied: the four channels scale together). Pure.
+pub fn fade(pixels: &mut [u8], opacity: f32) {
+    let k = opacity.clamp(0.0, 1.0);
+    if k >= 1.0 {
+        return;
+    }
+    for channel in pixels {
+        *channel = (f32::from(*channel) * k).round() as u8;
     }
 }
 
@@ -614,12 +615,10 @@ pub fn draw(
         });
         made
     })?;
-    // A glyph or an SVG is already rendered in `color`; a raster image takes its transparency.
-    let raster = spec.is_image() && icon_source::image_extension(spec.source) != Some("svg") && spec.tint.is_none();
-    let opacity = if raster { color.a.clamp(0.0, 1.0) } else { 1.0 };
+    // The bitmap is the icon as it shows: in `color`, its opacity included (`rasterize`).
     // SAFETY: a plain draw call on a live device context and a bitmap made on it.
     unsafe {
-        ctx.DrawBitmap(&bitmap, Some(&D2D_RECT_F { left: dest.0, top: dest.1, right: dest.2, bottom: dest.3 }), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+        ctx.DrawBitmap(&bitmap, Some(&D2D_RECT_F { left: dest.0, top: dest.1, right: dest.2, bottom: dest.3 }), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
     }
     Some(dest)
 }
@@ -648,39 +647,20 @@ fn upload_pixels(ctx: &ID2D1DeviceContext, width: u32, height: u32, pixels: &[u8
 }
 
 /// Releases this thread's decoded icon images and their device bitmaps (the host does it when its
-/// window loop ends, while the device and COM are still there).
-#[cfg(windows)]
+/// window loop ends, while the device and COM are still there; the view layer when the resources
+/// change).
 pub fn release() {
-    BITMAPS.with(|m| m.borrow_mut().clear());
     SOURCES.with(|m| m.borrow_mut().clear());
-    OFFSCREEN.with(|o| {
-        if let Ok(mut o) = o.try_borrow_mut() {
-            *o = None;
-        }
-    });
+    #[cfg(windows)]
+    {
+        BITMAPS.with(|m| m.borrow_mut().clear());
+        OFFSCREEN.with(|o| {
+            if let Ok(mut o) = o.try_borrow_mut() {
+                *o = None;
+            }
+        });
+    }
 }
-
-// ── Off Windows ───────────────────────────────────────────────────────────────────────────────
-// No image decoders off Windows yet (they come with the portable image services, milestone M5):
-// an icon drawn from a file draws nothing there.
-
-#[cfg(not(windows))]
-pub fn image_size(_path: &str) -> Option<(f32, f32)> {
-    None
-}
-
-#[cfg(not(windows))]
-pub fn has_several_sizes(_path: &str) -> bool {
-    false
-}
-
-#[cfg(not(windows))]
-pub fn rasterize(_value: &str, _width: u32, _height: u32, _color: Color, _theme: Option<&Theme>) -> Option<Raster> {
-    None
-}
-
-#[cfg(not(windows))]
-pub fn release() {}
 
 #[cfg(test)]
 mod tests {
@@ -699,6 +679,15 @@ mod tests {
         let mut px = vec![0, 0, 0, 255, 10, 10, 10, 128, 0, 0, 0, 0];
         recolor(&mut px, Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 });
         assert_eq!(px, vec![0, 0, 255, 255, 0, 0, 128, 128, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn fading_scales_the_four_channels() {
+        let mut px = vec![200, 100, 0, 255];
+        fade(&mut px, 0.4);
+        assert_eq!(px, vec![80, 40, 0, 102]);
+        fade(&mut px, 1.0);
+        assert_eq!(px, vec![80, 40, 0, 102]);
     }
 
     #[test]

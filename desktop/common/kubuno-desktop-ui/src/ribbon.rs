@@ -531,6 +531,18 @@ thread_local! {
     static INTERNED: RefCell<std::collections::HashSet<&'static str>> = RefCell::new(std::collections::HashSet::new());
 }
 
+/// The size, in DIP, of the icon of a small item in its 16 DIP slot. A glyph of the embedded set is
+/// drawn 14 DIP wide, as the web's small buttons draw theirs. An image (a file, a resource) is made
+/// for the slot's pixel grid - a 16 px drawing - and takes the whole slot: scaled to 14, its
+/// one-pixel lines would fall between pixels.
+fn small_icon_size(icon: &str) -> f32 {
+    if kubuno_drive_desktop_app_controls::icon_source::parse(icon).is_image() {
+        m::SMALL_ICON
+    } else {
+        m::SMALL_ICON - 2.0
+    }
+}
+
 /// The `'static` name the canvas needs for `icon`. An owned name is interned once: icon names
 /// are a small closed set, so the few bytes leaked per distinct name are bounded.
 pub fn icon_str(icon: &Icon) -> &'static str {
@@ -1743,7 +1755,8 @@ fn paint_item(c: &dyn Canvas, col: &Colors, fonts: &Fonts, it: &RibbonItem, p: &
             let mut x = r.left + m::SMALL_PAD_X;
             if let Some(icon) = &it.icon {
                 let ir = Rect::new(x, r.top, x + m::SMALL_ICON, r.bottom);
-                c.vector_icon(icon_str(icon), &ir, m::SMALL_ICON - 2.0, &Colors::faded(col.text, dead));
+                let name = icon_str(icon);
+                c.vector_icon(name, &ir, small_icon_size(name), &Colors::faded(col.text, dead));
                 x += m::SMALL_ICON + m::SMALL_GAP;
             }
             if let Some(l) = it.label.as_deref() {
@@ -1787,7 +1800,8 @@ fn paint_item(c: &dyn Canvas, col: &Colors, fonts: &Fonts, it: &RibbonItem, p: &
             } else {
                 let icon_r = Rect::new(r.left + m::SMALL_PAD_X, r.top + 2.0, r.left + m::SMALL_PAD_X + m::SMALL_ICON, r.bottom - 2.0);
                 if let Some(icon) = &it.icon {
-                    c.vector_icon(icon_str(icon), &icon_r, m::SMALL_ICON - 2.0, &fg);
+                    let name = icon_str(icon);
+                    c.vector_icon(name, &icon_r, small_icon_size(name), &fg);
                 }
                 if it.kind == ItemKind::ColorPicker {
                     let bar = Rect::new(icon_r.left + 1.0, icon_r.bottom - m::COLOR_BAR_H + 1.0, icon_r.right - 1.0, icon_r.bottom + 1.0);

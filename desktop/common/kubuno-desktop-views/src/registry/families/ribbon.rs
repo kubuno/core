@@ -910,6 +910,16 @@ fn literal(p: &Props<'_>, name: &str, default: &str) -> String {
     }
 }
 
+/// An icon attribute as `crate::icon::resolve` reads it: its literal (a glyph name, an image file),
+/// or the resource it names (`{Res paste, Source=icons}`, what the designer's resource picker
+/// writes). Any other binding is no icon.
+fn icon_literal(el: &Element, p: &Props<'_>, name: &str) -> String {
+    match p.str(name, "") {
+        Ok(PropSource::Literal(s)) => s,
+        _ => el.attribute(name).and_then(|a| a.value()).filter(|raw| crate::icon::resource_key(raw).is_some()).unwrap_or_default(),
+    }
+}
+
 fn literal_f32(p: &Props<'_>, name: &str, default: f32) -> f32 {
     match p.f32(name, default) {
         Ok(PropSource::Literal(v)) => v,
@@ -953,8 +963,8 @@ impl Attrs {
         });
         Ok(Self {
             label: p.str(label_name, if meta.name == "RibbonBackstage" { "Fichier" } else { "" })?,
-            small_icon: literal(&p, if meta.property("Icon").is_some() && el.attribute("SmallIcon").is_none() { "Icon" } else { "SmallIcon" }, ""),
-            large_icon: literal(&p, "LargeIcon", ""),
+            small_icon: icon_literal(el, &p, if meta.property("Icon").is_some() && el.attribute("SmallIcon").is_none() { "Icon" } else { "SmallIcon" }),
+            large_icon: icon_literal(el, &p, "LargeIcon"),
             tip_title: p.str("ScreenTipTitle", "")?,
             tip_text: p.str("ScreenTipText", "")?,
             items_source: if meta.property("ItemsSource").is_some() { p.str("ItemsSource", "")?.binding().cloned() } else { None },
@@ -2378,6 +2388,26 @@ mod tests {
         let painted = icon(&attrs.small_icon).expect("resolves");
         assert!(painted.as_ref().contains("Bold"), "{painted}");
         assert!(painted.as_ref().to_ascii_lowercase().contains("ff0000"), "{painted}");
+    }
+
+    /// An icon written as a resource (`{Res key, Source=set}`, what the resource picker writes) is
+    /// read, on an element and on a command; another binding is no icon.
+    #[test]
+    fn an_icon_may_be_a_resource() {
+        for (xml, name) in [
+            (r#"<RibbonButton Label="Coller" SmallIcon="{Res paste, Source=icons}" LargeIcon="{Res paste_large}"/>"#, "RibbonButton"),
+            (r#"<Command Label="Coller" SmallIcon="{Res paste, Source=icons}" LargeIcon="{Res paste_large}"/>"#, "Command"),
+        ] {
+            let parsed = crate::syntax::parse(xml);
+            let el = crate::ast::Document::cast(parsed.syntax()).and_then(|d| d.root_element()).expect("a root element");
+            let attrs = Attrs::read(&el, crate::registry::lookup(name).expect(name)).expect("attributes");
+            assert_eq!(icon(&attrs.small_icon).as_ref().map(|i| i.as_ref()), Some("kbres:icons/paste"), "{name}");
+            assert_eq!(icon(&attrs.large_icon).as_ref().map(|i| i.as_ref()), Some("kbres:paste_large"), "{name}");
+        }
+        let parsed = crate::syntax::parse(r#"<RibbonButton Label="Coller" SmallIcon="{Binding Icon}"/>"#);
+        let el = crate::ast::Document::cast(parsed.syntax()).and_then(|d| d.root_element()).expect("a root element");
+        let attrs = Attrs::read(&el, crate::registry::lookup("RibbonButton").expect("RibbonButton")).expect("attributes");
+        assert!(attrs.small_icon.is_empty());
     }
 
     /// A Backstage tab's and a group's `Icon` is their icon (they inherit `SmallIcon` too, unset).

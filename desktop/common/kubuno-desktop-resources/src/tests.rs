@@ -13,6 +13,8 @@ static NEUTRAL: &str = r##"<Resources>
   <String Name="only_neutral">Neutral</String>
   <Image Name="logo" File="logo.png"/>
   <Image Name="dot" Format="png">AAEC</Image>
+  <Image Name="dot.theme-dark" Format="png">AAED</Image>
+  <Image Name="dot.size-32" Format="png">AAEE</Image>
   <Color Name="accent" Value="#3366FF"/>
 </Resources>"##;
 static FR: &str = r#"<Resources><String Name="hello">Bonjour</String><String Name="bye">Au revoir</String><Image Name="logo" File="logo.fr.png"/></Resources>"#;
@@ -105,4 +107,20 @@ fn culture_changes_are_announced() {
     drop(sub);
     set_culture("en-US");
     assert_eq!(CALLS.load(Ordering::SeqCst), 1, "a dropped subscription is not called");
+}
+
+#[test]
+fn an_image_uri_resolves_to_the_variant_of_the_theme_and_the_size() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    register_static(&SET);
+    replace_loaded(Vec::new());
+    assert_eq!(resolve_variant("kbres:testres/dot", false, 16.0).as_deref(), Some("kbres:testres/dot"));
+    assert_eq!(resolve_variant("kbres:testres/dot", true, 16.0).as_deref(), Some("kbres:testres/dot.theme-dark"));
+    assert_eq!(resolve_variant("kbres:testres/dot", false, 32.0).as_deref(), Some("kbres:testres/dot.size-32"));
+    // Without a set, the variant is named in the set that holds the image.
+    assert_eq!(resolve_variant("kbres:dot", true, 32.0).as_deref(), Some("kbres:testres/dot.size-32"));
+    assert_eq!(resolve_variant("kbres:logo", true, 32.0).as_deref(), Some("kbres:logo"));
+    assert!(resolve_variant("kbres:testres/hello", true, 16.0).is_none(), "a string has no drawing");
+    assert!(resolve_variant("kbres:testres/nope", true, 16.0).is_none());
+    assert!(resolve_uri("kbres:testres/dot.theme-dark").is_some(), "a variant is an entry like any other");
 }

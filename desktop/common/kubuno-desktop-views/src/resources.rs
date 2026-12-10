@@ -123,9 +123,12 @@ pub fn install() {
         kubuno_desktop_controls::styled::set_resource_image_resolver(resolve_image);
         // Icons painted by name (`Icon="{Res app}"` on a button, the icon picker's values).
         kubuno_desktop_controls::icon_image::set_resource_loader(|uri| kubuno_desktop_resources::resolve_uri(uri).map(|(_, bytes, _)| bytes.to_vec()));
+        // The drawing of a resource image for the theme and the size it is painted at
+        // (`paste.theme-dark`, `paste.size-32`: `kubuno_desktop_resources::variant`).
+        kubuno_drive_desktop_app_controls::icon_source::set_variant_resolver(kubuno_desktop_resources::resolve_variant);
         kubuno_desktop_resources::on_culture_changed(|_| {
             // Decoded icons of the previous culture.
-            kubuno_desktop_controls::icon_image::release();
+            resources_changed();
             // The window being painted (a switch made by a handler, or by the designer's surface, whose
             // window is a child of Visual Studio's), then every top-level window of the process.
             kubuno_desktop_controls::host::request_repaint_after(0);
@@ -133,6 +136,26 @@ pub fn install() {
         })
         .forget();
     });
+}
+
+/// What icon the inside of a `{Res …}` value (`key`, `key, Source=set`) names: the URI of an image
+/// or an icon (painted from the resources, in the theme's and the size's drawing), or the text of a
+/// string entry (a glyph name, a file). A key no registered set holds yet (a view compiled before
+/// its resources are loaded) is taken for an image, looked up when painted.
+pub(crate) fn icon_of(inner: &str) -> Option<String> {
+    let spec = parse_res(&format!("Res {inner}"))?;
+    let (set, key) = reference(&spec)?;
+    Some(match value_of(set, key) {
+        Some(Value::Str(value)) => value,
+        _ => kubuno_desktop_resources::uri(set.unwrap_or_default(), key),
+    })
+}
+
+/// Drops what this thread keeps of the resources' images (decoded icons, which variant each icon
+/// resolved to): the culture changed, or the designer loaded other resource files.
+pub(crate) fn resources_changed() {
+    kubuno_desktop_controls::icon_image::release();
+    kubuno_drive_desktop_app_controls::icon_source::forget_variants();
 }
 
 /// The image loader's hook: the bytes of a `kbres:` URI in the current culture.
@@ -266,6 +289,31 @@ mod tests {
         kubuno_desktop_resources::set_culture("en-US");
         assert_eq!(plain.resolve(&vm), "Hello Ana");
         assert_eq!(get(&vm, &parse_binding("{Res greeting, Source=pluralres, Name='x, y'}").expect("res")), Some(Value::Str("Hello x, y".into())));
+    }
+
+    /// An icon attribute written `{Res key}` (the ribbon's `SmallIcon`, a menu's `Icon`): an image
+    /// is painted from the resources, a string names a glyph, and the dashes of a name are kept.
+    #[test]
+    fn an_icon_attribute_takes_a_resource() {
+        let _g = TEST_CULTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let icons = kubuno_desktop_resources::LoadedSet::from_texts(
+            "iconres",
+            std::env::temp_dir(),
+            r#"<Resources><Image Name="align-left" Format="svg">PHN2Zy8+</Image><Image Name="align-left.theme-dark" Format="svg">PHN2Zy8+</Image><Image Name="align-left.size-32" Format="svg">PHN2Zy8+</Image><String Name="save_glyph">Save</String></Resources>"#,
+            &[],
+        );
+        kubuno_desktop_resources::replace_loaded(vec![std::sync::Arc::new(icons)]);
+        assert_eq!(crate::icon::resolve("{Res align-left, Source=iconres}"), Some("kbres:iconres/align-left"));
+        assert_eq!(crate::icon::resolve("{Res save_glyph, Source=iconres}"), Some("Save"));
+        // Not loaded yet (a view compiled before its resources): looked up when painted.
+        assert_eq!(crate::icon::resolve("{Res later, Source=iconres}"), Some("kbres:iconres/later"));
+        // What the painters draw: the drawing of the theme and of the size.
+        install();
+        let variant = kubuno_drive_desktop_app_controls::icon_source::variant;
+        assert_eq!(variant("kbres:iconres/align-left", false, 16.0), "kbres:iconres/align-left");
+        assert_eq!(variant("kbres:iconres/align-left", true, 16.0), "kbres:iconres/align-left.theme-dark");
+        assert_eq!(variant("kbres:iconres/align-left", false, 32.0), "kbres:iconres/align-left.size-32");
+        kubuno_desktop_resources::replace_loaded(Vec::new());
     }
 
     /// A `{Res}` property follows a culture switch on the next frame, without rebuilding the view.

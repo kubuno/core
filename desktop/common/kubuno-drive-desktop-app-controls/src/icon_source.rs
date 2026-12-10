@@ -192,6 +192,73 @@ pub fn parse_hex_color(text: &str) -> Option<[f32; 4]> {
     Some([byte(0)?, byte(2)?, byte(4)?, if hex.len() == 8 { byte(6)? } else { 1.0 }])
 }
 
+// ── Variants ───────────────────────────────────────────────────────────────────────────────────
+
+/// Gives the drawing of an image resource to paint in the dark or the light theme at `size` DIP:
+/// the URI of one of its variants (`kbres:icons/paste.size-32.theme-dark`), or `None` for the
+/// image itself. The resources runtime knows the variants of an image.
+pub type VariantResolver = fn(uri: &str, dark: bool, size: f32) -> Option<String>;
+
+static VARIANT_RESOLVER: OnceLock<VariantResolver> = OnceLock::new();
+
+/// (icon value: address and length, dark, size bits) -> the value to paint.
+type VariantCache = std::collections::HashMap<(usize, usize, bool, u32), &'static str>;
+
+thread_local! {
+    static VARIANTS: std::cell::RefCell<VariantCache> = std::cell::RefCell::new(VariantCache::new());
+}
+
+/// Installs how the variants of a resource image are found (the view layer does, with the
+/// resources runtime). The first call wins.
+pub fn set_variant_resolver(resolver: VariantResolver) {
+    let _ = VARIANT_RESOLVER.set(resolver);
+}
+
+/// Forgets which variant each icon resolved to on this thread (the resources changed: another
+/// culture, a resource file edited in the designer).
+pub fn forget_variants() {
+    VARIANTS.with(|v| v.borrow_mut().clear());
+}
+
+/// The URI of the variant of resource image `uri` for the dark or the light theme at `size` DIP
+/// (see [`VariantResolver`]), `None` when `uri` itself is to be shown. Not remembered: for the
+/// callers that keep what they load (the image properties).
+pub fn resource_variant(uri: &str, dark: bool, size: f32) -> Option<String> {
+    let resolver = VARIANT_RESOLVER.get()?;
+    resolver(uri, dark, size).filter(|found| found != uri)
+}
+
+/// The icon value to paint for `value` in the dark or the light theme, `size` DIP wide (the
+/// size the control asks for; a `size` option of the value replaces it): a resource image with a
+/// drawing for that theme or that size becomes that drawing, with the same options; anything
+/// else - a glyph, an image file, a resource without variants - is `value` itself. Remembered per
+/// value, so that a paint does not search the resources.
+pub fn variant(value: &'static str, dark: bool, size: f32) -> &'static str {
+    let Some(resolver) = VARIANT_RESOLVER.get() else { return value };
+    if !value.starts_with(RESOURCE_PREFIX) {
+        return value;
+    }
+    let key = (value.as_ptr() as usize, value.len(), dark, size.to_bits());
+    if let Some(found) = VARIANTS.with(|v| v.borrow().get(&key).copied()) {
+        return found;
+    }
+    let spec = parse(value);
+    let wanted = spec.size.map_or(size, |(w, h)| w.max(h));
+    let resolved = match resolver(spec.source, dark, wanted) {
+        Some(uri) if uri != spec.source => intern(&compose(&IconSpec { source: &uri, ..spec })),
+        _ => value,
+    };
+    VARIANTS.with(|v| {
+        let mut v = v.borrow_mut();
+        // Sizes animate (a zooming icon): start over rather than grow without bound.
+        if v.len() >= 4096 {
+            v.clear();
+        }
+        v.insert(key, resolved);
+    });
+    resolved
+}
+
 /// `value` as a `&'static str`: the same text, kept once for the life of the process (the painters
 /// take icon names as `&'static str`). Each distinct value is stored once.
 pub fn intern(value: &str) -> &'static str {
@@ -213,6 +280,25 @@ pub fn intern(value: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resource_icon_becomes_its_variant_and_keeps_its_options() {
+        set_variant_resolver(|uri, dark, size| Some(format!("{uri}{}{}", if size >= 24.0 { ".size-32" } else { "" }, if dark { ".theme-dark" } else { "" })));
+        assert_eq!(variant("kbres:icons/paste", false, 16.0), "kbres:icons/paste");
+        assert_eq!(variant("kbres:icons/paste", true, 16.0), "kbres:icons/paste.theme-dark");
+        assert_eq!(variant("kbres:icons/paste", true, 32.0), "kbres:icons/paste.size-32.theme-dark");
+        // The value's own size option is the size asked for; the options stay.
+        let sized = intern(&compose(&IconSpec { source: "kbres:icons/paste", size: Some((32.0, 32.0)), mirror: true, ..IconSpec::default() }));
+        let painted = parse(variant(sized, false, 16.0));
+        assert_eq!((painted.source, painted.size, painted.mirror), ("kbres:icons/paste.size-32", Some((32.0, 32.0)), true));
+        // Glyphs and files have no variant.
+        assert_eq!(variant("Save", true, 32.0), "Save");
+        assert_eq!(variant("C:/a/b.svg", true, 32.0), "C:/a/b.svg");
+        // The same answer the second time (remembered), and after the memory is dropped.
+        assert_eq!(variant("kbres:icons/paste", true, 16.0), "kbres:icons/paste.theme-dark");
+        forget_variants();
+        assert_eq!(variant("kbres:icons/paste", true, 16.0), "kbres:icons/paste.theme-dark");
+    }
 
     #[test]
     fn a_plain_source_has_no_option() {

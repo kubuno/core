@@ -936,6 +936,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4ae5f15dda3c708c0ade84bfee31ccab44a3da4f88015ed22f63732abe300c8"
 
 [[package]]
+name = "data-url"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
 name = "dbus"
 version = "0.9.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1235,6 +1241,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fearless_simd"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
+
+[[package]]
 name = "filetime"
 version = "0.2.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1243,6 +1255,43 @@ dependencies = [
  "cfg-if",
  "libc",
 ]
+
+[[package]]
+name = "filtra"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4fe2f96c3e8a70b25d12e19aee14e2680d8a8655e568debdc42803873014adc"
+dependencies = [
+ "filtra_core",
+ "filtra_kernels",
+ "filtra_types",
+]
+
+[[package]]
+name = "filtra_core"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d882e6081d3977a22432dd752f4b031e0ec36b0dc7b038dd245b48c79b59a85"
+dependencies = [
+ "filtra_types",
+]
+
+[[package]]
+name = "filtra_kernels"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db6d702fd6fdb7ee6853aa518ede0e9eeb872f3ae0808e461d9f9c0ab2b851dc"
+dependencies = [
+ "fearless_simd",
+ "filtra_core",
+ "filtra_types",
+]
+
+[[package]]
+name = "filtra_types"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41f1c187a92e1ee39a2e70ca7c569d53302c13ed721cce8deefe834595263d9f"
 
 [[package]]
 name = "find-msvc-tools"
@@ -1260,6 +1309,12 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "zlib-rs",
 ]
+
+[[package]]
+name = "float-cmp"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
 name = "fluent-uri"
@@ -1982,6 +2037,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "imagesize"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
+
+[[package]]
 name = "indexmap"
 version = "2.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2157,7 +2218,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-app-storage-components",
  "kubuno-desktop-controls",
@@ -2179,7 +2240,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-account"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "async-trait",
  "axum",
@@ -2201,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-api-client"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "async-trait",
  "axum",
@@ -2219,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-app-storage"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "hex",
  "kubuno-desktop-secrets",
@@ -2234,7 +2295,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-app-storage-components"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-app-storage",
  "kubuno-desktop-resources-model",
@@ -2246,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-controls"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2263,7 +2324,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-data"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "chrono",
  "futures",
@@ -2288,7 +2349,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-data-macros"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-data-model",
  "proc-macro2",
@@ -2299,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-data-model"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "hex",
  "serde",
@@ -2309,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-data-tool"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "chrono",
  "kubuno-desktop-data",
@@ -2325,11 +2386,11 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-fonts"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 
 [[package]]
 name = "kubuno-desktop-gallery"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-controls",
  "kubuno-desktop-gfx",
@@ -2341,7 +2402,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-gfx"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kurbo",
  "windows 0.62.2",
@@ -2349,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-header-data"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "async-trait",
  "axum",
@@ -2368,7 +2429,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-platform"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "dispatch2",
  "kubuno-desktop-gfx",
@@ -2396,7 +2457,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-print"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-app-storage-components",
  "kubuno-desktop-controls",
@@ -2416,7 +2477,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-raster"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-fonts",
  "kubuno-desktop-gfx",
@@ -2426,6 +2487,7 @@ dependencies = [
  "libm",
  "parley",
  "png",
+ "resvg",
  "skrifa",
  "softbuffer",
  "tiny-skia 0.12.0",
@@ -2436,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-resources"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-resources-macros",
  "kubuno-desktop-resources-model",
@@ -2447,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-resources-macros"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-resources-model",
  "proc-macro2",
@@ -2457,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-resources-model"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "base64",
  "serde_json",
@@ -2465,14 +2527,14 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-resources-tool"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-resources-model",
 ]
 
 [[package]]
 name = "kubuno-desktop-secrets"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "getrandom 0.2.17",
  "hex",
@@ -2488,7 +2550,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-services"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
@@ -2502,7 +2564,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-shell"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "anyhow",
  "embed-manifest",
@@ -2530,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-shell-common"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "anyhow",
  "kubuno-desktop-account",
@@ -2546,7 +2608,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-shell-controls"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop",
  "serde",
@@ -2555,21 +2617,21 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-shell-linux"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-shell-common",
 ]
 
 [[package]]
 name = "kubuno-desktop-shell-macos"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-shell-common",
 ]
 
 [[package]]
 name = "kubuno-desktop-single-instance"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "hex",
  "libc",
@@ -2583,7 +2645,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-sync"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "anyhow",
  "clap",
@@ -2605,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-sync-engine"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "async-trait",
  "axum",
@@ -2626,7 +2688,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-ui"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2645,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-views"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "chrono",
  "kubuno-desktop-controls",
@@ -2666,7 +2728,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-views-ls"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "crossbeam-channel",
  "kubuno-desktop-resources-model",
@@ -2691,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-views-macros"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-views",
  "kubuno-desktop-views-meta",
@@ -2702,7 +2764,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-views-meta"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2711,7 +2773,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-views-model"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "serde",
  "serde_json",
@@ -2719,7 +2781,7 @@ dependencies = [
 
 [[package]]
 name = "kubuno-desktop-views-syntax"
-version = "0.1.14-alpha"
+version = "0.1.15-alpha"
 dependencies = [
  "kubuno-desktop-views-model",
  "rowan",
@@ -4088,6 +4150,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "pico-args"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
+
+[[package]]
 name = "pin-project"
 version = "1.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4544,6 +4612,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "resvg"
+version = "0.51.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "30b1d5d388d99fc4d575e4bb7c649638990e4468b1f4ac17ac6a92f974f96851"
+dependencies = [
+ "filtra",
+ "log",
+ "pico-args",
+ "rgb",
+ "svgtypes",
+ "tiny-skia 0.12.0",
+ "usvg",
+]
+
+[[package]]
+name = "rgb"
+version = "0.8.53"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4567,6 +4659,15 @@ dependencies = [
  "hashbrown 0.14.5",
  "rustc-hash 1.1.0",
  "text-size",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -4979,6 +5080,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "simplecss"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a9c6883ca9c3c7c90e888de77b7a5c849c779d25d74a1269b0218b14e8b136c"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5327,6 +5437,9 @@ name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
+dependencies = [
+ "float-cmp",
+]
 
 [[package]]
 name = "stringprep"
@@ -5350,6 +5463,16 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "svgtypes"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f12b12995e3638c70618c1facb1ce65302f6a6f706b675f07c58a5d7391120e"
+dependencies = [
+ "kurbo",
+ "siphasher",
+]
 
 [[package]]
 name = "syn"
@@ -5972,6 +6095,26 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+]
+
+[[package]]
+name = "usvg"
+version = "0.51.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df9fda038c83cfdaa2e872e0ca3256df6e5c31961285e316e642520c66d72074"
+dependencies = [
+ "data-url",
+ "filtra_types",
+ "imagesize",
+ "kurbo",
+ "log",
+ "pico-args",
+ "roxmltree",
+ "simplecss",
+ "siphasher",
+ "strict-num",
+ "svgtypes",
+ "tiny-skia-path 0.12.0",
 ]
 
 [[package]]

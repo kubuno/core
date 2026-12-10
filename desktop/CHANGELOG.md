@@ -9,6 +9,25 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+## [0.1.15-alpha] - 2026-12-10
+
+### Added
+
+- **Icons drawn from SVG files now render on Linux and macOS, and off screen.** A control whose icon is an SVG file or an SVG of a resource file (`Icon="resources/save.svg"`, `{Res save}`) showed nothing off Windows, and nothing in an offscreen render (`KUBUNO_OFFSCREEN`). The framework now has its own SVG renderer (`kubuno_desktop_raster::svg`, pure Rust), used on every system and by every backend, so a ribbon, a menu or a toolbar shows the same multicolour icon, pixel for pixel, on Windows, Linux and macOS. The icon is rendered as vectors at the exact number of device pixels it covers (100 %, 150 %, 200 %…) and cached; a drawing made on the pixel grid keeps hard edges. SVG pictures of image properties (`Image`, `BackgroundImage`) are drawn off Windows too. An SVG never reads a file from the disk and never starts a process.
+- **An image resource can have one drawing per theme and one per size.** In a `.kbres` file, an entry named after an image with a qualifier is a variant of it: `paste.theme-dark` (or `.theme-light`) is its drawing for that theme, `paste.size-32` the drawing made for a 32 DIP icon, `paste.size-32.theme-dark` both. A view keeps naming the image alone (`{Res paste}`): the dark drawing is shown in the dark theme and the icon follows a theme switch live; the 32 DIP drawing is shown from 24 DIP (a large ribbon button), the plain entry below. Variants are ordinary entries: they are edited, previewed and translated like any other image in the resource editor, and nothing changes for a resource file without them (`kubuno_desktop::resources::variant`, `resolve_variant`).
+- **Ribbon icons can be resources.** `SmallIcon`, `LargeIcon` and `Icon` of a ribbon element or of a `<Command>` accept `{Res key}` and `{Res key, Source=set}` (what the resource picker of the designer writes); such a value was silently ignored. A string resource may name a glyph or a file.
+
+### Changed
+
+- **SVG icons are no longer drawn by Direct2D on Windows** but by the framework's renderer, like everywhere else. Elements Direct2D did not draw (masks, among others) now are; an SVG that relied on `<text>` shows no text (icons should carry outlines).
+- **A disabled control fades the whole of a multicolour icon.** The opacity of the colour a control paints its icon with now applies to every colour of an SVG or of a picture, not only to the parts drawn in `currentColor`. An SVG of a resource drawn in `currentColor` was faded twice; it is faded once.
+- **An image icon fills the 16 DIP slot of a small ribbon item.** A glyph of the built-in set is still drawn 14 DIP wide; an image made for the 16 px grid was scaled down to 14 and blurred.
+- The `currentColor` of an SVG picture shown by an image property is the text colour of the current theme (it was always the light theme's).
+
+### Removed
+
+- `kubuno_desktop_views::icon::set_resource_resolver`: `{Res …}` icon values are resolved by the resources themselves.
+
 ## [0.1.14-alpha] - 2026-12-10
 
 ### Fixed

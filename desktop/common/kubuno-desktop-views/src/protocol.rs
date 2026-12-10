@@ -140,6 +140,8 @@ impl ResourceSetWire {
 /// is set (which repaints).
 pub fn apply_resources(culture: &str, sets: &[ResourceSetWire]) {
     kubuno_desktop_resources::replace_loaded(sets.iter().map(|s| std::sync::Arc::new(s.to_set()) as std::sync::Arc<dyn kubuno_desktop_resources::Source>).collect());
+    // The same culture set again raises no change: the images of the replaced sets go here.
+    crate::resources::resources_changed();
     kubuno_desktop_resources::set_culture(if culture.trim().is_empty() { "invariant" } else { culture });
 }
 

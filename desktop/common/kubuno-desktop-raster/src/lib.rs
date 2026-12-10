@@ -26,6 +26,7 @@ mod render;
 mod sample;
 mod scan;
 mod shadow;
+pub mod svg;
 mod sysfonts;
 mod text;
 pub mod tiles;

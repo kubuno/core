@@ -9,8 +9,9 @@
 //!   spells them - or one of the short lower-case [`alias`]es (`close`, `trash`);
 //! * an image file, relative to the view like `BackgroundImage` (`resources/save.svg`): SVG, PNG,
 //!   JPEG, BMP, GIF, ICO, TIFF or WebP, drawn by `kubuno_desktop_controls::icon_image`;
-//! * a resource of the project, `{Res key}`, whose value is one of the above (resolved by the
-//!   resources runtime through [`set_resource_resolver`]);
+//! * a resource of the project, `{Res key}` or `{Res key, Source=set}`: an image or an icon of a
+//!   `.kbres` file - drawn in the drawing of the theme and of the size it is painted at, when the
+//!   file holds variants (`kubuno_desktop_resources::variant`) -, or a string naming one of the above;
 //! * a binding, `{Binding Path}`, whose value is one of the above.
 //!
 //! The element's `IconColor`, `IconSize` and `IconScaling` travel with the value as drawing
@@ -20,7 +21,6 @@
 use kubuno_desktop_gfx::Color;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use kubuno_drive_desktop_app_controls::icon_source::{self, IconScaling, IconSpec};
 
@@ -130,16 +130,7 @@ fn absolute(path: &str) -> String {
 
 // ── Resources ──────────────────────────────────────────────────────────────────────────────────
 
-static RESOURCE_RESOLVER: OnceLock<fn(&str) -> Option<String>> = OnceLock::new();
-
-/// Installs how `{Res key}` finds the icon a resource of the project holds (its value: a glyph
-/// name, or the absolute path of an image file) - the resources runtime installs it. The first
-/// call wins.
-pub fn set_resource_resolver(resolver: fn(&str) -> Option<String>) {
-    let _ = RESOURCE_RESOLVER.set(resolver);
-}
-
-/// The key of a `{Res key}` value.
+/// The inside of a `{Res …}` value, after `Res`: `key`, or `key, Source=set`.
 pub fn resource_key(value: &str) -> Option<&str> {
     let inner = value.trim().strip_prefix('{')?.strip_suffix('}')?.trim();
     let key = inner.strip_prefix("Res")?;
@@ -181,7 +172,7 @@ fn resolve_depth(value: &str, depth: u8) -> Option<&'static str> {
         return None;
     }
     if let Some(key) = resource_key(value) {
-        let found = RESOURCE_RESOLVER.get().and_then(|r| r(key))?;
+        let found = crate::resources::icon_of(key)?;
         return if depth < 2 { resolve_depth(&found, depth + 1) } else { None };
     }
     let spec = icon_source::parse(value);
@@ -504,13 +495,11 @@ mod tests {
     }
 
     #[test]
-    fn resources_go_through_the_installed_resolver() {
+    fn a_resource_value_is_recognised_and_its_uri_is_not_a_file() {
         assert_eq!(resource_key("{Res SaveIcon}"), Some("SaveIcon"));
         assert_eq!(resource_key("{Resource X}"), None);
         assert_eq!(resource_key("{Binding X}"), None);
-        set_resource_resolver(|key| (key == "SaveIcon").then(|| "Save".to_string()));
-        assert_eq!(resolve("{Res SaveIcon}"), Some("Save"));
-        assert_eq!(resolve("{Res Missing}"), None);
+        assert_eq!(resource_key("{Res paste, Source=icons}"), Some("paste, Source=icons"));
         // What a `{Res key}` becomes at run time: never joined to the view's folder.
         let _scope = enter_base_dir(Some(Path::new("C:/views")));
         assert_eq!(resolve("kbres:images/logo"), Some("kbres:images/logo"));

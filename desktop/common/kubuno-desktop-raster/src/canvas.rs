@@ -1278,6 +1278,9 @@ impl<'a> RasterCanvas<'a> {
 
     fn vector(&self, name: &'static str, rect: &Rect, size: f32, base: Color, pick: &dyn Fn(LayerRole, f32, Option<Color>) -> Color) {
         let _profile = self.ctx.scope("icon");
+        // A resource image with a drawing per theme or per size: the one for this paint.
+        let dark = self.theme.mode == kubuno_drive_desktop_app_controls::themes::ThemeMode::Dark;
+        let name = kubuno_drive_desktop_app_controls::icon_source::variant(name, dark, size);
         let spec = kubuno_drive_desktop_app_controls::icon_source::parse(name);
         if spec.is_image() {
             self.icon_image(name, rect, size, base);
@@ -1346,11 +1349,8 @@ impl<'a> RasterCanvas<'a> {
         let dest = Rect::new(left, top, left + pw as f32 / s, top + ph as f32 / s);
         let Some(image) = self.ctx.images.borrow_mut().icon(name, pw, ph, base, spec.tint.is_some(), self.theme) else { return };
         self.touch(&dest);
-        // A glyph or an SVG is already rendered in `base`; a raster image takes its transparency.
-        let raster = spec.is_image()
-            && kubuno_drive_desktop_app_controls::icon_source::image_extension(spec.source) != Some("svg")
-            && spec.tint.is_none();
-        let opacity = if raster { base.a.clamp(0.0, 1.0) } else { 1.0 };
+        // The image is the icon as it shows: in `base`, its opacity included (the hook renders it so).
+        let opacity = 1.0;
         let whole = Rect::new(0.0, 0.0, image.size_dip().0, image.size_dip().1);
         self.draw_image_into(&image, &dest, Some(&whole), opacity, None, Quality::Bicubic);
     }

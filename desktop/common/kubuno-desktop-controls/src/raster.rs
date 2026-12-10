@@ -114,16 +114,11 @@ impl<'a> RasterPainter<'a> {
 }
 
 /// Installs, once, how the raster canvas renders icons drawn from image files: with the same code
-/// the Direct2D painter uses (`icon_image::rasterize`, Windows), so both backends show the same
-/// icon pixels.
+/// the Direct2D painter uses (`icon_image::rasterize`), so both backends, on every system, show
+/// the same icon pixels.
 pub fn install_icon_hooks() {
-    #[cfg(windows)]
     fn rasterize(value: &str, w: u32, h: u32, color: Color, theme: &Theme) -> Option<Image> {
         crate::icon_image::rasterize(value, w, h, color, Some(theme)).and_then(|r| r.to_image())
-    }
-    #[cfg(not(windows))]
-    fn rasterize(_value: &str, _w: u32, _h: u32, _color: Color, _theme: &Theme) -> Option<Image> {
-        None
     }
     fn tint(name: &str, theme: &Theme) -> Option<Color> {
         crate::icon_image::tint_color(name, Some(theme))
