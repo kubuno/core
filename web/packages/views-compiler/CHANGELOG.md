@@ -6,6 +6,15 @@ under the published version number.
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-10
+
+### Added
+
+- **A `.kbview` that declares an `x:Props` can be used as a native, typed element in another view**, exactly like a
+  `.kbcontrol`: a container view writes `<MapsPlaceHeader Place="{Bind …}"/>` instead of wrapping it in a React host.
+  A `.kbview` without `x:Props` is a plain screen and is still not exposed as an element. Before, using such a view
+  as an element failed with `KBV-unknown-element`.
+
 ## [0.1.6] - 2026-10-13
 
 ### Added
