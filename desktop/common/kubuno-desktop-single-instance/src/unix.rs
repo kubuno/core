@@ -57,8 +57,22 @@ fn lock_path(key: &InstanceKey) -> io::Result<PathBuf> {
     Ok(runtime_dir()?.join(format!("{}.lock", key.object_name())))
 }
 
+/// The longest socket path used as is: a `sockaddr_un` holds 104 bytes on macOS (108 on Linux), terminator included.
+const MAX_SOCKET_PATH: usize = 100;
+
 fn socket_path(key: &InstanceKey) -> io::Result<PathBuf> {
-    Ok(runtime_dir()?.join(format!("{}.sock", key.object_name())))
+    Ok(socket_path_in(&runtime_dir()?, key))
+}
+
+/// `<dir>/<object name>.sock`, or `<dir>/k-<digest>.sock` when that would not fit a `sockaddr_un` (macOS's `$TMPDIR` is
+/// already about 50 bytes long, so a long program name overflowed it). Both ends compute the same path.
+fn socket_path_in(dir: &std::path::Path, key: &InstanceKey) -> PathBuf {
+    let full = dir.join(format!("{}.sock", key.object_name()));
+    if full.as_os_str().len() <= MAX_SOCKET_PATH {
+        full
+    } else {
+        dir.join(format!("k-{}.sock", key.digest()))
+    }
 }
 
 /// The instance lock: an exclusive `flock` on the lock file, released by the kernel when the process ends.
@@ -162,3 +176,20 @@ pub(crate) fn connect(key: &InstanceKey, deadline: Instant) -> io::Result<(UnixS
 
 /// Nothing to grant on Unix: the window system decides (a running app activates its own window).
 pub(crate) fn allow_foreground(_pid: u32) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_socket_path_falls_back_to_the_digest() {
+        let key = InstanceKey::dev("kubuno-a-rather-long-program-name", "x");
+        let short_dir = std::path::Path::new("/run/user/1000/kubuno");
+        assert!(socket_path_in(short_dir, &key).to_string_lossy().contains("kubuno-a-rather-long-program-name"));
+        let long_dir = std::path::Path::new("/var/folders/9d/2n_k5tj125zb7k_6z8fz1qxc0000gn/T/kubuno-501");
+        let p = socket_path_in(long_dir, &key);
+        assert!(p.as_os_str().len() <= MAX_SOCKET_PATH, "{p:?}");
+        assert!(p.to_string_lossy().ends_with(&format!("k-{}.sock", key.digest())));
+        assert_eq!(p, socket_path_in(long_dir, &key), "both ends agree");
+    }
+}
