@@ -11,6 +11,8 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ### Fixed
 
+- **macOS: an app whose window title carries a document name keeps its own name in the application menu.** `host::diagnostics::set_display_name` can now be called before the first window opens (it no longer needs the diagnostics sink installed): the application menu and the crash window then show that name ("Kubuno Documents") instead of the first window's title ("report - Kubuno Documents").
+
 - **Linux: a settings portal that cannot start no longer freezes the window before it appears.** The system theme was read from the portal on the UI thread on the first frame; with a portal that cannot be activated (no desktop session behind the bus, a hung backend) each D-Bus call waited for its own 25 s timeout, up to about 100 s with nothing on screen. The read now runs on its own thread, the UI thread waits at most 1.5 s, and a portal that did not answer is left alone for 60 s (the app keeps its own theme).
 
 ## [0.1.13-alpha] - 2026-12-10

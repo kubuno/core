@@ -53,6 +53,9 @@ static DISABLED: AtomicBool = AtomicBool::new(false);
 static SINK: OnceLock<Sink> = OnceLock::new();
 /// A panic was already reported with a crash window (the process is closing).
 static REPORTED: AtomicBool = AtomicBool::new(false);
+/// The first display name given, kept even when it was set before [`install`]: an application whose window
+/// title carries a document name ("report - Kubuno Documents") names itself before its first window opens.
+static PRESET_NAME: OnceLock<String> = OnceLock::new();
 
 struct Sink {
     app: String,
@@ -98,9 +101,13 @@ pub fn install(app: &str, dialog: bool) -> bool {
 }
 
 /// The application's name as the user knows it ("EvtApp", "Kubuno Drive"), shown by the crash window
-/// (the log file keeps the executable's name). The host sets it to its window title; the first call
-/// wins. Without it, the executable's name is shown.
+/// (the log file keeps the executable's name) and by the application menu of macOS. The host sets it to its
+/// window title; the first call wins, so an application calls it before its first window when the title
+/// carries more than its name. Without it, the executable's name is shown.
 pub fn set_display_name(name: &str) {
+    if !name.trim().is_empty() {
+        let _ = PRESET_NAME.set(name.trim().to_string());
+    }
     if let Some(sink) = SINK.get() {
         if let Ok(mut display) = sink.display.lock() {
             if display.is_none() && !name.trim().is_empty() {
@@ -112,7 +119,7 @@ pub fn set_display_name(name: &str) {
 
 /// The application's display name when one was set ([`set_display_name`]).
 pub fn display_name() -> Option<String> {
-    SINK.get().and_then(|sink| sink.display.lock().ok().and_then(|d| d.clone()))
+    PRESET_NAME.get().cloned().or_else(|| SINK.get().and_then(|sink| sink.display.lock().ok().and_then(|d| d.clone())))
 }
 
 /// The name of the running executable without its extension (`dsurfapp`), what the host
@@ -347,7 +354,7 @@ fn panic_hook(info: &std::panic::PanicHookInfo<'_>) {
     if thread != "main" || REPORTED.swap(true, Ordering::SeqCst) {
         return;
     }
-    let display = sink.display.lock().ok().and_then(|d| d.clone()).unwrap_or_else(|| sink.app.clone());
+    let display = display_name().unwrap_or_else(|| sink.app.clone());
     let log = if debugger_present() { None } else { log_file_path(&sink.app) };
     let details = format!("thread '{thread}' panicked at {location}:\r\n{message}\r\n\r\n{backtrace}");
     let report = super::crash::CrashReport { app: display, message, location, details, log };
