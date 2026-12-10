@@ -734,6 +734,15 @@ pub fn build(state: AppState, frontend_dist: String) -> Router {
         .nest("/internal", internal)
         .fallback_service(static_files)
         .layer(proxy_middleware)
+        // Demo mode: refuse external connections before anything (module proxy
+        // included) sees the request. No-op unless `server.demo_mode`.
+        .layer({
+            let st = state.clone();
+            middleware::from_fn(move |req: Request<Body>, next: Next| {
+                let st = st.clone();
+                async move { crate::middleware::demo::demo_guard(st, req, next).await }
+            })
+        })
         .layer(DefaultBodyLimit::max(100 * 1024 * 1024)) // 100 MB; modules set their own limits
         .layer(middleware::from_fn(cache_control_middleware))
         .layer(middleware::from_fn(apache_log_middleware))

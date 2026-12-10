@@ -109,6 +109,13 @@ pub struct ServerSettings {
     /// Terminaison TLS native (HTTPS) dans le core. Voir [`TlsSettings`].
     #[serde(default)]
     pub tls:             TlsSettings,
+    /// Demo mode (`KV__SERVER__DEMO_MODE=true`). Public demo instance: the core
+    /// refuses every external connection (OAuth/LDAP providers, mail relay,
+    /// remote databases and storage, marketplace), exposes `demo: true` on
+    /// `/api/v1/config`, shows a banner in the UI and hands `KUBUNO_DEMO_MODE=1`
+    /// to every module process so each one disables its own connectors.
+    #[serde(default)]
+    pub demo_mode:       bool,
 }
 
 fn default_trusted_proxy_cidrs() -> Vec<String> {

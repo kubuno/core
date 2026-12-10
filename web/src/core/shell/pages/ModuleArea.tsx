@@ -7,6 +7,7 @@ import { useToolbarStore, resolveToolbarConfig, moduleAreaPaddingStyle, MODULE_A
 import { ModuleSettingsRegistry } from '../../slots/SlotRegistry'
 import { useAppearanceStore } from '../../store/appearanceStore'
 import ModuleMaintenanceBanner from './ModuleMaintenanceBanner'
+import DemoBanner from './DemoBanner'
 
 /** Tracks the OS colour-scheme preference for the `system` appearance mode. */
 function useSystemDark(): boolean {
@@ -66,6 +67,8 @@ export default function ModuleArea() {
 
       {/* Bandeau de maintenance SCOPÉ : visible tant qu'une opération sur la base
           de CE module est en cours (fixe, sous la barre d'outils, hors défilement). */}
+      <DemoBanner />
+
       <div className="flex-shrink-0">
         <ModuleMaintenanceBanner moduleId={moduleId} />
       </div>

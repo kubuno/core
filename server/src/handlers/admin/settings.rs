@@ -293,7 +293,15 @@ pub async fn public_config(
         serde_json::to_value(&notices).unwrap_or_else(|_| json!([])),
     );
 
-    Ok(Json(json!({ "config": config })))
+    // Demo mode flag, read by the host (banner, greyed-out external controls).
+    // Both forms: a top-level field and a config key, since the shell reads
+    // the `config` map.
+    let demo = state.settings.server.demo_mode;
+    if demo {
+        config.insert("demo.mode".to_string(), json!(true));
+    }
+
+    Ok(Json(json!({ "config": config, "demo": demo })))
 }
 
 pub async fn list_admin_modules(

@@ -258,6 +258,7 @@ pub async fn spawn_module(
     let cfg_dir  = settings.server.modules_config_dir.clone();
     let data_dir = settings.server.modules_data_dir.clone();
     let db2      = db.clone();
+    let demo_mode = settings.server.demo_mode;
 
     // Canal d'arrêt. Si un superviseur existait déjà pour cet id (mise à jour, ou
     // remplacement d'une version système par une version marketplace), on le prie de
@@ -270,7 +271,7 @@ pub async fn spawn_module(
     }
 
     tokio::spawn(async move {
-        supervise(manifest, module_dir, core_url, secret, db_credentials, db_schema_prefix, db2, cfg_dir, data_dir, stop_rx).await;
+        supervise(manifest, module_dir, core_url, secret, db_credentials, db_schema_prefix, demo_mode, db2, cfg_dir, data_dir, stop_rx).await;
     });
     true
 }
@@ -307,6 +308,7 @@ async fn supervise(
     internal_secret:    String,
     db_credentials:     DbCredentials,
     db_schema_prefix:   Option<String>,
+    demo_mode:          bool,
     db:                 DbPool,
     modules_config_dir: String,
     modules_data_dir:   String,
@@ -386,6 +388,13 @@ async fn supervise(
         // the variable, so this stays backward-compatible.
         if let Some(prefix) = &db_schema_prefix {
             cmd.env("KUBUNO_DB_SCHEMA_PREFIX", prefix);
+        }
+
+        // Demo mode: modules must refuse any connection to a real external
+        // account or service. Carried only when on, so modules that do not
+        // know the variable are unaffected.
+        if demo_mode {
+            cmd.env(crate::middleware::demo::MODULE_ENV, "1");
         }
 
         cmd
