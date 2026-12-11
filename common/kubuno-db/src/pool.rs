@@ -558,6 +558,11 @@ impl MigratorSet {
         let prefix = pool.schema_prefix().clone();
         let eff = prefix.schema(schema);
         let table = format!("{eff}._sqlx_migrations");
+        // The history table is qualified with the namespace, so the namespace
+        // must exist before sqlx creates that table. `connect` already ensures
+        // it, but a caller may have dropped it since (`kubuno db:reset` drops
+        // the core schema on a live pool, then migrates again).
+        ensure_schema(pool, &eff).await.map_err(sqlx::migrate::MigrateError::Execute)?;
         match pool.kind() {
             PoolKind::Pg(p) => {
                 apply_prefix_to_migrator(&mut self.postgres, &prefix);

@@ -147,9 +147,9 @@ pub async fn cmd_app_reset(args: &clap::ArgMatches) -> Result<()> {
 
     // ── 2. Reset of the migration history ───────────────────────────────────
     info("Réinitialisation de _sqlx_migrations…");
-    pool.execute("DELETE FROM _sqlx_migrations", params![])
-        .await
-        .context("Réinitialisation de _sqlx_migrations")?;
+    // Each schema's own history went away with it; only the legacy copy in
+    // `public` remains, and it must not be adopted by the next run.
+    crate::db::drop_legacy_migration_history(&pool).await?;
     ok("Historique des migrations réinitialisé.");
 
     // ── 3. Suppression des fichiers de stockage ─────────────────────────────

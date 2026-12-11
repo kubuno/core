@@ -11,6 +11,22 @@ use std::process::Command as Proc;
 use crate::display::*;
 use crate::pgconn::PgConn;
 
+/// Drops the migration history older cores kept in `public._sqlx_migrations`
+/// (they used the unqualified table name, which PostgreSQL resolved to
+/// `public`). The current history lives in `<schema>._sqlx_migrations` and is
+/// dropped with its schema. Left in place, the legacy copy would be adopted
+/// again by `kubuno_db` on the next migration run (see
+/// `adopt_legacy_pg_history`), marking migrations as applied on an empty
+/// schema. PostgreSQL only: the other engines never had this legacy table.
+pub(crate) async fn drop_legacy_migration_history(pool: &kubuno_db::DbPool) -> Result<()> {
+    if pool.as_pg().is_some() {
+        pool.execute("DROP TABLE IF EXISTS public._sqlx_migrations", params![])
+            .await
+            .context("Suppression de l'ancien historique public._sqlx_migrations")?;
+    }
+    Ok(())
+}
+
 pub async fn cmd_db_backup(args: &clap::ArgMatches) -> Result<()> {
     section("Sauvegarde de la base de données");
     println!();
@@ -194,12 +210,10 @@ pub async fn cmd_db_reset(args: &clap::ArgMatches) -> Result<()> {
         .context("Suppression du schéma core")?;
     ok("Schéma core supprimé.");
 
-    // _sqlx_migrations lives in the public schema — it survives DROP SCHEMA core.
-    // Without this DELETE, sqlx considers the migrations already applied and skips
-    // them, leaving the database inconsistent (core.users missing).
-    pool.execute("DELETE FROM _sqlx_migrations", params![])
-        .await
-        .context("Réinitialisation de la table _sqlx_migrations")?;
+    // The core's history (`core._sqlx_migrations`) went away with its schema;
+    // the copy an older core left in `public` must go too, or the next
+    // migration run would adopt it and skip every migration on an empty schema.
+    drop_legacy_migration_history(&pool).await?;
     ok("Historique migrations réinitialisé.");
 
     info("Application des migrations…");
