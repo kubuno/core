@@ -9,6 +9,8 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+## [0.1.17] - 2026-12-11
+
 ### Fixed
 - The login animation looks the same in browsers without WebGL. When WebGL is disabled or unavailable (or its context is lost), the same silk waves are now computed on the CPU in a background worker and upscaled smoothly, instead of a different-looking fallback drawing.
 - **Upgrading an older installation no longer crash-loops on "relation users already exists".** Earlier releases kept the list of applied database migrations in a table that, on many PostgreSQL installs, lived in the `public` schema, while this release looks for it in the module's own schema. The upgrade used to see an empty history and replay the first migration. The existing history is now recognised, verified against the shipped migrations and copied over automatically in one transaction; the old table is left untouched.
@@ -2737,7 +2739,8 @@ number at release time, and CI publishes that section as the GitHub Release note
   turned the Calendar radio buttons into black discs when handed `var(--color-primary)`.
   Theme colours are now resolved before they reach the canvas.
 
-[Unreleased]: https://github.com/kubuno/core/compare/v0.1.16...HEAD
+[Unreleased]: https://github.com/kubuno/core/compare/v0.1.17...HEAD
+[0.1.17]: https://github.com/kubuno/core/releases/tag/v0.1.17
 [0.1.16]: https://github.com/kubuno/core/releases/tag/v0.1.16
 [0.1.15]: https://github.com/kubuno/core/releases/tag/v0.1.15
 [0.1.14]: https://github.com/kubuno/core/releases/tag/v0.1.14
