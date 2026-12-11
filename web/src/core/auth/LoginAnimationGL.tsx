@@ -5,17 +5,17 @@ import { animTuning } from './animTuning'
 // WebGL (fragment shader) rendering of the silk membranes - per-pixel gradients
 // like Vanta's effects (suggested reference: vanta.halo), so the falloffs are
 // perfectly smooth: no columns, no seams, no 8-bit banding (dithered output).
-// The model is the same as the canvas fallback (LoginAnimation3D): two large
-// translucent films bounded by two luminous wavy edges that cross, plus
-// diagonal interior folds. Edges UNDULATE (per-component phase speeds with
-// mixed signs + amplitude breathing + slow vertical sway), not just translate.
-// Falls back to the Canvas-2D implementation when WebGL is unavailable.
+// Falls back to a CPU rendering of the SAME model (LoginAnimation3D, worker
+// ./silkWorker.ts) when WebGL is unavailable or the context is lost.
+// FRAG below is the source of truth: its CPU twin is ./silkModel.ts (checked
+// by silkModel.test.ts). Any change to FRAG must be mirrored there.
 
 const VERT = `
 attribute vec2 p;
 void main() { gl_Position = vec4(p, 0., 1.); }
 `
 
+// Keep in sync with the CPU twin in ./silkModel.ts.
 const FRAG = `
 precision highp float;
 

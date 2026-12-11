@@ -10,6 +10,9 @@ number at release time, and CI publishes that section as the GitHub Release note
 ## [Unreleased]
 
 ### Fixed
+- The login animation looks the same in browsers without WebGL. When WebGL is disabled or unavailable (or its context is lost), the same silk waves are now computed on the CPU in a background worker and upscaled smoothly, instead of a different-looking fallback drawing.
+
+### Fixed
 - **Upgrading an older installation no longer crash-loops on "relation users already exists".** Earlier releases kept the list of applied database migrations in a table that, on many PostgreSQL installs, lived in the `public` schema, while this release looks for it in the module's own schema. The upgrade used to see an empty history and replay the first migration. The existing history is now recognised, verified against the shipped migrations and copied over automatically in one transaction; the old table is left untouched.
 - **An older marketplace copy of a module no longer hides a newer one shipped with the system.** When the same module existed both in the marketplace store and in the system package directory, the store copy always ran, even when it was older (and possibly built for a newer system library than the host provides, which made it crash-loop). The copy with the higher version now runs, and the module's frontend is served from that same copy. Nothing is deleted from disk.
 
