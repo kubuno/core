@@ -562,6 +562,7 @@ impl MigratorSet {
             PoolKind::Pg(p) => {
                 apply_prefix_to_migrator(&mut self.postgres, &prefix);
                 self.postgres.dangerous_set_table_name(table);
+                adopt_legacy_pg_history(p, &eff, &self.postgres.migrations).await?;
                 self.postgres.run(p).await
             }
             PoolKind::My(p) => {
@@ -593,6 +594,151 @@ impl MigratorSet {
             }
         }
     }
+}
+
+/// The table older cores used, spelled the way they spelled it: unqualified, so
+/// PostgreSQL resolved it through `search_path = <schema>, public`.
+const LEGACY_PG_SCHEMA: &str = "public";
+
+/// Whether a legacy `_sqlx_migrations` table is this migrator's own history.
+///
+/// `legacy` holds the `(version, checksum)` of every successful row. It is
+/// adopted only when:
+/// * it is not empty;
+/// * the first migration of the set is recorded with an identical checksum - the
+///   fingerprint that tells the owner apart in a shared schema such as `public`;
+/// * every row names a version of the set with an identical checksum (a row from
+///   a newer or foreign history means this is not a plain older copy of ours).
+fn legacy_history_matches(
+    legacy: &[(i64, Vec<u8>)],
+    migrations: &[sqlx::migrate::Migration],
+) -> bool {
+    if legacy.is_empty() {
+        return false;
+    }
+    let ups: std::collections::HashMap<i64, &[u8]> = migrations
+        .iter()
+        .filter(|m| m.migration_type.is_up_migration())
+        .map(|m| (m.version, &m.checksum[..]))
+        .collect();
+    let Some(first) = ups.keys().min().copied() else {
+        return false;
+    };
+    let has_first = legacy
+        .iter()
+        .any(|(v, c)| *v == first && ups.get(v).is_some_and(|ours| *ours == &c[..]));
+    has_first
+        && legacy
+            .iter()
+            .all(|(v, c)| ups.get(v).is_some_and(|ours| *ours == &c[..]))
+}
+
+/// PostgreSQL only: carries an older core's migration history over to the
+/// schema-qualified table.
+///
+/// Older releases ran sqlx with its default unqualified `_sqlx_migrations`,
+/// which the `search_path` resolved - and on real installs that table ended up
+/// in `public`. Now the table is `<schema>._sqlx_migrations`; left alone, an
+/// upgraded instance would see an empty history and replay migration 1
+/// (`relation "users" already exists`).
+///
+/// When the qualified table is missing or empty and `public._sqlx_migrations`
+/// holds a history that [`legacy_history_matches`] accepts, its successful rows
+/// are copied over in one transaction. The legacy table is left in place, and a
+/// second run finds the target populated and does nothing. MySQL and SQLite have
+/// no such legacy case (the MySQL connection database and the SQLite attached
+/// file were always the module's own namespace, and SQLite arrived after the
+/// qualified name did).
+async fn adopt_legacy_pg_history(
+    pool: &sqlx::PgPool,
+    eff: &str,
+    migrations: &[sqlx::migrate::Migration],
+) -> Result<(), sqlx::migrate::MigrateError> {
+    use sqlx::migrate::MigrateError;
+    use sqlx::AssertSqlSafe;
+    if eff == LEGACY_PG_SCHEMA {
+        return Ok(());
+    }
+    let target = format!("{eff}._sqlx_migrations");
+    let legacy_table = format!("{LEGACY_PG_SCHEMA}._sqlx_migrations");
+
+    let legacy_exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+        .bind(&legacy_table)
+        .fetch_one(pool)
+        .await?;
+    if !legacy_exists {
+        return Ok(());
+    }
+    let target_exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+        .bind(&target)
+        .fetch_one(pool)
+        .await?;
+    if target_exists {
+        let n: i64 = sqlx::query_scalar(AssertSqlSafe(format!("SELECT COUNT(*) FROM {target}")))
+            .fetch_one(pool)
+            .await?;
+        if n > 0 {
+            return Ok(());
+        }
+    }
+
+    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT version, checksum FROM {legacy_table} WHERE success"
+    )))
+    .fetch_all(pool)
+    .await?;
+    if !legacy_history_matches(&rows, migrations) {
+        tracing::debug!(schema = eff, "public._sqlx_migrations is not this schema's history, not adopted");
+        return Ok(());
+    }
+
+    let mut tx = pool.begin().await?;
+    // Same definition sqlx itself creates, so it keeps accepting the table.
+    sqlx::query(AssertSqlSafe(format!(
+        "CREATE TABLE IF NOT EXISTS {target} (
+            version BIGINT PRIMARY KEY,
+            description TEXT NOT NULL,
+            installed_on TIMESTAMPTZ NOT NULL DEFAULT now(),
+            success BOOLEAN NOT NULL,
+            checksum BYTEA NOT NULL,
+            execution_time BIGINT NOT NULL
+        )"
+    )))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(AssertSqlSafe(format!("LOCK TABLE {target} IN EXCLUSIVE MODE")))
+        .execute(&mut *tx)
+        .await?;
+    let n: i64 = sqlx::query_scalar(AssertSqlSafe(format!("SELECT COUNT(*) FROM {target}")))
+        .fetch_one(&mut *tx)
+        .await?;
+    if n > 0 {
+        // Another instance adopted it first.
+        return Ok(());
+    }
+    let versions: Vec<i64> = rows.iter().map(|(v, _)| *v).collect();
+    let copied = sqlx::query(AssertSqlSafe(format!(
+        "INSERT INTO {target} (version, description, installed_on, success, checksum, execution_time)
+         SELECT version, description, installed_on, success, checksum, execution_time
+         FROM {legacy_table} WHERE success AND version = ANY($1)"
+    )))
+    .bind(&versions)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(schema = eff, error = %e, "Copying the legacy migration history failed");
+        MigrateError::Execute(e)
+    })?
+    .rows_affected();
+    tx.commit().await?;
+    tracing::info!(
+        schema = eff,
+        copied,
+        from = %legacy_table,
+        to = %target,
+        "Adopted the migration history of an older release"
+    );
+    Ok(())
 }
 
 /// Puts each variant in place of its base (same version, same migration type),
@@ -831,5 +977,69 @@ mod tests {
             assert_eq!(o.sql.as_str(), b.sql.as_str());
             assert_eq!(o.checksum, b.checksum);
         }
+    }
+}
+
+#[cfg(test)]
+mod legacy_history_tests {
+    use super::legacy_history_matches;
+    use sqlx::migrate::{Migration, MigrationType};
+    use sqlx::{AssertSqlSafe, SqlSafeStr};
+
+    fn mig(version: i64, sql: &str) -> Migration {
+        Migration::new(
+            version,
+            "m".into(),
+            MigrationType::Simple,
+            AssertSqlSafe(sql.to_string()).into_sql_str(),
+            false,
+        )
+    }
+
+    fn set() -> Vec<Migration> {
+        vec![mig(1, "CREATE TABLE a ();"), mig(2, "CREATE TABLE b ();"), mig(3, "CREATE TABLE c ();")]
+    }
+
+    fn rows(m: &[Migration], versions: &[i64]) -> Vec<(i64, Vec<u8>)> {
+        m.iter()
+            .filter(|x| versions.contains(&x.version))
+            .map(|x| (x.version, x.checksum.to_vec()))
+            .collect()
+    }
+
+    #[test]
+    fn adopts_a_full_or_partial_older_history() {
+        let m = set();
+        assert!(legacy_history_matches(&rows(&m, &[1, 2, 3]), &m));
+        assert!(legacy_history_matches(&rows(&m, &[1, 2]), &m));
+    }
+
+    #[test]
+    fn refuses_an_empty_history() {
+        assert!(!legacy_history_matches(&[], &set()));
+    }
+
+    #[test]
+    fn refuses_another_modules_history() {
+        let ours = set();
+        let theirs = vec![mig(1, "CREATE TABLE other ();"), mig(2, "CREATE TABLE b ();")];
+        assert!(!legacy_history_matches(&rows(&theirs, &[1, 2]), &ours));
+    }
+
+    #[test]
+    fn refuses_a_history_without_our_first_migration() {
+        let m = set();
+        assert!(!legacy_history_matches(&rows(&m, &[2, 3]), &m));
+    }
+
+    #[test]
+    fn refuses_a_row_unknown_to_the_set_or_with_a_changed_checksum() {
+        let m = set();
+        let mut r = rows(&m, &[1, 2]);
+        r.push((99, vec![1, 2, 3]));
+        assert!(!legacy_history_matches(&r, &m));
+        let mut r = rows(&m, &[1, 2]);
+        r[1].1[0] ^= 0xff;
+        assert!(!legacy_history_matches(&r, &m));
     }
 }

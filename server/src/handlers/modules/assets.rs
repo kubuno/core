@@ -10,15 +10,14 @@ use axum::{
 };
 use std::collections::HashMap;
 
-/// Résout le dossier on-disk d'un module en privilégiant le store marketplace
-/// (`modules_install_dir`) sur les paquets système (`modules_dir`).
+/// Resolves a module's on-disk directory: the marketplace store or the system
+/// package, whichever holds the higher version (the copy actually run).
 pub fn module_disk_dir(settings: &crate::config::Settings, id: &str) -> std::path::PathBuf {
-    let store = std::path::Path::new(&settings.server.modules_install_dir).join(id);
-    if store.is_dir() {
-        store
-    } else {
-        std::path::Path::new(&settings.server.modules_dir).join(id)
-    }
+    crate::modules::manager::resolve_module_dir(
+        std::path::Path::new(&settings.server.modules_install_dir),
+        std::path::Path::new(&settings.server.modules_dir),
+        id,
+    )
 }
 
 /// Jeton de cache-busting du bundle UI d'un module = hash court du CONTENU de

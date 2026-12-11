@@ -142,6 +142,80 @@ async fn sync_to_db(db: &DbPool, manifest: &ModuleManifest) -> bool {
 
 // ── Superviseur de processus ─────────────────────────────────────
 
+/// Scans the marketplace store and the system directory and returns one entry
+/// per module id. When both locations hold the same module, the copy with the
+/// higher SemVer version is the one that runs (see [`prefer_store_copy`]); the
+/// other stays on disk untouched.
+pub fn discover(install_dir: &Path, modules_dir: &Path) -> Vec<(PathBuf, ModuleManifest)> {
+    let mut manifests = load_all(install_dir);
+    let mut index: HashMap<String, usize> = manifests
+        .iter()
+        .enumerate()
+        .map(|(i, (_, m))| (m.module.id.clone(), i))
+        .collect();
+    for (dir, m) in load_all(modules_dir) {
+        match index.get(&m.module.id).copied() {
+            None => {
+                index.insert(m.module.id.clone(), manifests.len());
+                manifests.push((dir, m));
+            }
+            Some(i) => {
+                let store_version = manifests[i].1.module.version.clone();
+                if prefer_store_copy(&store_version, &m.module.version) {
+                    tracing::info!(
+                        module_id = %m.module.id,
+                        store_version = %store_version,
+                        system_version = %m.module.version,
+                        "System module shadowed by the marketplace copy (same or newer version)"
+                    );
+                } else {
+                    tracing::info!(
+                        module_id = %m.module.id,
+                        store_version = %store_version,
+                        system_version = %m.module.version,
+                        "Marketplace copy older than the system module, ignored"
+                    );
+                    manifests[i] = (dir, m);
+                }
+            }
+        }
+    }
+    manifests
+}
+
+/// `true` when the marketplace (store) copy must run rather than the system
+/// one. The store copy wins unless both versions parse as SemVer and the system
+/// one is strictly higher. On a parse failure the historical behaviour (the
+/// store shadows the system package) is kept.
+pub fn prefer_store_copy(store_version: &str, system_version: &str) -> bool {
+    let parse = |v: &str| semver::Version::parse(v.trim().trim_start_matches('v')).ok();
+    match (parse(store_version), parse(system_version)) {
+        (Some(store), Some(system)) => system <= store,
+        _ => true,
+    }
+}
+
+/// Which on-disk directory serves module `id` (frontend assets): the same
+/// choice as [`discover`], so the UI always matches the process that runs.
+pub fn resolve_module_dir(install_dir: &Path, modules_dir: &Path, id: &str) -> PathBuf {
+    let store = install_dir.join(id);
+    let system = modules_dir.join(id);
+    if !store.is_dir() {
+        return system;
+    }
+    if !system.is_dir() {
+        return store;
+    }
+    let version = |dir: &Path| -> Option<String> {
+        let toml = std::fs::read_to_string(dir.join("module.toml")).ok()?;
+        ModuleManifest::from_toml(&toml).ok().map(|m| m.module.version)
+    };
+    match (version(&store), version(&system)) {
+        (Some(sv), Some(yv)) if !prefer_store_copy(&sv, &yv) => system,
+        _ => store,
+    }
+}
+
 /// Scanne `modules_dir`, synchronise avec la DB, puis lance et supervise
 /// chaque module activé.
 ///
@@ -171,16 +245,7 @@ pub async fn start_all(settings: Arc<Settings>, modules_dir: &Path, db: DbPool) 
                 "Création du store des modules impossible - les installations depuis la marketplace échoueront"),
         }
     }
-    let mut manifests = load_all(&install_dir);
-    let mut seen: std::collections::HashSet<String> =
-        manifests.iter().map(|(_, m)| m.module.id.clone()).collect();
-    for (dir, m) in load_all(modules_dir) {
-        if seen.insert(m.module.id.clone()) {
-            manifests.push((dir, m));
-        } else {
-            tracing::info!(module_id = %m.module.id, "Module système masqué par une version marketplace");
-        }
-    }
+    let manifests = discover(&install_dir, modules_dir);
 
     if manifests.is_empty() {
         tracing::info!(dir = %modules_dir.display(), "Aucun module trouvé");
@@ -278,21 +343,18 @@ pub async fn spawn_module(
 
 /// Restarts a module already present on disk, applying whatever database it now
 /// resolves to (e.g. after an admin changed its override). Discovery mirrors
-/// [`start_all`]: the marketplace store shadows the system package. Returns
+/// [`start_all`]: the newer of the marketplace and system copies wins. Returns
 /// `true` when a supervisor was (re)started for the module.
 pub async fn restart_module(settings: Arc<Settings>, db: DbPool, module_id: &str) -> bool {
-    let dirs = [
-        PathBuf::from(&settings.server.modules_install_dir),
-        PathBuf::from(&settings.server.modules_dir),
-    ];
-    for dir in dirs {
-        for (mod_dir, manifest) in load_all(&dir) {
-            if manifest.module.id == module_id {
-                // `spawn_module` stops any running supervisor for this id before
-                // starting the new one, so this is a genuine restart.
-                return spawn_module(settings, mod_dir, manifest, db).await;
-            }
-        }
+    let install_dir = PathBuf::from(&settings.server.modules_install_dir);
+    let system_dir = PathBuf::from(&settings.server.modules_dir);
+    if let Some((mod_dir, manifest)) = discover(&install_dir, &system_dir)
+        .into_iter()
+        .find(|(_, m)| m.module.id == module_id)
+    {
+        // `spawn_module` stops any running supervisor for this id before
+        // starting the new one, so this is a genuine restart.
+        return spawn_module(settings, mod_dir, manifest, db).await;
     }
     tracing::warn!(module_id, "restart_module : module introuvable sur disque");
     false
@@ -473,4 +535,80 @@ async fn supervise(
     // NB : on ne retire PAS l'entrée du registre ici - elle a pu être remplacée par un
     // nouveau superviseur (mise à jour). `stop_module` la retire explicitement ; une
     // entrée résiduelle (module arrêté seul) est inoffensive (récepteur disparu).
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_module(root: &Path, id: &str, version: &str) {
+        let dir = root.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("module.toml"),
+            format!(
+                "[module]\nid = \"{id}\"\ndisplay_name = \"{id}\"\nversion = \"{version}\"\n\
+                 runtime = \"rust\"\n[process]\nentrypoint = \"bin/{id}\"\n\
+                 [server]\nhost = \"127.0.0.1\"\nport = 3999\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kubuno-mgr-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn newer_system_copy_beats_older_store_copy() {
+        assert!(!prefer_store_copy("0.1.8", "0.1.14"));
+        assert!(!prefer_store_copy("0.1.9", "0.1.11"));
+        assert!(!prefer_store_copy("0.1.9", "0.2.0"));
+    }
+
+    #[test]
+    fn store_copy_wins_when_newer_or_equal() {
+        assert!(prefer_store_copy("0.1.14", "0.1.8"));
+        assert!(prefer_store_copy("0.1.10", "0.1.10"));
+        // Numeric, not lexicographic, comparison.
+        assert!(prefer_store_copy("0.1.10", "0.1.9"));
+    }
+
+    #[test]
+    fn store_copy_wins_on_unparsable_version() {
+        assert!(prefer_store_copy("garbage", "0.1.14"));
+        assert!(prefer_store_copy("0.1.8", ""));
+    }
+
+    #[test]
+    fn discover_runs_the_higher_version() {
+        let tmp = scratch("discover");
+        let store = tmp.join("store");
+        let system = tmp.join("system");
+        write_module(&store, "drive", "0.1.8");
+        write_module(&system, "drive", "0.1.14");
+        write_module(&store, "calendar", "0.2.0");
+        write_module(&system, "calendar", "0.1.11");
+        write_module(&system, "notes", "0.1.0");
+
+        let found = discover(&store, &system);
+        assert_eq!(found.len(), 3);
+        let by_id = |id: &str| found.iter().find(|(_, m)| m.module.id == id).unwrap();
+        assert_eq!(by_id("drive").1.module.version, "0.1.14");
+        assert!(by_id("drive").0.starts_with(&system));
+        assert_eq!(by_id("calendar").1.module.version, "0.2.0");
+        assert!(by_id("calendar").0.starts_with(&store));
+        assert_eq!(by_id("notes").1.module.version, "0.1.0");
+        // The shadowed store copy is left on disk.
+        assert!(store.join("drive").join("module.toml").exists());
+
+        // Asset resolution agrees with discovery.
+        assert_eq!(resolve_module_dir(&store, &system, "drive"), system.join("drive"));
+        assert_eq!(resolve_module_dir(&store, &system, "calendar"), store.join("calendar"));
+        assert_eq!(resolve_module_dir(&store, &system, "notes"), system.join("notes"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
