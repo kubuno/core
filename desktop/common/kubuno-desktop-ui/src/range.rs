@@ -101,14 +101,6 @@ const PROGRESS_DANGER_AT: f32 = 0.90;
 const PROGRESS_SLIDE_FROM: f32 = -1.0;
 const PROGRESS_SLIDE_TO: f32 = 3.0;
 
-/// `@ui/RangeSlider`'s thumb halo: `box-shadow: 0 0 0 2px #fff`.
-///
-/// **Derived, not restated**: the metric table carries both the disc
-/// ([`crate::metrics::control::SLIDER_DISC`], the web's `thumb(size = 12)`) and
-/// the disc-plus-halo the pointer has to hit
-/// ([`crate::metrics::control::SLIDER_THUMB`], 16). The halo is what is left
-/// over on each side, so the three numbers cannot disagree.
-const SLIDER_THUMB_RING: f32 = (m::SLIDER_THUMB - m::SLIDER_DISC) / 2.0;
 /// The same CSS rule's drop shadow: `0 1px 3px rgba(0,0,0,0.35)`. Pure black,
 /// not [`kubuno_drive_desktop_app_controls::themes::shape::SHADOW_GREY`].
 const SLIDER_THUMB_SHADOW: [ShadowLayer; 1] =
@@ -1184,21 +1176,37 @@ impl Widget for Slider {
 
         // The thumb: shadow, halo, disc. The halo is the surface colour rather
         // than the web's literal `#fff`, so it stays a halo in the dark palette.
+        // Every circle of the thumb is built on the DEVICE pixel grid: the
+        // centre on a whole pixel and each radius a whole number of pixels.
+        // Painters snap each edge of a rectangle independently, so at a
+        // fractional scale (150 %) a 16 DIP halo and a 12 DIP disc placed at a
+        // fractional value used to round differently and the disc slid off
+        // centre by up to a pixel. On the grid, snapping is a no-op and the
+        // circles stay concentric at every value and every scale.
         let thumb = self.thumb_rect(bounds);
-        let thumb_r = pill(m::SLIDER_THUMB);
+        let s = canvas.scale().max(0.01);
+        let (cx, cy) = (
+            ((thumb.left + thumb.right) / 2.0 * s).round() / s,
+            ((thumb.top + thumb.bottom) / 2.0 * s).round() / s,
+        );
+        let circle = |dip_radius: f32| {
+            let r = (dip_radius * s).round().max(1.0) / s;
+            (Rect::new(cx - r, cy - r, cx + r, cy + r), r)
+        };
+        let (halo, halo_r) = circle(m::SLIDER_THUMB / 2.0);
         if !state.disabled {
-            canvas.draw_shadow(&thumb, thumb_r, &SLIDER_THUMB_SHADOW, SHADOW_BLACK);
+            canvas.draw_shadow(&halo, halo_r, &SLIDER_THUMB_SHADOW, SHADOW_BLACK);
         }
-        canvas.fill_rounded(&thumb, thumb_r, &t.layer_background);
-        let disc = thumb.inflate(-SLIDER_THUMB_RING, -SLIDER_THUMB_RING);
-        canvas.fill_rounded(&disc, pill(m::SLIDER_DISC), &fill);
+        canvas.fill_rounded(&halo, halo_r, &t.layer_background);
+        let (disc, disc_r) = circle(m::SLIDER_DISC / 2.0);
+        canvas.fill_rounded(&disc, disc_r, &fill);
 
         // The keyboard focus ring, OUTSIDE the halo (`:focus-visible` only - a
         // click-drag does not light it). `stroke_rounded_w` strokes inward, so
-        // the rectangle is the thumb grown by the ring's width.
+        // the rectangle is the halo grown by the ring's width.
         if state.show_focus_ring() && !state.disabled {
-            let ring = thumb.inflate(SLIDER_FOCUS_RING, SLIDER_FOCUS_RING);
-            canvas.stroke_rounded_w(&ring, pill(m::SLIDER_THUMB + 2.0 * SLIDER_FOCUS_RING), &t.accent, SLIDER_FOCUS_RING);
+            let (ring, ring_r) = circle(m::SLIDER_THUMB / 2.0 + SLIDER_FOCUS_RING);
+            canvas.stroke_rounded_w(&ring, ring_r, &t.accent, SLIDER_FOCUS_RING);
         }
     }
 

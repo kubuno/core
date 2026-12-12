@@ -9,6 +9,10 @@ number at release time, and CI publishes that section as the GitHub Release note
 
 ## [Unreleased]
 
+### Fixed
+
+- **A slider's blue dot is always centred in its white ring.** At a display scale such as 150 %, and for some values of the slider, the dot was drawn up to a pixel off centre, and the ring and the dot could change size by a pixel as the thumb moved. The thumb is now laid out on the screen's pixel grid, so it is round and concentric at every value and every scale.
+
 ## [0.1.15-alpha] - 2026-12-10
 
 ### Added
