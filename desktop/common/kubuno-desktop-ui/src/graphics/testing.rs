@@ -44,11 +44,19 @@ pub fn headless_formats() -> &'static TextFormats {
 #[derive(Default)]
 pub struct RecordingCanvas {
     calls: RefCell<Vec<String>>,
+    /// The display scale it reports; `None` is 100 %.
+    scale: Option<f32>,
 }
 
 impl RecordingCanvas {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A canvas that reports the display scale `scale` (1.5 = 150 %), for code that lays its
+    /// drawing out on the device pixel grid.
+    pub fn with_scale(scale: f32) -> Self {
+        Self { scale: Some(scale), ..Self::default() }
     }
 
     /// The calls recorded so far.
@@ -83,7 +91,7 @@ impl Canvas for RecordingCanvas {
         headless_formats()
     }
     fn scale(&self) -> f32 {
-        1.0
+        self.scale.unwrap_or(1.0)
     }
     fn fill_rounded(&self, rect: &Rect, radius: f32, _color: &Color) {
         self.log(format!("fill_rounded({} r={radius})", r(rect)));

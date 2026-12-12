@@ -2693,6 +2693,41 @@ mod tests {
     }
 
     #[test]
+    fn the_slider_thumb_stays_concentric_once_a_painter_snaps_it() {
+        // What the Direct2D painter does to every rectangle: each edge snapped
+        // to the device grid on its own. 125 % and 175 % are the scales where a
+        // 12 DIP disc is an odd number of half pixels across.
+        let mut s = Slider::new();
+        s.set_maximum(100);
+        // A fractional origin and length, as in a docked panel.
+        let bounds = Rect::new(10.3, 7.1, 143.9, 31.1);
+        for (scale, value) in [1.0f32, 1.25, 1.5, 1.75, 2.0].into_iter().flat_map(|k| (0..=100).map(move |v| (k, v))) {
+            let snap = |v: f32| (v * scale).round() / scale;
+            s.set_value(value).expect("in range");
+            let canvas = crate::graphics::testing::RecordingCanvas::with_scale(scale);
+            s.paint(&canvas, bounds, WidgetState::default());
+            // The last two fills are the halo and the disc.
+            let fills: Vec<[f32; 4]> = canvas
+                .calls()
+                .iter()
+                .filter_map(|c| c.strip_prefix("fill_rounded("))
+                .map(|c| {
+                    let nums: Vec<f32> = c.split(' ').next().unwrap_or("").split(',').filter_map(|n| n.parse().ok()).collect();
+                    [nums[0], nums[1], nums[2], nums[3]].map(snap)
+                })
+                .collect();
+            let [halo, disc] = [fills[fills.len() - 2], fills[fills.len() - 1]];
+            let centre = |r: [f32; 4]| ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+            let (hc, dc) = (centre(halo), centre(disc));
+            assert!((hc.0 - dc.0).abs() < 1e-3 && (hc.1 - dc.1).abs() < 1e-3, "{scale}x, value {value}: halo {halo:?} vs disc {disc:?}");
+            // And both stay round (as wide as high).
+            for r in [halo, disc] {
+                assert!(((r[2] - r[0]) - (r[3] - r[1])).abs() < 1e-3, "{scale}x, value {value}: {r:?} is not square");
+            }
+        }
+    }
+
+    #[test]
     fn the_slider_rounds_a_drop_to_the_nearest_value() {
         let bounds = Rect::new(0.0, 0.0, 200.0, 40.0);
         let mut s = Slider::new();
